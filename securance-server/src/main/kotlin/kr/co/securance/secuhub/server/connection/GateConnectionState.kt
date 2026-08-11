@@ -41,12 +41,41 @@ class GateConnectionState(
     @Volatile
     var lastStatusPacket: ByteArray? = null
 
+    /**
+     * 레인별로 **마지막으로 `tb_net_state`에 기록한 온라인 여부**를 기억한다.
+     *
+     * 레거시 `ClsQuartzJobNetCheck._lastStatusCache`(키 = `IP_레인번호`)에 대응한다. 상태 패킷은
+     * 초 단위로 계속 들어오므로, 이 캐시 없이 매 패킷마다 갱신하면 값이 그대로인 UPDATE가
+     * 디바이스 수 × 폴링 주기만큼 DB로 쏟아진다. **상태가 바뀔 때만** 쓰기 위한 필터다.
+     */
+    private val lastNetState = ConcurrentHashMap<Int, Boolean>()
+
     fun laneSnapshot(): Set<Int> = laneNumbers.toSet()
+
+    /**
+     * [lane]의 온라인 여부가 마지막 기록과 다르면 캐시를 [online]으로 갱신하고 `true`를 반환한다
+     * (= DB 쓰기가 필요하다). 같으면 캐시를 건드리지 않고 `false`.
+     *
+     * 캐시는 "쓰기를 큐에 넣은 시점"에 낙관적으로 갱신되므로, 쓰기가 최종 실패하면 반드시
+     * [forgetNetState]로 되돌려야 다음 패킷에서 재시도된다.
+     */
+    fun markNetStateIfChanged(lane: Int, online: Boolean): Boolean {
+        val previous = lastNetState.put(lane, online)
+        return previous != online
+    }
+
+    /** DB 쓰기 최종 실패 시 호출 — 낙관적으로 갱신했던 캐시를 지워 다음 패킷에서 재시도되게 한다. */
+    fun forgetNetState(lane: Int) {
+        lastNetState.remove(lane)
+    }
 
     /** `0x4D` 상태 패킷 수신 시 호출 — 레인 집합을 authoritative하게 교체한다. */
     fun replaceLaneNumbers(lanes: Collection<Int>) {
         laneNumbers.clear()
         laneNumbers.addAll(lanes)
+        // 더 이상 이 소켓이 싣지 않는 레인의 캐시는 버린다 — 남겨 두면 나중에 같은 레인이
+        // 다시 나타났을 때 stale 값과 비교해 필요한 쓰기를 건너뛸 수 있다.
+        lastNetState.keys.retainAll(laneNumbers)
         hasAuthoritativeLaneInfo = true
     }
 

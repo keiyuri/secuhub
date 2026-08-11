@@ -15,6 +15,12 @@ data class GateDbWriteTask(
     val partitionKey: String,
     val operationName: String,
     val maxAttempts: Int = 3,
+    /**
+     * 모든 재시도가 실패했을 때 호출된다. 호출자가 "DB에 기록했다"고 낙관적으로 갱신해 둔
+     * 메모리 캐시를 되돌리는 용도(레거시 `ClsQuartzJobNetCheck`의 `onFailed` 콜백 대응) —
+     * 되돌리지 않으면 다음 사이클에 "변경 없음"으로 오판해 재시도 기회를 영영 잃는다.
+     */
+    val onFailed: (() -> Unit)? = null,
     val execute: suspend () -> Unit,
 )
 
@@ -41,13 +47,25 @@ class GateDbWriteQueue(
         }
     }
 
-    /** 작업을 파티션 큐에 넣는다. 큐가 가득 차면 드롭하고 카운터만 올린다(계획서 3.5절 방어적 설계). */
+    /**
+     * 작업을 파티션 큐에 넣는다. 큐가 가득 차면 드롭하고 카운터만 올린다(계획서 3.5절 방어적 설계).
+     *
+     * 드롭도 "최종 실패"의 일종이므로 [GateDbWriteTask.onFailed]를 반드시 호출해야 한다 — 그렇지
+     * 않으면 호출자가 낙관적으로 갱신해 둔 캐시([GateConnectionState.markNetStateIfChanged])가
+     * 되돌아가지 않아, 다음 동일 상태 패킷이 "변경 없음"으로 오판되고 해당 레인은 큐가 여유를
+     * 되찾을 때까지 — 최악의 경우 반대 상태로 전이될 때까지 — DB에 영영 반영되지 않는다.
+     */
     fun enqueue(task: GateDbWriteTask) {
         val shardIndex = shardIndexOf(task.partitionKey)
         val result = shards[shardIndex].trySendBlocking(task)
         if (result.isFailure) {
             droppedCount.incrementAndGet()
             logger.error("DB 쓰기 큐가 가득 차 작업을 드롭했습니다: shard={}, op={}", shardIndex, task.operationName)
+            try {
+                task.onFailed?.invoke()
+            } catch (ex: Exception) {
+                logger.error("DB 쓰기 드롭 콜백 오류: op={}", task.operationName, ex)
+            }
         }
     }
 
@@ -76,6 +94,12 @@ class GateDbWriteQueue(
             }
             if (!succeeded) {
                 logger.error("DB 쓰기 최종 실패: shard={}, op={}", shardIndex, task.operationName)
+                try {
+                    task.onFailed?.invoke()
+                } catch (ex: Exception) {
+                    // 콜백 예외로 샤드 워커가 죽으면 해당 파티션의 모든 후속 쓰기가 멈춘다.
+                    logger.error("DB 쓰기 실패 콜백 오류: op={}", task.operationName, ex)
+                }
             }
         }
     }

@@ -29,7 +29,14 @@ class SpeedGatePacketReassembler(
         var cursor = 0
 
         while (true) {
-            val stxIndex = findStx(cursor) ?: break
+            val stxIndex = findStx(cursor)
+            if (stxIndex == null) {
+                // 남은 구간에 STX가 하나도 없다 — 이 바이트들은 어떤 패킷의 시작도 될 수 없으므로
+                // 레거시 `ExtractPackets`(offset = count)와 동일하게 전량 폐기한다.
+                // 유지하면 쓰레기 바이트가 하드 캡까지 누적되고, 매 append마다 전체를 재스캔하게 된다.
+                cursor = buffer.size
+                break
+            }
 
             // 길이 필드(2바이트)를 읽기에 데이터가 부족하면 다음 append를 기다린다.
             if (buffer.size - stxIndex < 3) {

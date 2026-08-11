@@ -7,8 +7,16 @@
     <p th:text="${text}">텍스트</p>
   </div>
   <i th:if="${icon}" th:class="'small-box-icon bi ' + ${icon}"></i>
-  <a th:if="${url}" th:href="${url}"
+  <!--/*
+    url이 '#'이면 아직 대응 컨트롤러가 없는 화면(클릭 시 404)이라는 뜻 — 링크 대신
+    "준비중" 문구를 비활성 상태로 렌더링한다(사이드바 MenuNode.enabled=false와 동일한 규칙).
+  */-->
+  <a th:if="${url != null and url != '#'}" th:href="${url}"
      class="small-box-footer link-light link-underline-opacity-0 link-underline-opacity-50-hover">
     <span th:text="${urlText ?: '자세히'}">자세히</span> <i class="bi bi-link-45deg"></i>
   </a>
+  <span th:if="${url == '#'}" class="small-box-footer text-white-50"
+        title="준비중 — 후속 작업에서 구현 예정입니다.">
+    준비중 <i class="bi bi-hourglass-split"></i>
+  </span>
 </div>

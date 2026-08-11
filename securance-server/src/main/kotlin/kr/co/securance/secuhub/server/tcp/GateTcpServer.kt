@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.reactor.mono
 import kotlinx.coroutines.withContext
+import kr.co.securance.secuhub.common.exception.GateTaskRejectedException
 import kr.co.securance.secuhub.common.exception.UnsupportedGateTypeException
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.protocol.GateProtocolCodecRegistry
@@ -82,15 +83,12 @@ class GateTcpServer(
     }
 
     private fun onNewConnection(connection: Connection) {
-        val remoteIp = remoteIpOf(connection)
-        if (remoteIp == null) {
+        if (remoteIpOf(connection) == null) {
             logger.warn("원격 주소를 확인할 수 없어 연결을 닫습니다.")
             connection.dispose()
-            return
         }
-        connection.onDispose {
-            CoroutineScope(Dispatchers.IO).launch { registry.closeConnection(remoteIp, updateNetState = true) }
-        }
+        // 소켓 종료 훅은 커넥션이 실제로 레지스트리에 등록된 뒤 handleConnection에서 건다 —
+        // IP만 보고 닫으면 같은 IP로 재접속한 "새" 커넥션을 옛 소켓의 종료 콜백이 지워버린다(3.3절).
     }
 
     /** 신규 연결마다 호출된다: 게이트 조회 → 코덱 선택 → 커넥션 등록 → 인바운드 패킷 처리 루프. */
@@ -106,6 +104,7 @@ class GateTcpServer(
             }
             if (gateDetail == null) {
                 logger.warn("등록되지 않은 게이트 IP[{}]의 연결을 거부합니다.", remoteIp)
+                connection.dispose()
                 return@mono
             }
 
@@ -113,6 +112,7 @@ class GateTcpServer(
                 codecRegistry.resolve(gateDetail.dtlType)
             } catch (ex: UnsupportedGateTypeException) {
                 logger.warn("게이트[{}] 연결 거부: {}", remoteIp, ex.message)
+                connection.dispose()
                 return@mono
             }
 
@@ -126,6 +126,11 @@ class GateTcpServer(
                 actor = actor,
             )
             registry.register(state)
+            // 이 소켓이 닫힐 때, 레지스트리에 아직 "이 state"가 들어있는 경우에만 정리한다.
+            // 같은 IP로 재접속해 이미 새 커넥션으로 교체됐다면 아무것도 하지 않는다(재연결 레이스 가드).
+            connection.onDispose {
+                CoroutineScope(Dispatchers.IO).launch { registry.closeIfCurrent(state, updateNetState = true) }
+            }
             logger.info("게이트[{}] 연결 수락 (dtlType={})", remoteIp, gateDetail.dtlType)
 
             inbound.receive().asByteArray().asFlow().collect { chunk -> onChunkReceived(state, chunk) }
@@ -141,7 +146,13 @@ class GateTcpServer(
                 continue
             }
             val decoded = state.codec.decode(raw)
-            state.actor.submit { packetHandler.handle(state, decoded) }
+            try {
+                state.actor.submit { packetHandler.handle(state, decoded) }
+            } catch (ex: GateTaskRejectedException) {
+                // 액터 대기열 포화는 "이 패킷 1건을 못 실었다"는 뜻이지 커넥션 장애가 아니다.
+                // 여기서 예외를 흘리면 인바운드 Flow 전체가 종료되어 정상 커넥션이 끊긴다.
+                logger.warn("커넥션[{}] 액터 대기열 포화로 패킷을 폐기합니다.", state.dtlIp, ex)
+            }
         }
     }
 

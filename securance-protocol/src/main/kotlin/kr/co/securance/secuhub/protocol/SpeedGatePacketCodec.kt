@@ -171,6 +171,29 @@ object SpeedGatePacketCodec {
     /**
      * 상태 조회 + 시간 동기화 요청 패킷을 만든다(문서 "PC → Device : DataInfo(7) - Time Sync" 예시).
      * `Command=Request(0x06)/Read(0x02)`, `ObjectCode=GATE_STATUS(0x4D)`, `DataInfoLen=7`.
+     *
+     * ## 레거시(`ClsCommon.MakeReqStatusDataWithDateTime`)와 다른 두 필드 — 실장비 검증 필요
+     *
+     * ### 1. DataInfoLength (Header 오프셋 22)
+     * 레거시는 이 바이트를 **아예 세팅하지 않아 0**이 나간다(`data[22]`에 대입이 없음).
+     * 반면 이 구현은 프로토콜 문서대로 시간 데이터 7바이트를 뜻하는 **0x07**을 쓴다.
+     * 실장비가 레거시 패킷을 정상 처리해 왔다는 것은 펌웨어가 이 필드를 무시하거나 0을 허용한다는
+     * 뜻이므로 **레거시 쪽이 버그일 가능성이 높다**고 보고 문서 기준(0x07)을 채택했다.
+     * 다만 펌웨어가 "0이어야만" 처리하는 구현일 가능성도 배제할 수 없다.
+     *
+     * TODO(실장비 검증): 0x07로 보낸 상태 요청에 대해 장비가 0x4D 응답을 정상 반환하는지 확인할 것.
+     *   응답이 없으면 레거시와 동일하게 0으로 되돌리고, 그 사실을 프로토콜 문서 정오표에 남긴다.
+     *
+     * ### 2. Address (Header 오프셋 6, 13바이트)
+     * 레거시는 상태 요청 시 주소 13바이트를 **전부 0으로 비워** 사실상 브로드캐스트처럼 보낸다
+     * (소켓이 이미 특정 장비에 물려 있으므로 주소로 대상을 다시 지정할 필요가 없다는 전제).
+     * 이 API는 [address]를 필수 인자로 받아 [buildAddress] (comSlot/controller/deviceNumber)로 채운
+     * **유니캐스트 지정**이 가능하도록 설계했다 — 한 소켓 뒤에 여러 컨트롤러가 물리는 구성에서
+     * 대상을 특정할 수 있게 하려는 의도다.
+     *
+     * TODO(의도 확인): 실제 배치에서 소켓과 장비가 항상 1:1이라면 주소를 채우는 것이 무의미하거나,
+     *   펌웨어가 0이 아닌 주소를 "나에게 온 패킷이 아님"으로 보고 무시할 위험이 있다.
+     *   1:1이 확정되면 `ByteArray(ADDRESS_LENGTH)`(전부 0)를 기본값으로 두는 편이 안전하다.
      */
     fun buildStatusRequestWithTimeSync(address: ByteArray, dateTime: LocalDateTime = LocalDateTime.now()): ByteArray =
         buildPacket(

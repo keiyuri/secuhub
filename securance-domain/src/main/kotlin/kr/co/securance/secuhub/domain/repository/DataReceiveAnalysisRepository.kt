@@ -25,4 +25,20 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         """,
     )
     fun findRecentUnresolvedErrors(sinceDate: String, pageable: Pageable): List<DataReceiveAnalysis>
+
+    /**
+     * [findRecentUnresolvedErrors]와 **동일한 조건**의 전체 건수.
+     * 목록은 위젯 표시용으로 상위 N건만 조회하므로, 카운터 위젯이 그 목록의 크기를 쓰면
+     * 실제 건수가 페이지 크기에서 잘린다 — 카운트는 반드시 이 쿼리를 쓸 것.
+     */
+    @Query(
+        """
+        SELECT COUNT(a) FROM DataReceiveAnalysis a
+        WHERE a.errType = 3
+          AND a.hasErrorEvent = true
+          AND a.analType IN ('PLM', 'STA')
+          AND a.analDate >= :sinceDate
+        """,
+    )
+    fun countRecentUnresolvedErrors(sinceDate: String): Long
 }

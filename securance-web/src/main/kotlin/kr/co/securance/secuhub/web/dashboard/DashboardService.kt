@@ -18,21 +18,23 @@ class DashboardService(
 ) {
     private val dateKeyFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
 
-    fun summary(): DashboardSummary {
-        val errors = recentUnresolvedErrors()
-        return DashboardSummary(
+    fun summary(): DashboardSummary =
+        DashboardSummary(
             onlineGateCount = netStateRepository.countByDtlState("Y"),
             offlineGateCount = netStateRepository.countByDtlState("N"),
-            unresolvedErrorCount = errors.size.toLong(),
+            // 목록(recentUnresolvedErrors)은 상위 8건만 조회하므로 그 size를 쓰면 카운터가 8에서 잘린다 —
+            // 동일 조건의 COUNT 쿼리를 별도로 사용한다.
+            unresolvedErrorCount = dataReceiveAnalysisRepository.countRecentUnresolvedErrors(errorSinceDate()),
             // 오늘 통행량(uvw_user_cnt 대응)은 loc/grp별 집계 화면과 함께 후속 작업으로 구현한다(계획서 5.2절).
             todayTrafficCount = 0,
         )
-    }
 
-    fun recentUnresolvedErrors(): List<GateErrorRow> {
-        val sinceDate = LocalDateTime.now().minusDays(5).format(dateKeyFormatter)
-        return dataReceiveAnalysisRepository
-            .findRecentUnresolvedErrors(sinceDate, PageRequest.of(0, 8))
+    /** 오류 위젯 조회 기준일(최근 5일) — 목록 쿼리와 카운트 쿼리가 반드시 같은 값을 써야 한다. */
+    private fun errorSinceDate(): String = LocalDateTime.now().minusDays(5).format(dateKeyFormatter)
+
+    fun recentUnresolvedErrors(): List<GateErrorRow> =
+        dataReceiveAnalysisRepository
+            .findRecentUnresolvedErrors(errorSinceDate(), PageRequest.of(0, 8))
             .map { anal ->
                 val description = listOfNotNull(
                     anal.descFireAlarm, anal.descMainMotorError, anal.descSlaveMotorError,
@@ -44,5 +46,4 @@ class DashboardService(
                     resolveYn = anal.resolveYn,
                 )
             }
-    }
 }

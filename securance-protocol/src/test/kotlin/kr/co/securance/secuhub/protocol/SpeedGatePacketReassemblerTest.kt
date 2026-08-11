@@ -97,4 +97,19 @@ class SpeedGatePacketReassemblerTest {
         assertEquals(1, extracted.size)
         assertTrue(packet.contentEquals(extracted[0]))
     }
+
+    @Test
+    fun `STX가 전혀 없는 쓰레기 바이트는 누적하지 않고 즉시 폐기한다`() {
+        val reassembler = SpeedGatePacketReassembler()
+
+        // STX(0x02)를 포함하지 않는 잡음 — 어떤 패킷의 시작도 될 수 없으므로 남겨둘 이유가 없다.
+        assertEquals(0, reassembler.append(ByteArray(500) { 0x11 }).size)
+        assertEquals(0, reassembler.pendingByteCount())
+
+        // 폐기 후에도 뒤이어 도착한 정상 패킷은 그대로 추출되어야 한다.
+        val packet = samplePacket()
+        val extracted = reassembler.append(packet)
+        assertEquals(1, extracted.size)
+        assertTrue(packet.contentEquals(extracted[0]))
+    }
 }

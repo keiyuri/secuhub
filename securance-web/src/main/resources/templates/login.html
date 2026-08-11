@@ -15,6 +15,20 @@
       </div>
       <div class="card-body">
         <p class="login-box-msg">계정으로 로그인하세요</p>
+
+        <!--/*
+          Spring Security 폼 로그인은 loginPage("/login")를 지정하면 인증 실패 시
+          기본 failureUrl이 "/login?error"가 되고, logoutSuccessUrl은 SecurityConfig에서
+          "/login?logout"으로 지정돼 있다. 두 쿼리 파라미터를 각각 분기해 안내한다.
+          (실패 사유는 아이디/비밀번호 중 무엇이 틀렸는지 노출하지 않는다 — 계정 열거 방지.)
+        */-->
+        <div th:if="${param.error}" class="alert alert-danger py-2" role="alert">
+          아이디 또는 비밀번호가 올바르지 않습니다.
+        </div>
+        <div th:if="${param.logout}" class="alert alert-success py-2" role="alert">
+          로그아웃되었습니다.
+        </div>
+
         <form th:action="@{/login}" method="post">
           <div class="mb-3">
             <input type="text" name="username" class="form-control" placeholder="아이디" required autofocus/>

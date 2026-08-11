@@ -11,6 +11,10 @@ package kr.co.securance.secuhub.protocol
  * `[0..1]` 레인번호/타입, `[2..5]` 모드/보안/시간/유저카운트, `[6..9]` 총 카운트,
  * `[10..41]` 센서, `[42..49]` 출력, `[50..53]` 모터, `[54..57]` Master-In,
  * `[58..69]` 게이트 동작상태1, `[70..71]` 모터 부하, `[72..73]` 게이트 동작상태2.
+ *
+ * 단, `[70..71]` 모터 부하와 Tail의 앞 2바이트(XOR/SUM 체크섬)는 변경 판정에서 제외한다 —
+ * 각각 "항상 요동치는 아날로그 값"과 "본문에서 파생되는 값"이라 포함하면 변경 판정이 항상 참이 된다
+ * (레거시와 동일한 규칙).
  */
 object PacketDiffer {
 
@@ -75,11 +79,16 @@ object PacketDiffer {
             diffLane(previous, current, offset, laneNumber = idx + 1)
         }
 
+        // Tail(4) = [XOR, SUM, 0x08(고정), ETX(고정)].
+        // 앞 2바이트(XOR/SUM)는 나머지 전 구간에서 파생되는 값이라 "본문이 바뀌면 무조건 함께 바뀐다".
+        // 이를 비교에 포함하면 tailChanged가 다른 구간의 변경을 그대로 복제하는 무의미한 플래그가 되므로,
+        // 레거시 `ClsPacketAnalyzer.AnalyzePacketChanges`와 동일하게 고정 2바이트(0x08, ETX)만 비교한다.
+        val tailFixedLength = 2
         val tailChanged = !regionEquals(
             previous, current,
-            previous.size - SpeedGateProtocolConstants.TAIL_LENGTH,
-            SpeedGateProtocolConstants.TAIL_LENGTH,
-            currentOffset = current.size - SpeedGateProtocolConstants.TAIL_LENGTH,
+            previous.size - tailFixedLength,
+            tailFixedLength,
+            currentOffset = current.size - tailFixedLength,
         )
 
         return PacketChangeState(
@@ -103,6 +112,66 @@ object PacketDiffer {
         }
     }
 
+    /**
+     * 각 레인의 **연결 여부**를 `레인번호 → online` 맵으로 돌려준다.
+     *
+     * 레거시 `SR_Speed_Server/SpeedServer.cs`의 다중 레인 처리부와 동일하게, 레인 번호가 0인
+     * 블록은 "빈 슬롯"으로 보고 결과에서 제외한다. 판정 자체는 [isLaneConnected]에 위임한다.
+     */
+    fun laneConnectionStates(packet: ByteArray): Map<Int, Boolean> {
+        val count = laneCountOf(packet)
+        val result = LinkedHashMap<Int, Boolean>()
+        for (idx in 0 until count) {
+            val offset = STATUS_BLOCK_START + idx * SpeedGateProtocolConstants.STATUS_DATA_LENGTH
+            if (offset + SpeedGateProtocolConstants.STATUS_DATA_LENGTH > packet.size) break
+            val laneNumber = packet[offset].toInt() and 0xFF
+            if (laneNumber == 0) continue // 유효하지 않은 빈 슬롯 — 레거시와 동일하게 건너뜀
+            result[laneNumber] = isLaneConnected(packet, offset)
+        }
+        return result
+    }
+
+    /**
+     * 레인 상태 블록(74바이트) 하나를 보고 해당 레인이 **연결되어 있는지**를 판정한다.
+     *
+     * 레거시 `ClsPacketAnalyzer.IsNotConnected`의 역(逆) — 즉 `!IsNotConnected`에 해당한다.
+     * 상태 패킷에 블록이 존재한다는 사실만으로 online을 단정하면, 컨트롤러가 자리만 잡아 두고
+     * 실제 장비가 물려 있지 않은 레인까지 온라인으로 기록된다.
+     *
+     * 판정 규칙(블록 시작 기준 상대 오프셋):
+     * - `[0]`은 레인 번호, `[41]`은 에러 코드라 "값이 0인가" 판정에서 제외한다.
+     * - 나머지 72바이트(`[1..40]` + `[42..73]`) 중 하나라도 0이 아니면 → **연결**.
+     * - 그 72바이트가 전부 0일 때:
+     *   - `[41] == 0` (블록 전체가 사실상 0) → 미연결
+     *   - `[41] >= 3` (에러 코드가 FAIL 이상) → 미연결
+     *   - `[41]`이 1 또는 2(SUCCESS/RESEND) → 연결로 간주
+     *
+     * 블록 범위를 벗어나는 등 판정할 수 없는 입력은 레거시와 동일하게 **연결(true)** 로 본다 —
+     * 판정 불능 때문에 멀쩡한 장비를 오프라인으로 기록하지 않기 위한 보수적 기본값이다.
+     */
+    fun isLaneConnected(packet: ByteArray, blockOffset: Int): Boolean {
+        if (blockOffset < 0 || blockOffset + SpeedGateProtocolConstants.STATUS_DATA_LENGTH > packet.size) {
+            return true
+        }
+
+        val errorCodeOffset = 41
+        var restAllZero = true
+        for (i in 1 until SpeedGateProtocolConstants.STATUS_DATA_LENGTH) {
+            if (i == errorCodeOffset) continue
+            if (packet[blockOffset + i] != 0.toByte()) {
+                restAllZero = false
+                break
+            }
+        }
+
+        // 레인번호/에러코드를 제외한 본문에 값이 하나라도 있으면 살아있는 장비다.
+        if (!restAllZero) return true
+
+        val errorCode = packet[blockOffset + errorCodeOffset].toInt() and 0xFF
+        // errorCode 0(=블록 전체 0) 또는 3 이상(FAIL)이면 미연결, 1/2는 연결로 본다.
+        return errorCode in 1..2
+    }
+
     /** DataInfo의 `LOCAL GATE LANE COUNT` 필드(오프셋 71, 즉 Header+DataInfo의 마지막 바이트)를 읽는다. */
     fun laneCountOf(packet: ByteArray): Int {
         if (packet.size <= LANE_COUNT_OFFSET) return 0
@@ -119,7 +188,11 @@ object PacketDiffer {
             outputChanged = changed(42, 8),
             motorChanged = changed(50, 4),
             masterInChanged = changed(54, 4),
-            operationStatusChanged = changed(58, 16), // 게이트 동작상태1(12)+모터부하(2)+동작상태2(2)
+            // 게이트 동작상태1(58..69, 12byte) + 동작상태2(72..73, 2byte).
+            // 모터 부하(70..71)는 매 패킷 미세하게 요동치는 아날로그 값이므로 레거시
+            // `ClsPacketAnalyzer.CheckStatusSubSections`와 동일하게 변경 판정에서 제외한다 —
+            // 포함하면 항상 "변경됨"이 되어 DB 쓰기 생략 최적화가 무력화된다.
+            operationStatusChanged = changed(58, 12) || changed(72, 2),
         )
     }
 

@@ -52,6 +52,10 @@ class GateDetail(
     @Column(name = "connect_type", nullable = false)
     var connectType: Int = 1,
 
+    /** 시리얼 연결 번호 — `dtl_lane_no`(레인 번호)와 별개 축이다. 레거시 뷰 전반의 조인 키로 쓰인다. */
+    @Column(name = "dtl_no")
+    var dtlNo: Int? = null,
+
     @Column(name = "dtl_nm", length = 200)
     var dtlName: String? = null,
 

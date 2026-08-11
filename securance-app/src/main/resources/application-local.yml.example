@@ -14,3 +14,8 @@ securance:
   server:
     mode: SERVER
     port: 9000
+
+  security:
+    # 화면 이식 작업 중 매번 로그인하지 않도록 로컬에서만 켠다. 작업이 끝나면 false로
+    # 되돌리거나 이 줄을 지울 것 — DB에 admin 계정을 안 만들어도 ROLE_ADMIN으로 통과한다.
+    dev-auto-login-enabled: true

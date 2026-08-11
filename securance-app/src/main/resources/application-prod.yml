@@ -3,6 +3,11 @@ spring:
   thymeleaf:
     cache: true
 
+securance:
+  security:
+    # 방어적 재확인 — 로컬 프로필에서 켜 두고 깜빡 커밋하는 실수가 있어도 운영에서는 항상 꺼진다.
+    dev-auto-login-enabled: false
+
 logging:
   level:
     root: WARN

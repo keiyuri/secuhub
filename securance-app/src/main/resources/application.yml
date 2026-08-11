@@ -65,6 +65,12 @@ securance:
   control:
     dispatch-mode: QUEUED      # QUEUED | DIRECT — 프론트엔드 제어 명령 전송 방식(연결 방향과 독립, 계획서 5.5절)
 
+  security:
+    # ⚠ 개발 전용 임시 조치. true면 로그인 없이 ROLE_ADMIN으로 자동 인증한다(DevAutoLoginFilter).
+    # 화면 이식 작업 동안만 로컬 프로필에서 켜고, 작업이 끝나면 반드시 false로 되돌릴 것.
+    # 운영 프로필(application-prod.yml)은 항상 명시적으로 false를 재확인한다.
+    dev-auto-login-enabled: false
+
   messaging:
     rabbitmq:
       enabled: false            # true로 바꾸면 RabbitGateEventPublisher가 활성화된다(후속 작업, 계획서 5.3절).

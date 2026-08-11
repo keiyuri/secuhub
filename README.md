@@ -80,6 +80,18 @@ Copy-Item securance-app\src\main\resources\application-local.yml.example `
   로컬에서 `application-local.yml` 설정 후 `./scripts/run-local.ps1`로 직접 확인 필요.
 - 1,000+ 동시 연결 부하 테스트(계획서 3.7/8절)는 미실시 — 별도 목(mock) TCP 클라이언트 도구로 검증 필요.
 
+## ⚠ 개발 전용 임시 조치 — 자동 관리자 로그인
+
+화면 이식 작업 동안 매번 로그인하지 않도록, `securance.security.dev-auto-login-enabled=true`이면
+[`DevAutoLoginFilter`](securance-web/src/main/kotlin/kr/co/securance/secuhub/web/security/DevAutoLoginFilter.kt)가
+모든 요청을 로그인 없이 `ROLE_ADMIN`으로 자동 인증시킨다(`tb_users` 조회 없음 — 로컬 DB에 admin
+계정을 안 만들어도 동작). 기본값은 **false**이며, `application-local.yml.example`에서만 `true`로
+켜 두었다. `application-prod.yml`은 명시적으로 다시 `false`를 재확인한다.
+
+**화면 이식 작업이 끝나면 반드시**:
+1. `application-local.yml`(및 로컬에만 있는 다른 프로필 파일)에서 `dev-auto-login-enabled: true`를 지운다.
+2. `DevAutoLoginFilter.kt`와 `SecurityConfig`의 관련 배선을 제거하고 정상 폼 로그인만 남긴다.
+
 ## 1차 스캐폴드 범위 밖 (후속 작업)
 
 계획서에서 명시적으로 1차 범위 밖으로 정한 항목들이다.
@@ -93,6 +105,20 @@ Copy-Item securance-app\src\main\resources\application-local.yml.example `
   증명했다. `tb_data_rcv`/`tb_data_rcv_anal` 등 패킷 상세 저장은 동일 패턴으로 후속 추가.
 - **`SendControlJob`/`ReqStatusJob`** — `NetCheckJob` 하나로 Quartz 잡 패턴을 증명했다. 나머지 잡은
   동일 구조(`GateConnectionRegistry`만 의존)로 추가.
+- **클라이언트측 Quartz 잡 나머지**(`SR_C_QuartzJobErrorLoad`/`EventLoad`/`GroupIconRefresh`) —
+  `NetCheckJob` 외에는 미이식. 각각 오류 목록 폴링, 이벤트 목록 폴링, 그룹 아이콘 상태 갱신
+  용도이며, 웹으로 옮길 때는 Quartz 잡보다 화면 폴링/SSE로 대체하는 편이 자연스러운지 먼저 검토할 것.
+- **대시보드 파샬 클래스 전반**(`SR_F_DashBoard`의 `TreeView`/`MapIcon`/`DataGrid`/`GateControl`/
+  `Menu`/`Window`) — 레거시 대시보드에서 비중이 가장 큰 UI지만 1차 스캐폴드는 요약 지표(SmallBox)와
+  오류 목록만 구현했다. 위치/그룹/장비 트리와 연결상태 아이콘(TreeView), 도면 위 장비 아이콘
+  배치·스케일(MapIcon), 목록 그리드(DataGrid), 제어판(GateControl), 메뉴/창 관리(Menu·Window)가
+  모두 미착수다.
+- **나머지 레거시 화면 전체 미착수** — `SR_F_GateControl`, `SR_F_GateInitMotor`, `SR_F_GateReset`,
+  `SR_F_Overlay`, `SR_F_Schedule`, `SR_F_SetupGateGroup`, `SR_F_SetupLocation`, `SR_F_SetupSchedule`,
+  `SR_F_ViewAccess`, `SR_F_ViewEvent`, `SR_F_ViewLog`, `SR_F_ViewUser`, `SR_F_Warning`과
+  팝업 4종(`SR_P_GateModeChange`, `SR_P_GateSetupMotor`, `SR_P_Holiday`, `SR_P_Timezone`).
+  사이드바에는 대응 메뉴를 "준비중"(`MenuNode.enabled = false`)으로 남겨 두었으니, 화면을 추가할
+  때 해당 플래그와 대시보드 SmallBox의 `'#'` 링크만 실제 경로로 되돌리면 된다.
 - **레거시 저장 프로시저 나머지**(holiday/timezone/motor push 등) — 핵심 흐름(수신→분석→집계)만 우선 이식.
 - **나머지 엔티티**(`tb_time`, `tb_calendar`, `tb_log`, `tb_data_rcv_motor/ctrl`, `tb_data_init` 등) —
   `V1__init_schema.sql`에 없음. `V2__...`로 동일 패턴 추가.

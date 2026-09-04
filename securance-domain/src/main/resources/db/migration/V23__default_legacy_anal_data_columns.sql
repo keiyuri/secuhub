@@ -31,7 +31,38 @@
 -- 테이블 전체를 재구성하므로 운영 적용 시간이 늘어날 수 있으나, INPLACE 강제로 인한
 -- 마이그레이션 실패보다는 낫다. LOCK 절도 함께 제거해 MariaDB가 알고리즘에 맞는 락 수준을
 -- 스스로 고르게 한다.
+--
+-- [2026-09-04 수정 — BASELINE 없이 V1부터 새로 마이그레이션하면 실패하는 문제] 위 MODIFY COLUMN이
+-- 전제하는 "이 14개 컬럼이 이미 존재한다"는 사실은 운영 DB에서만 참이다 — 운영 DB는
+-- Flyway 이전부터 레거시 GateControl(usp_process_analysis)이 써온 컬럼을 이미 갖고 있었고,
+-- baseline-on-migrate가 V1(당시 최신 버전)을 BASELINE으로 찍어 V1~V32를 전부 건너뛰므로 이
+-- MODIFY가 그 DB에서 실제로 실행된 적이 없다(2026-09-04 securance_gate flyway_schema_history
+-- 조회로 확인 — baseline(version=1) 다음 기록이 곧바로 V33이고 V2~V32에 대한 행이 전혀 없다.
+-- 즉 이 파일은 어떤 환경에서도 아직 checksum이 기록된 적이 없어 지금 고쳐도 checksum mismatch가
+-- 나지 않는다). 반면 BASELINE 없이 V1부터 실제로 마이그레이션하는 신규 환경(CI, 새 로컬 DB
+-- 등)에서는 이 14개 컬럼이 V26(`ADD COLUMN IF NOT EXISTS`)에서야 비로소 생성되므로, V23 시점에는
+-- 아직 존재하지 않아 "Unknown column 'anal_data_stx' in 'tb_data_rcv_anal'"로 즉시 실패한다
+-- (재현: 빈 스키마에 V1~V32를 버전 순서대로 실행). V26과 동일한 `ADD COLUMN IF NOT EXISTS`를
+-- MODIFY보다 먼저 실행해 이 14개 컬럼의 존재를 먼저 보장한다 — 운영 DB에서는 이미 컬럼이
+-- 있으므로 no-op이고, V26이 뒤에서 다시 실행하는 동일한 IF NOT EXISTS도 계속 no-op이라 V26의
+-- 정합성에는 영향이 없다.
 -- ============================================================================
+
+ALTER TABLE tb_data_rcv_anal
+    ADD COLUMN IF NOT EXISTS anal_data_stx          VARCHAR(10) NOT NULL DEFAULT '' AFTER obj_cd,
+    ADD COLUMN IF NOT EXISTS anal_data_packet_len   VARCHAR(10) NOT NULL DEFAULT '' AFTER anal_data_stx,
+    ADD COLUMN IF NOT EXISTS anal_data_protocol_ver VARCHAR(10) NOT NULL DEFAULT '' AFTER anal_data_packet_len,
+    ADD COLUMN IF NOT EXISTS anal_data_frame_option VARCHAR(10) NOT NULL DEFAULT '' AFTER anal_data_protocol_ver,
+    ADD COLUMN IF NOT EXISTS anal_data_address      VARCHAR(40) NOT NULL DEFAULT '' AFTER anal_data_frame_option,
+    ADD COLUMN IF NOT EXISTS anal_data_command      VARCHAR(10) NOT NULL DEFAULT '' AFTER anal_data_address,
+    ADD COLUMN IF NOT EXISTS anal_data_subcommand   VARCHAR(10) NOT NULL DEFAULT '' AFTER anal_data_command,
+    ADD COLUMN IF NOT EXISTS anal_data_object_code  VARCHAR(10) NOT NULL DEFAULT '' AFTER anal_data_subcommand,
+    ADD COLUMN IF NOT EXISTS anal_data_info_length  VARCHAR(10) NOT NULL DEFAULT '' AFTER anal_data_object_code,
+    ADD COLUMN IF NOT EXISTS anal_data_count        VARCHAR(10) NOT NULL DEFAULT '' AFTER anal_data_info_length,
+    ADD COLUMN IF NOT EXISTS anal_data_length       VARCHAR(10) NOT NULL DEFAULT '' AFTER anal_data_count,
+    ADD COLUMN IF NOT EXISTS anal_data_gate_name    VARCHAR(80) NOT NULL DEFAULT '' AFTER anal_data_length,
+    ADD COLUMN IF NOT EXISTS anal_data_ip           VARCHAR(20) NOT NULL DEFAULT '' AFTER anal_data_gate_name,
+    ADD COLUMN IF NOT EXISTS anal_data_mac          VARCHAR(20) NOT NULL DEFAULT '' AFTER anal_data_ip;
 
 ALTER TABLE tb_data_rcv_anal
     MODIFY COLUMN anal_data_stx          VARCHAR(10) NOT NULL DEFAULT '',

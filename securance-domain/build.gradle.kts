@@ -1,4 +1,4 @@
-// securance-domain: JPA 엔티티/리포지토리 + Flyway 마이그레이션.
+// securance-domain: JPA 엔티티/리포지토리 (스키마 관리 없음).
 // 실행 가능한 Spring Boot 앱이 아니라 라이브러리 모듈이므로 org.springframework.boot 플러그인은
 // 적용하지 않는다. 버전 정렬은 io.spring.dependency-management 플러그인 대신 Gradle 표준
 // platform()(BOM) import로 처리한다 — 이 개발 환경에서 io.spring.dependency-management 플러그인을
@@ -24,13 +24,6 @@ dependencies {
 
     // consumer 모듈(securance-server 등)이 JpaRepository/엔티티 타입을 직접 참조하므로 api로 노출한다.
     api("org.springframework.boot:spring-boot-starter-data-jpa")
-    implementation("org.flywaydb:flyway-core")
-    implementation(libs.flyway.mysql)
-    // Spring Boot 4는 autoconfigure를 기능별 모듈로 분리했다 — spring-boot-starter-data-jpa가
-    // spring-boot-hibernate/spring-boot-data-jpa는 끌어오지만 FlywayAutoConfiguration이 들어있는
-    // spring-boot-flyway는 별도 의존성이라 명시하지 않으면 Flyway가 조용히 스킵되고 Hibernate가
-    // ddl-auto: validate를 빈 스키마에 대고 실행해 기동이 실패한다(실 DB 연동 검증 중 발견).
-    implementation("org.springframework.boot:spring-boot-flyway")
     runtimeOnly(libs.mariadb.java.client)
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")

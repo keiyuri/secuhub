@@ -19,7 +19,6 @@ import java.time.LocalDateTime
 @DataJpaTest
 @TestPropertySource(
     properties = [
-        "spring.flyway.enabled=false",
         "spring.jpa.hibernate.ddl-auto=none",
     ],
 )

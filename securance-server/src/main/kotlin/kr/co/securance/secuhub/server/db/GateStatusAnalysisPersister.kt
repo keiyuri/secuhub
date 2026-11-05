@@ -608,9 +608,7 @@ internal class GateStatusAnalysisPersister(
             // anal_data_* 33개 중 30개는 GateControl(SR_Speed_Server)이 write-only(어디서도
             // SELECT하지 않음)로 판단해 2026-08-26 dev DB에서 실제로 DROP했다(GateControl 커밋
             // 8c840c3/41696f2, dev DB 실측 검증 완료). GateControl이 계속 유지하는 3개만 남긴다 —
-            // [DataReceiveAnalysis] KDoc 및
-            // securance-domain/src/main/resources/db/migration/V33__drop_write_only_anal_data_columns.sql
-            // 참고.
+            // [DataReceiveAnalysis] KDoc 참고.
             analDataObjectCode = headerFields.objectCode,
             analDataMotorOperationCount = raw.motorCount,
             analDataMasterInTotalCount = raw.masterInCount,

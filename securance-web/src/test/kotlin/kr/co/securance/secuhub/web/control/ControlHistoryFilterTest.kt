@@ -30,7 +30,6 @@ import java.time.LocalDate
 @ContextConfiguration(classes = [TestJpaApplication::class])
 @TestPropertySource(
     properties = [
-        "spring.flyway.enabled=false",
         "spring.jpa.hibernate.ddl-auto=none",
     ],
 )

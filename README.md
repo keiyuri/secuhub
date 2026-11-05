@@ -13,7 +13,7 @@ MariaDB 저장 프로시저 파이프라인)를 대체하는 Kotlin/Spring Boot 
 secuhub/                          (rootProject.name — 원 요청 아티팩트명 유지)
 ├── securance-common/              게이트 타입 코드/공용 예외/16진 유틸 — Spring 비의존
 ├── securance-protocol/            SpeedGate 바이너리 프로토콜 코덱 — Spring 비의존
-├── securance-domain/              JPA 엔티티/리포지토리 + Flyway 마이그레이션
+├── securance-domain/              JPA 엔티티/리포지토리 + 기동 시 DB 객체 점검(조회 전용, 스키마 변경 없음)
 ├── securance-server/              게이트 TCP 연동 전용(Reactor Netty, 커넥션 액터) — Quartz 없음
 ├── securance-scheduler/           Quartz 잡 전용 — securance-server의 GateConnectionRegistry만 의존
 ├── securance-web/                 Spring MVC + Thymeleaf 대시보드
@@ -90,7 +90,7 @@ Vitest 환경에서만 내부 함수를 노출한다.
 - `./gradlew.bat build` — 전 모듈 컴파일 및 단위테스트 통과 확인 완료(체크섬/BCD 인코딩,
   프레임 재조립, 패킷 diff, 커넥션 액터 백프레셔, YnConverter 등).
 - `:securance-app:bootJar` — 실행 가능 JAR 패키징 확인 완료.
-- **실제 MariaDB에 대한 Flyway 마이그레이션 적용 / `bootRun` 기동은 이 환경에 DB가 없어 미검증** —
+- **실제 MariaDB에 대한 기동 시 DB 객체 점검 / `bootRun` 기동은 이 환경에 DB가 없어 미검증** —
   로컬에서 `application-local.yml` 설정 후 `./scripts/run-local.ps1`로 직접 확인 필요.
 - 1,000+ 동시 연결 부하 테스트(계획서 3.7/8절)는 미실시 — 별도 목(mock) TCP 클라이언트 도구로 검증 필요.
 

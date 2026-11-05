@@ -26,7 +26,6 @@ import org.springframework.test.context.TestPropertySource
 @DataJpaTest
 @TestPropertySource(
     properties = [
-        "spring.flyway.enabled=false",
         "spring.jpa.hibernate.ddl-auto=none",
     ],
 )

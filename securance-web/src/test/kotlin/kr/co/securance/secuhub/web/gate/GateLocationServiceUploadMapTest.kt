@@ -39,7 +39,6 @@ import javax.imageio.ImageIO
 @ContextConfiguration(classes = [TestJpaApplication::class])
 @TestPropertySource(
     properties = [
-        "spring.flyway.enabled=false",
         "spring.jpa.hibernate.ddl-auto=none",
     ],
 )

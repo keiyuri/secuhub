@@ -132,6 +132,7 @@ class CameraViewControllerTest {
         val limited = CameraRelay(CameraRelaySettings(maxStreamsPerUser = 1)) { FakeProcess("frame".toByteArray()) }
         limited.open("rtsp://10.0.0.1/live", "kim").use {
             val request = MockHttpServletRequest().apply { userPrincipal = TestingAuthenticationToken("kim", "") }
+            sessions.registerNewSession(request.getSession(true)!!.id, "kim")
             val response = MockHttpServletResponse()
 
             controllerWith(limited, sessions).stream("group", 10, request, response)
@@ -182,6 +183,35 @@ class CameraViewControllerTest {
         val sent = watch { sessions.removeSessionInformation(it) }
 
         assertEquals(16 * 1024, sent.length)
+    }
+
+    // 영상을 여는 데 수십 초가 걸릴 수 있다. 그사이 로그아웃하면 "레지스트리에 없음"을 통과로 보면 안 된다.
+    @Test
+    fun `영상을 여는 동안 로그인이 끝나면 아무것도 보내지 않는다`() {
+        val request = MockHttpServletRequest().apply { userPrincipal = viewer }
+        val sessionId = request.getSession(true)!!.id
+        sessions.registerNewSession(sessionId, "v")
+        val slow = CameraRelay(CameraRelaySettings()) {
+            sessions.removeSessionInformation(sessionId)
+            FakeProcess("frame".toByteArray())
+        }
+        val response = MockHttpServletResponse()
+
+        controllerWith(slow, sessions).stream("group", 10, request, response)
+
+        assertEquals("", response.contentAsString)
+    }
+
+    @Test
+    fun `로그인이 이미 끝난 요청에는 ffmpeg를 띄우지 않는다`() {
+        val request = MockHttpServletRequest().apply { userPrincipal = viewer }
+        request.getSession(true)
+        val response = MockHttpServletResponse()
+
+        controller.stream("group", 10, request, response)
+
+        assertEquals(401, response.status)
+        assertEquals(0, launched)
     }
 
     @Test

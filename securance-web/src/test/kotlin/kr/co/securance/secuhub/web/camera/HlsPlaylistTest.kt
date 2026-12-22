@@ -96,7 +96,19 @@ class HlsPlaylistTest {
     // 같은 서버에서 다시 내보내는 구성(로컬 중계기)은 계속 쓸 수 있어야 한다.
     @Test
     fun `등록한 주소가 서버 내부면 내부 영상 주소를 허용한다`() {
-        assertEquals("http://localhost/a.m3u8", pick("#EXT-X-STREAM-INF:BANDWIDTH=1\nhttp://localhost/a.m3u8\n", "http://127.0.0.1/m.m3u8"))
+        assertEquals("http://127.0.0.1:81/a.m3u8", pick("#EXT-X-STREAM-INF:BANDWIDTH=1\nhttp://127.0.0.1:81/a.m3u8\n", "http://127.0.0.1/m.m3u8"))
+    }
+
+    @Test
+    fun `내부 주소 예외는 등록한 호스트에만, 직접 적은 주소에만 적용한다`() {
+        val toInternal = "#EXT-X-STREAM-INF:BANDWIDTH=1\nhttp://127.0.0.2/a.m3u8\n"
+
+        assertFailsWith<CameraStreamException> { pick(toInternal, "http://127.0.0.1/m.m3u8") }
+        assertFailsWith<CameraStreamException> {
+            HlsPlaylist.pickVariant(toInternal, URI("http://camera.test/m.m3u8")) { true }
+        }
+        // 내부로 풀리는 이름은 읽으러 가지도 않는다.
+        assertFailsWith<CameraStreamException> { HlsPlaylist.resolve("http://camera.test/m.m3u8") { true } }
     }
 
     @Test

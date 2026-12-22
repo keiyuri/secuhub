@@ -35,6 +35,8 @@ object HlsPlaylist {
         if (!isHttp(uri) || uri.path?.endsWith(".m3u8", ignoreCase = true) != true) return address
         // 시청자가 기다리는 시간은 정해져 있어 리다이렉트를 여러 번 거쳐도 전체 시간은 늘리지 않는다.
         val deadline = System.nanoTime() + TIMEOUT.toNanos()
+        // 이름이 서버 내부로 풀리면 읽으러 가지도 않는다.
+        if (!allowed(uri, uri, isInternal)) reject()
         var current: URI = uri
         repeat(MAX_REDIRECTS + 1) {
             val reply = runCatching { fetch(current, deadline) }.getOrNull() ?: return address
@@ -82,14 +84,16 @@ object HlsPlaylist {
         }
     }
 
-    // 사설망은 카메라가 있는 곳이라 막지 않는다. 서버 자신과 링크 로컬(클라우드 메타데이터)만 막는다.
     private fun isInternalHost(host: String): Boolean = runCatching {
-        InetAddress.getAllByName(host).any { it.isLoopbackAddress || it.isLinkLocalAddress || it.isAnyLocalAddress }
+        InetAddress.getAllByName(host).any(::isServerSide)
     }.getOrDefault(false)
 
-    // 관리자가 내부 주소를 등록했다면(로컬 중계기) 그 구성은 그대로 쓴다.
-    private fun allowed(target: URI, origin: URI, isInternal: (String) -> Boolean) =
-        !isInternal(target.host) || isInternal(origin.host)
+    // 관리자가 내부 주소를 직접 등록했다면(로컬 중계기) 그 호스트는 쓸 수 있다.
+    private fun allowed(target: URI, origin: URI, isInternal: (String) -> Boolean): Boolean {
+        if (!isInternal(target.host)) return true
+        val trusted = normalizeHost(origin.host)
+        return isLiteralHost(trusted) && normalizeHost(target.host) == trusted && isInternal(origin.host)
+    }
 
     private fun reject(): Nothing =
         throw CameraStreamException(HttpStatus.BAD_GATEWAY, "재생목록이 허용되지 않는 주소를 가리킵니다.")

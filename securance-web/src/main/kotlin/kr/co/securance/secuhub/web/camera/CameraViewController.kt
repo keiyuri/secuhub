@@ -129,6 +129,12 @@ class CameraViewController(
         }
         // GET 매핑은 HEAD도 받는다. HEAD는 본문을 버려 시청자가 떠난 것을 알 수 없어 영상을 열지 않는다.
         if (request.method == "HEAD") return
+        // 영상을 여는 데 수십 초가 걸릴 수 있어, 그사이의 로그아웃을 놓치지 않게 열기 전에 잡는다.
+        val loggedIn = loginCheck(request)
+        if (!loggedIn()) {
+            fail(response, HttpStatus.UNAUTHORIZED, "로그인이 끝났습니다. 다시 로그인하세요.")
+            return
+        }
         try {
             // 로그인 없이 여는 설정에서는 접속 주소로 사람을 나눈다.
             relay.open(address, request.userPrincipal?.name ?: request.remoteAddr).use { stream ->
@@ -136,7 +142,7 @@ class CameraViewController(
                 response.setHeader("Cache-Control", "no-store")
                 // 리버스 프록시가 모아서 보내면 영상이 멈춘 것처럼 보인다.
                 response.setHeader("X-Accel-Buffering", "no")
-                stream.copyTo(response.outputStream, loginCheck(request))
+                stream.copyTo(response.outputStream, loggedIn)
             }
         } catch (ex: CameraStreamException) {
             // 주소에는 계정이 들어 있을 수 있어 대상 번호만 남긴다.
@@ -153,9 +159,11 @@ class CameraViewController(
      */
     private fun loginCheck(request: HttpServletRequest): () -> Boolean {
         val sessionId = request.getSession(false)?.id
-        // 처음부터 레지스트리에 없는 요청은 판단할 근거가 없어 끊지 않는다.
-        if (sessionId == null || sessions.getSessionInformation(sessionId) == null) return { true }
-        return { sessions.getSessionInformation(sessionId)?.isExpired == false }
+        val live = { sessionId != null && sessions.getSessionInformation(sessionId)?.isExpired == false }
+        // 로그인 없이 여는 설정의 익명 요청만 판단할 근거가 없어 끊지 않는다.
+        // 로그인한 요청이 레지스트리에 없으면 이미 끝난 로그인이다.
+        if (request.userPrincipal == null && !live()) return { true }
+        return live
     }
 
     private fun fail(response: HttpServletResponse, status: HttpStatus, message: String) {

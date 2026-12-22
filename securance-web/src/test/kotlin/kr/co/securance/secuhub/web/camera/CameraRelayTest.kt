@@ -35,6 +35,25 @@ class CameraRelayTest {
         return CameraRelay(settings) { queue.removeFirst() }
     }
 
+    // HTTP 영상의 접속은 모두 프록시를 거쳐야 하고, 그 응답이 프록시 밖의 프로토콜을 열 수 없어야 한다.
+    @Test
+    fun `http 영상에만 프록시를 붙이고 프로토콜을 좁힌다`() {
+        val commands = mutableListOf<List<String>>()
+        val relay = CameraRelay(CameraRelaySettings()) {
+            commands.add(it)
+            FakeProcess(byteArrayOf(1))
+        }
+
+        relay.open("http://10.0.0.1/live").close()
+        relay.open("rtsp://10.0.0.1/live").close()
+
+        val (http, rtsp) = commands
+        assertTrue(http[http.indexOf("-http_proxy") + 1].startsWith("http://127.0.0.1:"))
+        assertFalse("udp" in http[http.indexOf("-protocol_whitelist") + 1])
+        assertFalse("-http_proxy" in rtsp)
+        assertTrue("udp" in rtsp[rtsp.indexOf("-protocol_whitelist") + 1])
+    }
+
     @Test
     fun `ffmpeg 출력을 그대로 흘려보내고 닫으면 프로세스를 끝낸다`() {
         val process = FakeProcess("--ffmpeg frame".toByteArray())

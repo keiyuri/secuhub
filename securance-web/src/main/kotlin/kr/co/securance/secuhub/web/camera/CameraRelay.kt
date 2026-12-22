@@ -42,16 +42,31 @@ fun interface CameraProcessLauncher {
 private const val IO_TIMEOUT_MICROS = "10000000"
 private const val PROTOCOLS = "rtsp,rtp,udp,tcp,tls,http,https,httpproxy,crypto,srtp"
 
+// HTTP 입력의 응답(SDP 등)이 프록시를 거치지 않는 rtp·udp 주소를 열게 하지 않는다. tcp는 http·tls의 바탕이다.
+private const val HTTP_PROTOCOLS = "tcp,tls,http,https,httpproxy,crypto"
+
+private fun isHttpAddress(address: String) =
+    address.startsWith("http://", ignoreCase = true) || address.startsWith("https://", ignoreCase = true)
+
+/** `no_proxy`가 있으면 ffmpeg가 그 대상은 프록시를 건너뛰므로 지우고 띄운다. */
+fun startFfmpeg(command: List<String>): Process {
+    val builder = ProcessBuilder(command)
+    builder.environment().keys.removeIf { it.equals("no_proxy", ignoreCase = true) }
+    // stderr를 읽지 않으면 버퍼가 차서 ffmpeg가 멈춘다. 주소가 찍힐 수 있어 로그로도 옮기지 않는다.
+    return builder.redirectError(ProcessBuilder.Redirect.DISCARD).start()
+}
+
 /** RTSP/HTTP 주소를 브라우저가 읽을 수 있는 MJPEG(multipart)로 바꾸는 ffmpeg 명령. */
-fun ffmpegCommand(settings: CameraRelaySettings, address: String): List<String> {
+fun ffmpegCommand(settings: CameraRelaySettings, address: String, proxy: String? = null): List<String> {
     val input = if (address.startsWith("rtsp", ignoreCase = true)) {
         // 사설망 카메라는 UDP가 막히거나 깨지는 경우가 많아 TCP로 받는다.
         listOf("-rtsp_transport", "tcp", "-timeout", IO_TIMEOUT_MICROS)
     } else {
         // http(s)는 파일일 수 있어, -re가 없으면 빨리감기처럼 내려온다.
-        listOf("-rw_timeout", IO_TIMEOUT_MICROS, "-re")
+        listOfNotNull("-rw_timeout", IO_TIMEOUT_MICROS, "-re") + proxy?.let { listOf("-http_proxy", it) }.orEmpty()
     }
-    return listOf(settings.ffmpegPath, "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", PROTOCOLS) +
+    val protocols = if (isHttpAddress(address)) HTTP_PROTOCOLS else PROTOCOLS
+    return listOf(settings.ffmpegPath, "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", protocols) +
         input +
         listOf(
             "-i", address,
@@ -68,6 +83,8 @@ class CameraRelay(
     private val settings: CameraRelaySettings,
     /** HLS 마스터 주소를 영상 주소로 바꾼다. */
     private val resolve: (String) -> String = { it },
+    /** HTTP(S) 영상 하나가 거쳐 갈 프록시를 등록한 주소로 만든다. */
+    private val proxyFor: (String) -> CameraProxy = { CameraProxy(it) },
     private val launcher: CameraProcessLauncher,
 ) {
     private val logger = LoggerFactory.getLogger(CameraRelay::class.java)
@@ -99,8 +116,11 @@ class CameraRelay(
             )
         }
         var process: Process? = null
+        var proxy: CameraProxy? = null
         try {
-            val started = launch(resolve(valid))
+            // 내부 주소 허용 여부는 재생목록에서 고른 주소가 아니라 관리자가 등록한 주소로 정한다.
+            if (isHttpAddress(valid)) proxy = proxyFor(valid)
+            val started = launch(resolve(valid), proxy?.url)
             process = started
             active.add(started)
             val timeout = watchdog.schedule({ started.destroyForcibly() }, settings.startTimeoutSeconds, TimeUnit.SECONDS)
@@ -115,9 +135,9 @@ class CameraRelay(
             if (count < 0) {
                 throw CameraStreamException(HttpStatus.BAD_GATEWAY, "카메라에 연결하지 못했습니다. 주소와 카메라 상태를 확인하세요.")
             }
-            return CameraStream(started, buffer.copyOf(count), viewer)
+            return CameraStream(started, buffer.copyOf(count), viewer, proxy)
         } catch (ex: Throwable) {
-            release(process, viewer)
+            release(process, viewer, proxy)
             throw ex
         }
     }
@@ -150,8 +170,8 @@ class CameraRelay(
     }
 
     // 주소에 계정이 들어 있을 수 있어 명령줄은 로그에 남기지 않는다.
-    private fun launch(address: String): Process = try {
-        launcher.launch(ffmpegCommand(settings, address))
+    private fun launch(address: String, proxy: String?): Process = try {
+        launcher.launch(ffmpegCommand(settings, address, proxy))
     } catch (ex: IOException) {
         logger.error("ffmpeg를 실행하지 못했습니다. securance.camera.ffmpeg-path를 확인하세요: {}", settings.ffmpegPath)
         throw CameraStreamException(HttpStatus.SERVICE_UNAVAILABLE, "서버에서 ffmpeg를 실행하지 못했습니다. 관리자에게 문의하세요.")
@@ -171,11 +191,12 @@ class CameraRelay(
         viewer?.let { viewers.computeIfPresent(it) { _, count -> if (count > 1) count - 1 else null } }
     }
 
-    private fun release(process: Process?, viewer: String?) {
+    private fun release(process: Process?, viewer: String?, proxy: CameraProxy?) {
         process?.let {
             it.destroyForcibly()
             active.remove(it)
         }
+        proxy?.close()
         slots.release()
         leave(viewer)
     }
@@ -193,11 +214,13 @@ class CameraRelay(
         private val process: Process,
         private val first: ByteArray,
         private val viewer: String?,
+        private val proxy: CameraProxy?,
     ) : AutoCloseable {
         private val closed = AtomicBoolean()
 
         /** 카메라가 끊기거나 [allowed]가 거짓이 되면 돌아오고, 시청자가 떠나면 [IOException]이 난다. */
         fun copyTo(out: OutputStream, allowed: () -> Boolean = { true }) {
+            if (!allowed()) return
             out.write(first)
             out.flush()
             val buffer = ByteArray(BUFFER_SIZE)
@@ -210,7 +233,7 @@ class CameraRelay(
         }
 
         override fun close() {
-            if (closed.compareAndSet(false, true)) release(process, viewer)
+            if (closed.compareAndSet(false, true)) release(process, viewer, proxy)
         }
     }
 
@@ -226,8 +249,6 @@ class CameraRelay(
 @EnableConfigurationProperties(CameraRelaySettings::class)
 class CameraRelayConfig {
     @Bean
-    fun cameraRelay(settings: CameraRelaySettings) = CameraRelay(settings, HlsPlaylist::resolve) { command ->
-        // stderr를 읽지 않으면 버퍼가 차서 ffmpeg가 멈춘다. 주소가 찍힐 수 있어 로그로도 옮기지 않는다.
-        ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-    }
+    fun cameraRelay(settings: CameraRelaySettings) =
+        CameraRelay(settings, HlsPlaylist::resolve, launcher = ::startFfmpeg)
 }

@@ -116,6 +116,8 @@ class SecurityConfig {
                 authorize("/control/**", hasRole("CONTROL"))
                 // 카메라 주소에는 계정 정보가 들어 있을 수 있어 조회도 관리자만 허용한다.
                 authorize("/gates/cameras/**", hasRole("ADMIN"))
+                // 영상은 로그인 요구를 끈 설정(web-login-required=false)에서도 익명에게 열지 않는다.
+                authorize("/cameras/**", hasRole("VIEW"))
                 // Opus 전체 리뷰 지적: GateControlController/GateResetController/ScheduleController의
                 // 실제 게이트 제어(모터 설정, 리셋 실행, 스케줄 적용) 엔드포인트가 /control/**이 아니라
                 // /gates/**, /schedule/** 아래(뷰 페이지와 같은 경로 트리)에 있어, 위 두 규칙으로는

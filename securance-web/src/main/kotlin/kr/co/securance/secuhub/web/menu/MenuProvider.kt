@@ -32,6 +32,7 @@ class MenuProvider {
                 MenuNode.Item("위치", "/gates/locations", popup = true),
                 MenuNode.Item("게이트그룹", "/gates/groups", popup = true),
                 MenuNode.Item("게이트 상세", "/gates/details", popup = true),
+                MenuNode.Item("카메라 보기", "/cameras", popup = true),
                 MenuNode.Item("카메라 주소", "/gates/cameras", popup = true),
                 // 버그 수정(2026-08-11, B5): 전용 컨트롤러 없이 /gates/net-state로 링크돼 있어 404였다.
                 // 온라인/오프라인 연결 상태를 실제로 보여주는 화면은 /gates/reset(GateResetGridService가
@@ -54,6 +55,6 @@ class MenuProvider {
     )
 
     private companion object {
-        val REQUIRED_ROLE = mapOf("/control/history" to "ROLE_CONTROL", "/admin/users" to "ROLE_ADMIN", "/admin/maintenance" to "ROLE_ADMIN", "/gates/cameras" to "ROLE_ADMIN",)
+        val REQUIRED_ROLE = mapOf("/control/history" to "ROLE_CONTROL", "/admin/users" to "ROLE_ADMIN", "/admin/maintenance" to "ROLE_ADMIN", "/gates/cameras" to "ROLE_ADMIN", "/cameras" to "ROLE_VIEW")
     }
 }

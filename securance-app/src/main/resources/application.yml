@@ -92,7 +92,7 @@ securance:
     enabled: true
     fail-on-missing: false
     sequences: tb_net_state_seq
-    views: uvw_anlz_error,uvw_anlz_event,uvw_user_cnt
+    # 레거시 뷰는 코드의 조회로 옮겨 쓰지 않으므로 점검하지 않는다.
     procedures: usp_backup_anlz_del,usp_backup_raw_del,usp_backup_rcv_anlz,usp_backup_rcv_raw,usp_get_analysis_stats,usp_get_code_list,usp_manage_code,usp_net_check_data,usp_partition_check,usp_partition_init,usp_partition_maintain,usp_partition_maintain_all,usp_process_analysis,usp_process_analysis_v4,usp_process_status,usp_rcv_data_raw,usp_rcv_log_anlz
     functions: ufnc_DescError,ufnc_DescErrorAt,ufnc_DescEvent,ufnc_DescEventAt,ufnc_DescSnd,ufnc_GateName,ufnc_GateNameTree,ufnc_GateNm,ufnc_get_code_name,ufnc_get_gate_status,ufnc_get_gate_type,ufnc_get_security_mode,ufnc_get_sensor_error,ufnc_get_user_mode,ufnc_LaneCnt,ufnc_NetStateChk,ufnc_PastDoorCnt,ufnc_PastInCnt,ufnc_PastTotCnt,ufnc_PlcNm,ufn_part_month
   server:
@@ -132,6 +132,15 @@ securance:
   cloud:
     addr: ""                    # 레거시 [CLOUD] CLOUD_ADDR
     port: 0                     # 레거시 [CLOUD] CLOUD_PORT
+
+  # 카메라 영상 중계(/cameras). 서버에 ffmpeg 5 이상이 있어야 한다. 시청 창 하나마다 ffmpeg 프로세스가 하나 뜬다.
+  camera:
+    ffmpeg-path: ${SECURANCE_FFMPEG_PATH:ffmpeg}
+    max-streams: 8              # 동시에 열 수 있는 영상 수
+    max-streams-per-user: 4     # 한 사용자(로그인이 없으면 접속 주소)가 동시에 열 수 있는 영상 수
+    fps: 10
+    keep-alive-idle-minutes: 0  # 0보다 크면, 이 시간 동안 입력이 없는 시청 화면은 세션을 유지하지 않는다(0 = 보는 동안 계속 유지)
+    max-width: 960              # 이보다 넓은 영상은 줄여서 보낸다(재인코딩 부하·대역폭 절감)
 
   messaging:
     rabbitmq:

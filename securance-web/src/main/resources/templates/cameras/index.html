@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/dashboard-layout}">
+<head><title>카메라 보기</title></head>
+<body>
+<div layout:fragment="content">
+  <div class="card">
+    <div class="list-group list-group-flush">
+      <div class="list-group-item text-center text-muted" th:if="${#lists.isEmpty(cameras)}">카메라 주소가 등록된 게이트가 없습니다.</div>
+      <a class="list-group-item list-group-item-action" th:each="camera : ${cameras}"
+         th:href="@{/cameras/{kind}/{id}(kind=${camera.kind},id=${camera.id})}">
+        <span class="badge text-bg-secondary me-2" th:text="${camera.kind == 'group'} ? '그룹' : '게이트'"></span>
+        <span th:text="${camera.name}"></span>
+      </a>
+    </div>
+  </div>
+</div>
+</body>
+</html>

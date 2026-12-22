@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/dashboard-layout}">
+<head><title>카메라 보기</title></head>
+<body>
+<div layout:fragment="content">
+  <style>
+    .camera-frame { width: 100%; max-height: 65vh; min-height: 12rem; object-fit: contain; background: #000; }
+    /* 실시간이 아닌 화면은 흐리게 해 지금 상태로 오인하지 않게 한다. */
+    .camera-frame.camera-stale { opacity: .35; filter: grayscale(1); }
+  </style>
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <h5 class="mb-0" th:text="${camera.name}"></h5>
+    <a class="btn btn-sm btn-outline-secondary" th:href="@{/cameras}">목록</a>
+  </div>
+
+  <div class="alert alert-warning" th:unless="${configured}">등록된 카메라 주소가 없습니다.</div>
+
+  <div class="camera-view card mb-2" th:if="${configured}"
+       th:attr="data-stream-url=@{/cameras/{kind}/{id}/stream(kind=${camera.kind},id=${camera.id})},data-keepalive-url=@{/cameras/keepalive},data-keepalive-idle-minutes=${keepAliveIdleMinutes}">
+    <img class="camera-frame camera-stale" th:alt="${camera.name} + ' 카메라 영상'"/>
+    <div class="card-footer d-flex gap-2 align-items-center">
+      <button type="button" class="btn btn-sm btn-primary camera-connect">다시 연결</button>
+      <button type="button" class="btn btn-sm btn-secondary camera-stop">중지</button>
+      <span class="camera-status small" role="status"></span>
+    </div>
+  </div>
+
+  <div class="camera-controls card" th:unless="${#lists.isEmpty(gates)}">
+    <div class="card-body">
+      <span class="camera-lane" th:each="gate : ${gates}" hidden
+            th:attr="data-name=${gate.name},data-dtl-ip=${gate.dtlIp},data-lane=${gate.laneNo},data-reverse=${gate.reverseCapable}"></span>
+      <label class="form-label" for="cameraTarget">제어 대상</label>
+      <select class="form-select form-select-sm camera-target mb-2" id="cameraTarget">
+        <option value="" th:if="${#lists.size(gates) > 1}" th:text="'전체 (' + ${#lists.size(gates)} + '대)'"></option>
+        <option th:each="gate, stat : ${gates}" th:value="${stat.index}" th:text="${gate.name}"></option>
+      </select>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-sm btn-outline-primary" data-command="OPEN">상시 개방</button>
+        <button type="button" class="btn btn-sm btn-outline-danger" data-command="CLOSE">상시 폐쇄</button>
+        <button type="button" class="btn btn-sm btn-outline-success" data-command="NORMAL">정상 복구</button>
+        <button type="button" class="btn btn-sm btn-outline-warning" data-command="FREE_FREE">FREE 모드</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-command="REVERSE_OPEN">역방향 개방</button>
+      </div>
+      <div class="camera-result small mt-2" role="status" style="white-space: pre-line"></div>
+    </div>
+  </div>
+</div>
+
+<th:block layout:fragment="scripts">
+  <script th:src="@{/js/dashboard-widgets.js}"></script>
+  <script th:src="@{/js/camera-view.js}"></script>
+</th:block>
+</body>
+</html>

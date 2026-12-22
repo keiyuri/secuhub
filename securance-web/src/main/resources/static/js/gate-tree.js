@@ -472,7 +472,7 @@
       // 존재 — dashboard.html 우클릭 메뉴 주석 참고). 5개 제어 명령(개방~역방향 개방)은 세 계층
       // 모두에서 항상 노출되므로 이 필터 대상이 아니다(마크업에 data-requires-node-type 없음).
       menu.querySelectorAll('[data-requires-node-type]').forEach(function (menuLi) {
-        menuLi.style.display = menuLi.getAttribute('data-requires-node-type') === nodeType ? '' : 'none';
+        menuLi.style.display = menuLi.getAttribute('data-requires-node-type').split(' ').indexOf(nodeType) >= 0 ? '' : 'none';
       });
 
       // "역방향 개방" 항목은 Flap 게이트(gate_type_code=2)에서만 노출한다 — 다른 타입 게이트는
@@ -598,6 +598,15 @@
       // (selected)로 옮겨두고 이후로는 이 변수만 사용한다.
       var selected = target;
       hideMenu();
+
+      if (action === 'camera-view') {
+        if (selected.type === 'loc') return;
+        var cameraUrl = '/cameras/' + (selected.type === 'dtl' ? 'gate/' + selected.dtlId : 'group/' + selected.grpId);
+        // 팝업으로 열면 대시보드를 벗어나지 않고, 닫을 때 iframe이 비워져 영상 중계도 끝난다.
+        if (window.GatePopupModal && window.GatePopupModal.ready) window.GatePopupModal.open(cameraUrl, '카메라 보기');
+        else window.location.href = cameraUrl;
+        return;
+      }
 
       // 모드 변경/모터 설정은 페이지 이동(단일 dtlId 필요)이라 GRP/LOC 범위에서는 메뉴 자체가
       // 숨겨지지만, 방어적으로 한 번 더 확인한다.

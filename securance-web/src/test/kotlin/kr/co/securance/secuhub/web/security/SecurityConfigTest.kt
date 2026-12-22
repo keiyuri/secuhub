@@ -38,6 +38,7 @@ class SecurityTestFixtureController {
     @GetMapping("/vendor/probe") fun vendor() = "vendor-ok"
     @GetMapping("/js/probe") fun js() = "js-ok"
     @GetMapping("/css/probe") fun css() = "css-ok"
+    @GetMapping("/cameras/probe") fun cameraView() = "camera-ok"
 
     // Major #10(2026-08-13 코드 리뷰) 회귀 방지용 — 실제 GateControlController(/gates/details/{id}/mode)
     // 와 마스터 데이터 컨트롤러(GateGroupController, /gates/groups)의 경로 형태를 그대로 흉내낸다.
@@ -96,6 +97,17 @@ class SecurityConfigTest {
         mockMvc.get("/dashboard").andExpect {
             status { is3xxRedirection() }
         }
+    }
+
+    @Test
+    fun `인증 없이는 카메라 영상 경로에 접근할 수 없다`() {
+        mockMvc.get("/cameras/probe").andExpect { status { is3xxRedirection() } }
+    }
+
+    @Test
+    @WithMockUser(roles = [])
+    fun `ROLE_VIEW가 없으면 카메라 영상 경로에서 거부된다`() {
+        mockMvc.get("/cameras/probe").andExpect { status { isForbidden() } }
     }
 
     @Test

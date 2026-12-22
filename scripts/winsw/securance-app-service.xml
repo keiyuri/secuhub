@@ -19,6 +19,10 @@
 
   <workingdirectory>%BASE%</workingdirectory>
 
+  <!-- 카메라 보기에 필요하다. 서비스 계정은 사용자 PATH를 보지 않으므로, ffmpeg.exe를 모든 계정이 읽을 수 있는
+       위치에 두고 전체 경로를 적은 뒤 아래 줄의 주석을 해제한다. -->
+  <!-- <env name="SECURANCE_FFMPEG_PATH" value="C:\ffmpeg\bin\ffmpeg.exe"/> -->
+
   <log mode="roll-by-size">
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>30</keepFiles>

@@ -71,6 +71,11 @@ Vitest 환경에서만 내부 함수를 노출한다.
 ## 필수 사전 준비물
 
 - **JDK 21**
+- **ffmpeg 5 이상** — 「카메라 보기」(`/cameras`)에만 필요하다. Windows 서비스는 `winget`처럼 사용자에게만 설치한
+  ffmpeg를 `PATH`에서 찾지 못하므로, 환경변수 `SECURANCE_FFMPEG_PATH`에 `ffmpeg.exe`의 전체 경로를 적는다
+  (`scripts/winsw/securance-app-service.xml`의 `<env>` 예시). 실행하지 못하면 기동 로그에 경고가 남는다.
+  동시 영상 수는 `securance.camera.max-streams`(전체 8)·`max-streams-per-user`(사용자별 4)로 정한다. 영상을 보는 동안에는
+  로그인이 유지되며, 자리를 비운 화면을 만료시키려면 `keep-alive-idle-minutes`를 0보다 크게 한다.
 - **MariaDB 10.11** (Windows 설치본 또는 기존 개발 서버) — `application-local.yml`에 접속 정보 설정
 - RabbitMQ/Redis는 **선택**(`securance.messaging.rabbitmq.enabled` / `securance.cache.redis.enabled`,
   기본값 `false`) — 로컬 개발에는 필요 없음

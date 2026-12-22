@@ -27,4 +27,10 @@ data class SecuritySettingsProperties(
      * 본인 확인을 요구하는 2차 인증이다.
      */
     val gateControlReauthRequired: Boolean = false,
+
+    /**
+     * 마우스·키보드 입력이 이 시간(분) 이상 없었던 세션은 다시 로그인해야 게이트 명령을 보낼 수 있다
+     * ([UserActivityTracker]). 0이면 끈다.
+     */
+    val gateControlIdleLoginMinutes: Long = 30,
 )

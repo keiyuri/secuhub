@@ -89,15 +89,14 @@ class GateControlReauthInterceptor(
         response.sendRedirect("${safeRedirectPath(request.getHeader("Referer"))}?reauthError=1")
     }
 
-    /** [MultipartExceptionHandler.safeRedirectPath]와 동일한 정책 — 이 클래스 KDoc 참고. */
-    private fun safeRedirectPath(referer: String?): String {
-        if (referer.isNullOrBlank()) return "/dashboard"
-        val path = runCatching { URI(referer).rawPath }.getOrNull()
-        if (path.isNullOrBlank() || !path.startsWith("/")) return "/dashboard"
-        return path
-    }
+}
 
-    private companion object {
-        val STATE_CHANGING_METHODS = setOf("POST", "PUT", "DELETE")
-    }
+internal val STATE_CHANGING_METHODS = setOf("POST", "PUT", "DELETE")
+
+/** [MultipartExceptionHandler.safeRedirectPath]와 동일한 정책 — [GateControlReauthInterceptor] KDoc 참고. */
+internal fun safeRedirectPath(referer: String?): String {
+    if (referer.isNullOrBlank()) return "/dashboard"
+    val path = runCatching { URI(referer).rawPath }.getOrNull()
+    if (path.isNullOrBlank() || !path.startsWith("/")) return "/dashboard"
+    return path
 }

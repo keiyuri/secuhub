@@ -5,7 +5,10 @@ import kr.co.securance.secuhub.server.control.GateControlRequest
 import kr.co.securance.secuhub.server.control.GateControlResult
 import kr.co.securance.secuhub.server.control.GateControlService as ServerGateControlService
 import kr.co.securance.secuhub.server.control.GateFaultResolutionService
+import kr.co.securance.secuhub.web.common.WebConfig
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import kr.co.securance.secuhub.web.security.GateControlReauthService
+import kr.co.securance.secuhub.web.security.SecuritySettingsProperties
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.anyInt
@@ -14,6 +17,7 @@ import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
 import org.springframework.security.test.context.support.WithMockUser
@@ -47,7 +51,8 @@ private class TestGateControlWebApp : WebMvcConfigurer {
  * SENT되었을 때만 장애를 해제한다"는 계약을 검증한다.
  */
 @WebMvcTest(GateControlApiController::class)
-@Import(GateControlApiController::class)
+@Import(GateControlApiController::class, WebConfig::class)
+@EnableConfigurationProperties(SecuritySettingsProperties::class)
 class GateControlApiControllerTest {
 
     @Autowired
@@ -61,6 +66,9 @@ class GateControlApiControllerTest {
 
     @MockitoBean
     private lateinit var fireGuard: FireCommandGuard
+
+    @MockitoBean
+    private lateinit var reauthService: GateControlReauthService
 
     @MockitoBean
     private lateinit var scopeProvider: AccessScopeProvider
@@ -131,6 +139,29 @@ class GateControlApiControllerTest {
         }.andExpect {
             status { isConflict() }
             jsonPath("$.fireConfirmRequired") { value(true) }
+        }
+        Mockito.verifyNoInteractions(gateControlService)
+    }
+
+    // 인터셉터가 게이트 명령 경로에 실제로 등록돼 있는지까지 확인한다.
+    @Test
+    @WithMockUser
+    fun `자리를 비운 세션의 명령은 401이고 전송하지 않는다`() {
+        val stale = org.springframework.mock.web.MockHttpSession()
+        stale.setAttribute(
+            kr.co.securance.secuhub.web.security.UserActivityTracker.LAST_INPUT_ATTRIBUTE,
+            System.currentTimeMillis() - 31 * 60_000L,
+        )
+
+        mockMvc.post("/api/gate-control/command") {
+            param("dtlIp", "192.168.0.10")
+            param("dtlLaneNo", "1")
+            param("command", "OPEN")
+            session = stale
+            with(csrf())
+        }.andExpect {
+            status { isUnauthorized() }
+            jsonPath("$.loginRequired") { value(true) }
         }
         Mockito.verifyNoInteractions(gateControlService)
     }

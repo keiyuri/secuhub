@@ -76,6 +76,9 @@ Vitest 환경에서만 내부 함수를 노출한다.
   (`scripts/winsw/securance-app-service.xml`의 `<env>` 예시). 실행하지 못하면 기동 로그에 경고가 남는다.
   동시 영상 수는 `securance.camera.max-streams`(전체 8)·`max-streams-per-user`(사용자별 4)로 정한다. 영상을 보는 동안에는
   로그인이 유지되며, 자리를 비운 화면을 만료시키려면 `keep-alive-idle-minutes`를 0보다 크게 한다.
+- 자리를 비운 화면에서의 게이트 조작을 막기 위해, 마우스·키보드 입력이 30분 이상 없었던 세션은 다시 로그인해야
+  게이트 명령을 보낼 수 있다(영상·상태 화면은 계속 보인다). 기준 시간은
+  `securance.security.gate-control-idle-login-minutes`로 바꾸며 0이면 끈다.
 - **MariaDB 10.11** (Windows 설치본 또는 기존 개발 서버) — `application-local.yml`에 접속 정보 설정
 - RabbitMQ/Redis는 **선택**(`securance.messaging.rabbitmq.enabled` / `securance.cache.redis.enabled`,
   기본값 `false`) — 로컬 개발에는 필요 없음

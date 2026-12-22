@@ -111,6 +111,16 @@
   <script th:src="@{/vendor/adminlte/js/adminlte.min.js}"></script>
   <script th:src="@{/vendor/sortablejs/sortable.min.js}"></script>
   <script th:src="@{/js/gate-popup-modal.js}"></script>
+  <!--/* 자리를 오래 비워 게이트 명령이 막혔을 때의 안내. 명령 버튼과 결과 문구를 가리지 않도록 위쪽에 띄운다.
+       다시 로그인은 로그아웃을 거친다(게이트 팝업 iframe 안에서도 창 전체가 이동하도록 _top). */-->
+  <div id="idle-login-notice" class="alert alert-warning shadow position-fixed top-0 start-50 translate-middle-x mt-2 d-none"
+       role="alert" style="z-index: 2000; width: max-content; max-width: 95vw" th:attr="data-activity-url=@{/session/activity}">
+    <form th:action="@{/logout}" method="post" target="_top" class="d-flex align-items-center gap-3 mb-0">
+      <span>자리를 비운 시간이 길어 게이트 명령이 잠겼습니다.</span>
+      <button type="submit" class="btn btn-warning btn-sm text-nowrap">다시 로그인</button>
+    </form>
+  </div>
+  <script th:src="@{/js/user-activity.js}"></script>
   <script th:src="@{/js/dashboard-widgets.js}" layout:fragment="scripts"></script>
 </body>
 </html>

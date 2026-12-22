@@ -46,6 +46,10 @@ class SecurityConfig {
      * 사용자의 재로그인까지 막을 수 있다.
      */
     @Bean
+    fun userActivityTracker(securitySettings: SecuritySettingsProperties): UserActivityTracker =
+        UserActivityTracker(securitySettings.gateControlIdleLoginMinutes)
+
+    @Bean
     fun httpSessionEventPublisher(): HttpSessionEventPublisher = HttpSessionEventPublisher()
 
     /**

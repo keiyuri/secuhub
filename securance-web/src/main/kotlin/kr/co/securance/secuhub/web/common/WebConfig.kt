@@ -1,9 +1,11 @@
 package kr.co.securance.secuhub.web.common
 
 import tools.jackson.databind.ObjectMapper
+import kr.co.securance.secuhub.web.security.GateControlIdleInterceptor
 import kr.co.securance.secuhub.web.security.GateControlReauthInterceptor
 import kr.co.securance.secuhub.web.security.GateControlReauthService
 import kr.co.securance.secuhub.web.security.SecuritySettingsProperties
+import kr.co.securance.secuhub.web.security.UserActivityTracker
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Configuration
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry
@@ -41,20 +43,30 @@ class WebConfig(
     // 재인증 대상이어야 한다 — 컨트롤러가 "스캐폴드 단계"라 제외했던 이전 주석은 더 이상 맞지
     // 않으므로 대상에 포함한다.
     override fun addInterceptors(registry: InterceptorRegistry) {
+        // 트래커는 상태를 세션에만 두므로 빈을 받지 않고 만든다 — @WebMvcTest 슬라이스에도 그대로 걸린다.
+        val idle = GateControlIdleInterceptor(
+            UserActivityTracker(securitySettingsProperties.gateControlIdleLoginMinutes),
+            objectMapper,
+        )
+        registry.addInterceptor(idle).addPathPatterns(GATE_CONTROL_PATHS)
         registry.addInterceptor(GateControlReauthInterceptor(securitySettingsProperties, gateControlReauthService, objectMapper))
-            .addPathPatterns(
-                "/api/gate-control/**",
-                "/gates/details/*/mode",
-                "/gates/details/*/motor",
-                "/gates/details/*/fast-motor",
-                "/gates/details/*/device/*",
-                "/gates/reset/execute",
-                "/schedule/apply",
-                "/schedule/reset",
-                "/schedule/timezones",
-                "/schedule/timezones/sync",
-                "/schedule/timezones/*",
-                "/schedule/timezones/*/delete",
-            )
+            .addPathPatterns(GATE_CONTROL_PATHS)
+    }
+
+    private companion object {
+        val GATE_CONTROL_PATHS = listOf(
+            "/api/gate-control/**",
+            "/gates/details/*/mode",
+            "/gates/details/*/motor",
+            "/gates/details/*/fast-motor",
+            "/gates/details/*/device/*",
+            "/gates/reset/execute",
+            "/schedule/apply",
+            "/schedule/reset",
+            "/schedule/timezones",
+            "/schedule/timezones/sync",
+            "/schedule/timezones/*",
+            "/schedule/timezones/*/delete",
+        )
     }
 }

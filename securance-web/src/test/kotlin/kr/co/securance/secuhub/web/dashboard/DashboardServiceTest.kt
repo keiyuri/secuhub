@@ -48,8 +48,8 @@ class DashboardServiceTest {
         // 실제 미해결 오류가 8건보다 많은 경우(여기서는 42건)를 재현해, 카운트가 8로 잘리지
         // 않고 별도 COUNT 쿼리 결과(countRecentUnresolvedErrors)를 그대로 쓰는지 검증한다.
         val netStateRepository = mock(NetStateRepository::class.java)
-        `when`(netStateRepository.countByDtlState("Y")).thenReturn(10L)
-        `when`(netStateRepository.countByDtlState("N")).thenReturn(2L)
+        `when`(netStateRepository.countRegisteredByDtlState("Y")).thenReturn(10L)
+        `when`(netStateRepository.countRegisteredByDtlState("N")).thenReturn(2L)
 
         val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
         // 목록 조회는 여전히 상위 8건만 반환(페이지 제한 그대로 유지되는지도 함께 확인).
@@ -73,7 +73,7 @@ class DashboardServiceTest {
         // 회귀 방지 테스트: 예전에는 컨트롤러가 summary()/recentUnresolvedErrors()를 각각 호출해
         // findRecentUnresolvedErrors가 페이지 로드마다 중복 실행됐다.
         val netStateRepository = mock(NetStateRepository::class.java)
-        `when`(netStateRepository.countByDtlState(anyKt())).thenReturn(0L)
+        `when`(netStateRepository.countRegisteredByDtlState(anyKt())).thenReturn(0L)
 
         val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
         `when`(analysisRepository.findRecentUnresolvedErrors(anyKt(), anyKt())).thenReturn(emptyList())
@@ -92,7 +92,7 @@ class DashboardServiceTest {
         var countSinceDate: String? = null
 
         val netStateRepository = mock(NetStateRepository::class.java)
-        `when`(netStateRepository.countByDtlState(anyKt())).thenReturn(0L)
+        `when`(netStateRepository.countRegisteredByDtlState(anyKt())).thenReturn(0L)
 
         val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
         doAnswer { invocation ->
@@ -113,7 +113,7 @@ class DashboardServiceTest {
     @Test
     fun `오류 상세 설명이 모두 비어있으면 기본 문구로 대체된다`() {
         val netStateRepository = mock(NetStateRepository::class.java)
-        `when`(netStateRepository.countByDtlState(anyKt())).thenReturn(0L)
+        `when`(netStateRepository.countRegisteredByDtlState(anyKt())).thenReturn(0L)
 
         val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
         `when`(analysisRepository.findRecentUnresolvedErrors(anyKt(), anyKt())).thenReturn(listOf(fakeError()))

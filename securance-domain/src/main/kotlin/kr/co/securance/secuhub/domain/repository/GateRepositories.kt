@@ -54,6 +54,11 @@ interface GateLocationRepository : JpaRepository<GateLocation, Long> {
 }
 
 interface GateGroupRepository : JpaRepository<GateGroup, Long> {
+    /** 그룹이 다른 위치로 옮겨질 때 소속 게이트의 위치도 함께 바꾼다. */
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE GateDetail d SET d.location = :location WHERE d.group.grpId = :grpId")
+    fun moveDetailsToLocation(@Param("grpId") grpId: Long, @Param("location") location: GateLocation): Int
+
     // Opus 전체 리뷰 지적: GateGroup.location은 LAZY고 open-in-view: false라, 단순 파생 쿼리로
     // 가져온 뒤 컨트롤러 메서드(트랜잭션 범위) 밖인 뷰 렌더링 단계에서 grp.location.locName을
     // 읽으면 LazyInitializationException이 난다. JOIN FETCH로 쿼리 시점에 함께 로딩한다.

@@ -5,6 +5,8 @@ import kr.co.securance.secuhub.server.control.GateControlRequest
 import kr.co.securance.secuhub.server.control.GateControlResult
 import kr.co.securance.secuhub.server.control.GateControlService as ServerGateControlService
 import kr.co.securance.secuhub.server.control.GateFaultResolutionService
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.Mockito
@@ -57,6 +59,18 @@ class GateControlApiControllerTest {
     @MockitoBean
     private lateinit var faultResolutionService: GateFaultResolutionService
 
+    @MockitoBean
+    private lateinit var fireGuard: FireCommandGuard
+
+    @MockitoBean
+    private lateinit var scopeProvider: AccessScopeProvider
+
+    // Mockito는 Set 반환값을 빈 집합으로 채우므로 "제한 없음"(null)을 명시한다.
+    @BeforeEach
+    fun unrestricted() {
+        `when`(scopeProvider.allowedLanes()).thenReturn(null)
+    }
+
     @Test
     @WithMockUser
     fun `SENT 결과는 200으로 응답한다`() {
@@ -102,6 +116,23 @@ class GateControlApiControllerTest {
         }.andExpect {
             status { isServiceUnavailable() }
         }
+    }
+
+    @Test
+    @WithMockUser
+    fun `화재 확인이 필요하면 409로 응답하고 전송하지 않는다`() {
+        `when`(fireGuard.warning("CL", listOf("192.168.0.10" to 1))).thenReturn("화재 경고")
+
+        mockMvc.post("/api/gate-control/command") {
+            param("dtlIp", "192.168.0.10")
+            param("dtlLaneNo", "1")
+            param("command", "CLOSE")
+            with(csrf())
+        }.andExpect {
+            status { isConflict() }
+            jsonPath("$.fireConfirmRequired") { value(true) }
+        }
+        Mockito.verifyNoInteractions(gateControlService)
     }
 
     @Test
@@ -200,7 +231,22 @@ class GateControlApiControllerTest {
     }
 
     private fun anyRequest(): GateControlRequest = anyOf()
+
+    @Test
+    @WithMockUser(roles = ["CONTROL"])
+    fun `권한 범위 밖 레인은 화재 여부를 알려 주지 않고 거부한다`() {
+        `when`(scopeProvider.allowedLanes()).thenReturn(setOf("192.168.0.99" to 1))
+        `when`(fireGuard.warning("CL", listOf("192.168.0.10" to 1))).thenReturn("화재 경고")
+
+        mockMvc.post("/api/gate-control/command") {
+            with(csrf())
+            param("dtlIp", "192.168.0.10")
+            param("dtlLaneNo", "1")
+            param("command", "CLOSE")
+        }.andExpect { status { isForbidden() } }
+    }
 }
+
 
 private fun <T> anyOf(): T {
     Mockito.any<T>()

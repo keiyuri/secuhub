@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.server.db
 
+import kr.co.securance.secuhub.protocol.PacketDiffer
 import kotlinx.coroutines.Deferred
 import kr.co.securance.secuhub.common.util.HexCodec
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
@@ -14,6 +15,7 @@ import kr.co.securance.secuhub.server.control.GateFaultCategory
 import kr.co.securance.secuhub.server.control.GateFaultResolutionService
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -56,8 +58,9 @@ internal class GateStatusAnalysisPersister(
      * 수만큼 행이 쌓여 테이블이 감당 못 하기 때문). 지금은 **레인 수만큼 모든 레인의 당일 상태를
      * 저장**하되, 무한정 쌓이지 않도록 [enqueueStatusUpsert]가 "직전 저장과 분석 결과 전체 필드가
      * 동일하면 새 행 대신 `rcv_date`만 갱신"하는 방식으로 정상 상태 레인의 증가를 막는다.
-     * `err_type=3`(장애)만은 예외로, 요구사항대로 매번 새 행을 INSERT해 장애 이력을 전부 보존한다
-     * (레거시의 "장애는 append-only 로그" 원칙을 그대로 유지).
+     * `err_type=3`(장애)도 같은 날 같은 내용의 미해결 행이 있으면 `rcv_date`만 갱신한다(SecurePro
+     * 2026-12-17 기준) — 장애가 이어지는 동안 상태가 조금만 바뀌어도 행이 쌓여 이벤트 목록·통계가
+     * 부풀었다. 내용이 다르거나 날짜가 바뀌면 새 행을 남긴다.
      *
      * @param rcvIdDeferred (코드 리뷰 지적 D-1) 이 원시 패킷을 `enqueueReceiveInsert`가 적재한
      *   `tb_data_rcv` 행의 `rcv_id` — [DefaultGatePacketHandler]가 [GatePacketPersister.persistReceivedPacket]의
@@ -104,8 +107,16 @@ internal class GateStatusAnalysisPersister(
         // 이 경우에도 최악은 동일한 조회가 한두 번 더 도는 것뿐, 서로 다른 값이 섞이지는 않는다.
         val sharedRcvId = AtomicLong(UNRESOLVED_RCV_ID)
 
+        val laneOffsets = PacketDiffer.laneOffsetsOf(raw)
+
         for (analysis in analyses) {
             val laneNo = analysis.laneNumber
+            // 센서가 분리된 0 블록은 "정상"으로 읽혀 미해결 장애를 자동 해제해 버린다.
+            val blockOffset = laneOffsets[laneNo]
+            if (blockOffset != null && !PacketDiffer.isLaneConnected(raw, blockOffset)) {
+                normalStreaks.remove(LaneKey(state.dtlIp, laneNo))
+                continue
+            }
             val info = state.laneInfoOf(laneNo)
             // tb_gate_dtl에 없는 레인은 화면 조인에서 보이지 않으므로 적재하지 않는다
             // (레거시도 loc_id/grp_id 조회 실패 시 NULL로 넣어 조회 불가 행을 만들었다).
@@ -116,11 +127,23 @@ internal class GateStatusAnalysisPersister(
             // analysis_yn='N' 레인은 분석 대상에서 제외한다(레거시 SelectGateList 필터와 동일).
             if (!info.analysisYn) continue
 
+            if (analysis.errType == GateStatusAnalyzer.ErrorCheck.NORMAL) {
+                // 정상 1회만으로 해제하면 일시적인 정상 패킷에 장애가 사라졌다가 곧바로 다시 생긴다.
+                normalStreaks.merge(LaneKey(state.dtlIp, laneNo), 1, Int::plus)
+            } else {
+                normalStreaks.remove(LaneKey(state.dtlIp, laneNo))
+            }
+
             if (analysis.errType == GateStatusAnalyzer.ErrorCheck.ERROR) {
-                enqueueAnalysisInsert(
+                enqueueFaultUpsert(
                     state, analysis, info, analDate, rawHex, headerHex, tailHex, headerFields, laneCount, laneCountHex,
                     rcvIdDeferred, sharedRcvId,
                 )
+                // 다른 장애가 남아 있어도 화재는 따로 해제한다 — 남겨 두면 재발한 화재가 옛 행의 시각만
+                // 갱신해 새 팝업이 뜨지 않는다.
+                if (analysis.descFireAlarm.isBlank()) {
+                    enqueueCategoryRecovery(state, laneNo, listOf(GateFaultCategory.FIRE))
+                }
             } else {
                 enqueueStatusUpsert(
                     state, analysis, info, analDate, rawHex, headerHex, tailHex, headerFields, laneCount, laneCountHex,
@@ -176,8 +199,23 @@ internal class GateStatusAnalysisPersister(
         }
     }
 
-    /** 장애(`err_type=3`) 분석 1건을 `tb_data_rcv_anal`에 매번 새로 INSERT한다(장애 이력 전량 보존). */
-    private fun enqueueAnalysisInsert(
+    /**
+     * 직전 패킷과 같아 저장을 건너뛰는 상태 패킷도 "정상 연속 수신"에는 센다 — 장애가 풀린 뒤에는
+     * 상태가 더 바뀌지 않아, 바뀐 패킷만 세면 [SENSOR_RECOVERY_PACKETS]회에 도달하지 못한다.
+     */
+    fun observeUnchanged(state: GateConnectionState, raw: ByteArray) {
+        for ((laneNo, blockOffset) in PacketDiffer.laneOffsetsOf(raw)) {
+            if (!PacketDiffer.isLaneConnected(raw, blockOffset)) continue
+            val key = LaneKey(state.dtlIp, laneNo)
+            val streak = normalStreaks.computeIfPresent(key) { _, count -> count + 1 } ?: continue
+            if (streak < SENSOR_RECOVERY_PACKETS) continue
+            normalStreaks.remove(key)
+            enqueueCategoryRecovery(state, laneNo, listOf(GateFaultCategory.SENSOR))
+        }
+    }
+
+    /** 장애(`err_type=3`) 분석 1건 — 같은 날 같은 내용의 미해결 행이 있으면 `rcv_date`만 갱신한다. */
+    private fun enqueueFaultUpsert(
         state: GateConnectionState,
         analysis: GateStatusAnalyzer.LaneStatusAnalysis,
         info: GateLaneInfo,
@@ -195,14 +233,27 @@ internal class GateStatusAnalysisPersister(
             GateDbWriteTask(
                 partitionKey = state.dtlIp,
                 operationName = "InsertReceiveAnal(${state.dtlIp},${analysis.laneNumber},${analysis.analysisType})",
+                // 저장에 끝내 실패하면 같은 상태 패킷을 다시 저장할 수 있게 직전 패킷을 비운다.
+                onDropOrFinalFailure = { state.lastStatusPacket = null },
             ) {
-                val identity = resolveLaneIdentity(state.dtlIp, analysis.laneNumber, info)
-                val rcvId = awaitRcvId(state.dtlIp, rcvIdDeferred, sharedRcvId)
-                dataReceiveAnalysisRepository.save(
-                    buildAnalysisEntity(
-                        state, analysis, identity, analDate, rawHex, headerHex, tailHex, rcvId, headerFields, laneCount, laneCountHex,
-                    ),
-                )
+                val content = AnalysisContentSnapshot.of(analysis, laneCount).faultContent()
+                val open = dataReceiveAnalysisRepository
+                    .findTop20ByDtlIpAndDtlLaneNoAndErrTypeAndResolveYnAndAnalDateStartingWithOrderByAnalIdDesc(
+                        state.dtlIp, analysis.laneNumber, GateStatusAnalyzer.ErrorCheck.ERROR, "N", analDate.substring(0, 8),
+                    )
+                    .firstOrNull { AnalysisContentSnapshot.of(it).faultContent() == content }
+                if (open != null) {
+                    open.rcvDate = analDate
+                    dataReceiveAnalysisRepository.save(open)
+                } else {
+                    val identity = resolveLaneIdentity(state.dtlIp, analysis.laneNumber, info)
+                    val rcvId = awaitRcvId(state.dtlIp, rcvIdDeferred, sharedRcvId)
+                    dataReceiveAnalysisRepository.save(
+                        buildAnalysisEntity(
+                            state, analysis, identity, analDate, rawHex, headerHex, tailHex, rcvId, headerFields, laneCount, laneCountHex,
+                        ),
+                    )
+                }
                 Unit
             },
         )
@@ -262,6 +313,8 @@ internal class GateStatusAnalysisPersister(
             GateDbWriteTask(
                 partitionKey = state.dtlIp,
                 operationName = "UpsertReceiveAnal(${state.dtlIp},${analysis.laneNumber},${analysis.analysisType})",
+                // 저장에 끝내 실패하면 같은 상태 패킷을 다시 저장할 수 있게 직전 패킷을 비운다.
+                onDropOrFinalFailure = { state.lastStatusPacket = null },
             ) {
                 val latest = dataReceiveAnalysisRepository.findTopByDtlIpAndDtlLaneNoOrderByAnalIdDesc(
                     state.dtlIp,
@@ -376,6 +429,16 @@ internal class GateStatusAnalysisPersister(
         val errType: Int?,
         val resolveYn: String,
     ) {
+        /** 통과 인원·모터 동작 횟수처럼 장애 중에도 계속 바뀌는 값을 뺀, "같은 장애"를 가르는 내용. */
+        fun faultContent(): List<String> = listOf(
+            analTp,
+            descOperation01, descOperation02, descOperation03, descOperation04,
+            descSafety01, descSafety02, descSafety03, descSafety04,
+            descOperation05, descOperation06, descOperation07, descOperation08,
+            descGateStatus01, descGateStatus02, descGateStatus03, descGateStatus04, descGateStatus05, descGateStatus06,
+            descGateStatus07, descGateStatus08, descGateStatus09, descGateStatus10, descGateStatus11, descGateStatus12,
+        )
+
         companion object {
             /** 직전에 저장된 행에서 스냅샷을 뽑는다. */
             fun of(existing: DataReceiveAnalysis) = AnalysisContentSnapshot(
@@ -669,8 +732,12 @@ internal class GateStatusAnalysisPersister(
      */
     private fun enqueueRecovery(state: GateConnectionState, analysis: GateStatusAnalyzer.LaneStatusAnalysis) {
         val categories = buildList {
-            // ERROR CHECK가 0으로 내려갔다 = 센서 계열 장애 해소(레거시 SUBSTR(...,227,2)='00' 조건).
-            if (analysis.errType == GateStatusAnalyzer.ErrorCheck.NORMAL) add(GateFaultCategory.SENSOR)
+            // ERROR CHECK 0이 연속으로 들어와야 센서 계열 장애가 풀린 것으로 본다(SecurePro 기준).
+            val key = LaneKey(state.dtlIp, analysis.laneNumber)
+            if ((normalStreaks[key] ?: 0) >= SENSOR_RECOVERY_PACKETS) {
+                normalStreaks.remove(key)
+                add(GateFaultCategory.SENSOR)
+            }
             if (analysis.descFireAlarm.isBlank()) add(GateFaultCategory.FIRE)
             if (analysis.descMainMotorError.isBlank() && analysis.descSlaveMotorError.isBlank()) {
                 add(GateFaultCategory.MOTOR)
@@ -678,19 +745,37 @@ internal class GateStatusAnalysisPersister(
         }
         if (categories.isEmpty()) return
 
+        enqueueCategoryRecovery(state, analysis.laneNumber, categories)
+    }
+
+    private fun enqueueCategoryRecovery(state: GateConnectionState, laneNo: Int, categories: List<GateFaultCategory>) {
         dbWriteQueue.enqueue(
             GateDbWriteTask(
                 partitionKey = state.dtlIp,
-                operationName = "ResolveRecovery(${state.dtlIp},${analysis.laneNumber})",
+                operationName = "ResolveRecovery(${state.dtlIp},$laneNo)",
+                // 해제에 실패한 채 같은 패킷만 오면 다시 시도할 계기가 없다 — 다음 패킷을 새 것으로 처리하게 한다.
+                onDropOrFinalFailure = {
+                    if (GateFaultCategory.SENSOR in categories) {
+                        normalStreaks[LaneKey(state.dtlIp, laneNo)] = SENSOR_RECOVERY_PACKETS - 1
+                    }
+                    state.lastStatusPacket = null
+                },
             ) {
                 categories.forEach { category ->
-                    faultResolutionService.resolveByRecovery(state.dtlIp, analysis.laneNumber, category)
+                    faultResolutionService.resolveByRecovery(state.dtlIp, laneNo, category)
                 }
             },
         )
     }
 
+    private data class LaneKey(val dtlIp: String, val laneNo: Int)
+
+    /** 장애 없이 연속으로 들어온 정상 상태 패킷 수. 해제를 요청했거나 정상이 아니면 항목을 지운다. */
+    private val normalStreaks = ConcurrentHashMap<LaneKey, Int>()
+
     companion object {
+        private const val SENSOR_RECOVERY_PACKETS = 3
+
         private val logger = org.slf4j.LoggerFactory.getLogger(GateStatusAnalysisPersister::class.java)
 
         /** `tb_data_rcv.rcv_date` — 스키마 주석 규정 포맷(분 단위). */

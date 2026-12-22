@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.TestJpaApplication
 import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.repository.GateLocationRepository
@@ -54,7 +55,7 @@ class GateLocationServiceUploadMapTest {
 
     @BeforeEach
     fun setUp() {
-        service = GateLocationService(locationRepository, imageDir.toString())
+        service = GateLocationService(locationRepository, scopeProviderOf(), imageDir.toString())
     }
 
     private fun pngBytes(): ByteArray {

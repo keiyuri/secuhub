@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.report
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.servlet.http.HttpServletResponse
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
@@ -7,6 +8,7 @@ import kr.co.securance.secuhub.web.common.ExcelExportService
 import kr.co.securance.secuhub.web.gate.GateGroupService
 import kr.co.securance.secuhub.web.gate.GateLocationService
 import kr.co.securance.secuhub.web.menu.MenuProvider
+import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import org.springframework.data.jpa.domain.Specification
@@ -100,18 +102,18 @@ data class LogRow(
 )
 
 @Service
-class LogReportService(private val analysisRepository: DataReceiveAnalysisRepository) {
+class LogReportService(private val analysisRepository: DataReceiveAnalysisRepository, private val scopeProvider: AccessScopeProvider) {
     fun search(filter: LogSearchFilter, page: Int, size: Int) =
         analysisRepository.findAll(
-            filter.toSpecification(),
-            PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "analId")),
+            filter.toSpecification().and(scopeProvider.laneSpecification()),
+            PageRequest.of(page.coerceAtLeast(0), size, Sort.by(Sort.Direction.DESC, "analId")),
         ).map { toRow(it) }
 
-    fun searchForExport(filter: LogSearchFilter): List<DataReceiveAnalysis> =
+    fun searchForExport(filter: LogSearchFilter): Page<DataReceiveAnalysis> =
         analysisRepository.findAll(
-            filter.toSpecification(),
+            filter.toSpecification().and(scopeProvider.laneSpecification()),
             PageRequest.of(0, MAX_EXPORT_ROWS, Sort.by(Sort.Direction.DESC, "analId")),
-        ).content
+        )
 
     /** 값이 있는 desc_* 컬럼만 이어붙여 사람이 읽을 한 줄 설명을 만든다(레거시 TB_LOG_EVENT 조인
      * 결과를 대체 — 상세는 클래스 주석 참고). */
@@ -178,7 +180,16 @@ class LogReportController(
         // 엑셀 다운로드 응답에는 안내 메시지를 실을 화면이 없으므로, 3개월 초과 경고는 버리고
         // 조건만 뽑아 쓴다(toFilter는 안내 메시지 부착을 위해 Model을 요구한다).
         val filter = toFilter(locId, grpId, dtlIp, analType, fromDate, toDate, ExtendedModelMap())
-        val rows = logReportService.searchForExport(filter)
+        val page = logReportService.searchForExport(filter)
+        // 상한을 넘는데 내려주면 잘린 파일이 완전한 결과로 보인다.
+        if (page.totalElements > LogReportService.MAX_EXPORT_ROWS) {
+            response.sendError(
+                HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE,
+                "조회 결과가 ${LogReportService.MAX_EXPORT_ROWS}건을 초과합니다(총 ${page.totalElements}건). 조회 기간을 좁혀 다시 시도하세요.",
+            )
+            return
+        }
+        val rows = page.content
         excelExportService.export(
             response = response,
             fileName = "통신로그",

@@ -56,6 +56,8 @@
               </select>
             </div>
 
+            <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
+
             <button type="button" class="btn btn-primary" onclick="sendGateCommand('command')">
               <i class="bi bi-send"></i> 명령 전송
             </button>
@@ -126,13 +128,27 @@
         if (security) params.append('securityMode', security);
       }
 
+      // 리셋 버튼도 같은 입력값을 쓴다(재인증을 켠 경우에만 서버가 검사한다).
+      const reauth = document.getElementById('reauthPassword');
+      if (reauth && reauth.value) params.append('reauthPassword', reauth.value);
+
       const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
       if (CSRF_TOKEN) headers[CSRF_HEADER] = CSRF_TOKEN;
 
+      postGateCommand(kind, headers, params);
+    }
+
+    function postGateCommand(kind, headers, params) {
       showResult('secondary', '전송 중...');
       fetch('/api/gate-control/' + kind, { method: 'POST', headers, body: params.toString() })
         .then(res => res.json().then(body => ({ ok: res.ok, status: res.status, body })))
         .then(({ ok, status, body }) => {
+          // 화재 레인은 운영자가 확인해야만 보낸다.
+          if (body.fireConfirmRequired && window.confirm(body.message + '\n그래도 명령을 보내시겠습니까?')) {
+            params.set('confirmFire', 'true');
+            postGateCommand(kind, headers, params);
+            return;
+          }
           // 202(QUEUED)는 접수 성공이므로 ok=true다. 4xx/5xx만 경고로 표시한다.
           showResult(ok ? 'success' : 'danger',
             '[' + status + '] ' + (body.message || '') + ' (결과: ' + (body.result || '-') + ')');

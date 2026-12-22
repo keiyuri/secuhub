@@ -28,6 +28,12 @@ class LegacyAwarePasswordEncoder(
         if (encodedPassword == null) return false
         return if (isBCryptHash(encodedPassword)) {
             delegate.matches(rawPassword, encodedPassword)
+        } else if (MYSQL_HASH_PATTERN.matches(encodedPassword)) {
+            // GateClient가 남긴 MariaDB PASSWORD() 형식 — 평문으로 비교하면 해시 문자열 자체가 비밀번호가 된다.
+            MessageDigest.isEqual(
+                mysqlPasswordHash(rawPassword?.toString() ?: "").toByteArray(StandardCharsets.US_ASCII),
+                encodedPassword.uppercase().toByteArray(StandardCharsets.US_ASCII),
+            )
         } else {
             // 레거시 평문 저장분 — 전체 프로젝트 재감사 지적: 일회성 이관 경로라도 `==` 비교는
             // 문자열이 앞에서부터 다른 지점까지의 소요 시간 차이로 비밀번호 길이/일치 구간을
@@ -47,7 +53,15 @@ class LegacyAwarePasswordEncoder(
 
     private fun isBCryptHash(value: String): Boolean = BCRYPT_PATTERN.matches(value)
 
+    private fun mysqlPasswordHash(raw: String): String {
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        val stage2 = sha1.digest(sha1.digest(raw.toByteArray(StandardCharsets.UTF_8)))
+        return "*" + stage2.joinToString("") { "%02X".format(it) }
+    }
+
     private companion object {
+        val MYSQL_HASH_PATTERN = Regex("^\\*[0-9A-Fa-f]{40}$")
+
         // $2a$ / $2b$ / $2y$ + cost(2자리) + '$' + 53자리 salt+hash
         val BCRYPT_PATTERN = Regex("^\\$2[aby]\\$\\d{2}\\$.{53}$")
     }

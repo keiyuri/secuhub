@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!-- 화재 경고를 받은 뒤에만 보이며, 체크해야 다음 전송이 진행된다. -->
+<div th:fragment="fireConfirm()" th:if="${fireWarning != null}" class="alert alert-danger py-2 my-2">
+  <div th:text="${fireWarning}"></div>
+  <label class="form-check-label">
+    <input type="checkbox" class="form-check-input" name="confirmFire" value="true"> 확인했으며 그래도 명령을 보냅니다
+  </label>
+</div>
+</body>
+</html>

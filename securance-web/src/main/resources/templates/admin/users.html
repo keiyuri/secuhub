@@ -110,6 +110,21 @@
               <input type="checkbox" class="form-check-input" th:field="*{authAdmin}"/>
               <label class="form-check-label">관리자 권한(ROLE_ADMIN)</label>
             </div>
+            <div class="mb-3">
+              <label class="form-label" for="authLocIds">위치 권한</label>
+              <select class="form-select" id="authLocIds" name="authLocIds" multiple size="6">
+                <option th:each="option : ${scopeOptions.locations}" th:value="${option.id}" th:text="${option.name}"
+                        th:selected="${#lists.contains(form.authLocIds, option.id)}">위치</option>
+              </select>
+            </div>
+            <div class="mb-3">
+              <label class="form-label" for="authGrpIds">그룹 권한</label>
+              <select class="form-select" id="authGrpIds" name="authGrpIds" multiple size="6">
+                <option th:each="option : ${scopeOptions.groups}" th:value="${option.id}" th:text="${option.name}"
+                        th:selected="${#lists.contains(form.authGrpIds, option.id)}">그룹</option>
+              </select>
+              <div class="form-text">아무것도 고르지 않으면 전체(본인 권한이 제한돼 있으면 본인 범위)입니다. Ctrl+클릭으로 여러 개를 고릅니다.</div>
+            </div>
             <button type="submit" class="btn btn-primary" th:text="${editingId} ? '수정' : '등록'">등록</button>
             <a th:if="${editingId}" class="btn btn-secondary" th:href="@{/admin/users(showInactive=${showInactive})}">취소</a>
           </form>

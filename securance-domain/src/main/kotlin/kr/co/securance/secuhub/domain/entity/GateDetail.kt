@@ -12,6 +12,7 @@ import jakarta.persistence.ManyToOne
 import jakarta.persistence.Table
 import jakarta.persistence.UniqueConstraint
 import kr.co.securance.secuhub.domain.converter.YnConverter
+import org.hibernate.annotations.DynamicInsert
 
 /**
  * `tb_gate_dtl` — 게이트(레인) 상세. 실제 하드웨어 커넥션의 대상이 되는 최소 단위.
@@ -19,6 +20,8 @@ import kr.co.securance.secuhub.domain.converter.YnConverter
  * 자연키 `(dtlIp, dtlLaneNo)`가 레거시 뷰 전반에서 실제 조인 키로 쓰이므로(계획서 4.2절)
  * 대리키(dtlId)와 별개로 유니크 제약을 유지한다.
  */
+// 운영 계열 DB에는 NOT NULL + 기본값인 컬럼이 있어, 값이 없는 필드는 INSERT 문에서 빼야 DB 기본값이 적용된다.
+@DynamicInsert
 @Entity
 @Table(
     name = "tb_gate_dtl",
@@ -52,8 +55,9 @@ class GateDetail(
     @Column(name = "connect_type", nullable = false)
     var connectType: Int = 1,
 
+    // 운영 계열 DB의 dtl_nm은 NOT NULL이고 기본값이 없어, 이름이 없으면 빈 문자열을 저장한다.
     @Column(name = "dtl_nm", length = 200)
-    var dtlName: String? = null,
+    var dtlName: String? = "",
 
     /**
      * Serial 연결 번호 — TCP 경로에서는 실질적으로 미사용이지만, `tb_opr_status.dtl_no`에 그대로

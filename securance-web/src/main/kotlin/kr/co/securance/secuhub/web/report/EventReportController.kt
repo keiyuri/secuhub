@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.report
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.servlet.http.HttpServletResponse
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
@@ -7,6 +8,7 @@ import kr.co.securance.secuhub.web.common.ExcelExportService
 import kr.co.securance.secuhub.web.gate.GateGroupService
 import kr.co.securance.secuhub.web.gate.GateLocationService
 import kr.co.securance.secuhub.web.menu.MenuProvider
+import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import org.springframework.data.jpa.domain.Specification
@@ -56,20 +58,20 @@ data class EventSearchFilter(
 }
 
 @Service
-class EventReportService(private val analysisRepository: DataReceiveAnalysisRepository) {
+class EventReportService(private val analysisRepository: DataReceiveAnalysisRepository, private val scopeProvider: AccessScopeProvider) {
     fun search(filter: EventSearchFilter, page: Int, size: Int) =
         analysisRepository.findAll(
-            filter.toSpecification(),
-            PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "analId")),
+            filter.toSpecification().and(scopeProvider.laneSpecification()),
+            PageRequest.of(page.coerceAtLeast(0), size, Sort.by(Sort.Direction.DESC, "analId")),
         )
 
     /** 엑셀 내보내기 — 화면에 보이는 페이지가 아니라 조건에 맞는 전체를 내보내되, 무제한 메모리
      * 사용을 막기 위해 상한을 둔다(초과분은 기간을 좁혀 재조회하도록 안내). */
-    fun searchForExport(filter: EventSearchFilter): List<DataReceiveAnalysis> =
+    fun searchForExport(filter: EventSearchFilter): Page<DataReceiveAnalysis> =
         analysisRepository.findAll(
-            filter.toSpecification(),
+            filter.toSpecification().and(scopeProvider.laneSpecification()),
             PageRequest.of(0, MAX_EXPORT_ROWS, Sort.by(Sort.Direction.DESC, "analId")),
-        ).content
+        )
 
     companion object {
         const val MAX_EXPORT_ROWS = 10_000
@@ -117,7 +119,16 @@ class EventReportController(
         // 엑셀 다운로드 응답에는 안내 메시지를 실을 화면이 없다(LogReportController.exportExcel과
         // 동일한 이유로 Model을 요구하지 않는 대신 빈 Model을 넘긴다).
         val filter = toFilter(locId, grpId, dtlIp, analType, resolveYn, fromDate, toDate, ExtendedModelMap())
-        val rows = eventReportService.searchForExport(filter)
+        val page = eventReportService.searchForExport(filter)
+        // 상한을 넘는데 내려주면 잘린 파일이 완전한 결과로 보인다.
+        if (page.totalElements > EventReportService.MAX_EXPORT_ROWS) {
+            response.sendError(
+                HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE,
+                "조회 결과가 ${EventReportService.MAX_EXPORT_ROWS}건을 초과합니다(총 ${page.totalElements}건). 조회 기간을 좁혀 다시 시도하세요.",
+            )
+            return
+        }
+        val rows = page.content
         excelExportService.export(
             response = response,
             fileName = "이벤트이력",

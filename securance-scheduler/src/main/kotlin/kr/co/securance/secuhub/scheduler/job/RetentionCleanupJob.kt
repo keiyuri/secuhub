@@ -138,7 +138,13 @@ class RetentionCleanupJob : QuartzJobBean() {
     private fun deleteInBatches(tableName: String, deleteBatch: () -> Int): Long {
         var totalDeleted = 0L
         repeat(properties.retentionMaxBatchesPerRun) {
-            val deleted = deleteBatch()
+            // 한 테이블의 실패(타임아웃 등)로 뒤 테이블이 매일 정리되지 않는 일을 막는다.
+            val deleted = try {
+                deleteBatch()
+            } catch (ex: Exception) {
+                logger.error("[Retention] {} 정리에 실패해 다음 테이블로 넘어갑니다.", tableName, ex)
+                return totalDeleted
+            }
             totalDeleted += deleted
             if (deleted < properties.retentionBatchSize) return totalDeleted
         }

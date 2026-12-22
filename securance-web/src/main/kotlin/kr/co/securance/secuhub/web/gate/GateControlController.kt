@@ -1,5 +1,7 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
@@ -48,8 +50,14 @@ import java.time.format.DateTimeFormatter
 class GateControlService(
     private val detailRepository: GateDetailRepository,
     private val dataSendRepository: DataSendRepository,
+    private val scopeProvider: AccessScopeProvider,
 ) {
-    fun findDetailOrNull(dtlId: Long): GateDetail? = detailRepository.findById(dtlId).orElse(null)
+    @Transactional(readOnly = true)
+    fun findDetailOrNull(dtlId: Long): GateDetail? =
+        detailRepository.findById(dtlId).orElse(null)?.takeIf { detail ->
+            val scope = scopeProvider.current()
+            !scope.restricted || scope.allows(detail.location.locId, detail.group.grpId)
+        }
 
     /**
      * #3 GateReset "선택 리셋 실행" — 레거시 `SR_F_GateReset.pbReset_MouseClick`은
@@ -118,6 +126,14 @@ class GateControlService(
         return true
     }
 
+    /** 조립이 끝난 장비 설정 프레임을 권한 범위 안의 게이트 대기열에 넣는다. */
+    @Transactional
+    fun sendPacket(dtlId: Long, typeCd: String, requestedBy: String, packet: (GateDetail) -> ByteArray): Boolean {
+        val detail = findDetailOrNull(dtlId) ?: return false
+        enqueue(detail, packet(detail), typeCd, requestedBy)
+        return true
+    }
+
     private fun enqueue(detail: GateDetail, packet: ByteArray, typeCd: String, requestedBy: String, dataTp: String = "") {
         dataSendRepository.save(
             DataSend(
@@ -163,18 +179,18 @@ data class ModeChangeForm(
  * 어느 버튼을 눌렀는지(mode=CHANGE|INIT)만 구분해 snd_type_cd(MOTOR_CHANGE/MOTOR_INIT)에 반영한다.
  */
 data class MotorSetupForm(
-    @field:Min(0) @field:Max(255) var mInitSpeed: Int = 0,
-    @field:Min(0) @field:Max(255) var mInitCount: Int = 0,
-    @field:Min(0) @field:Max(255) var mOpenSpeed: Int = 0,
-    @field:Min(0) @field:Max(255) var mOpenCount: Int = 0,
-    @field:Min(0) @field:Max(255) var mCloseSpeed: Int = 0,
-    @field:Min(0) @field:Max(255) var mCloseCount: Int = 0,
-    @field:Min(0) @field:Max(255) var sInitSpeed: Int = 0,
-    @field:Min(0) @field:Max(255) var sInitCount: Int = 0,
-    @field:Min(0) @field:Max(255) var sOpenSpeed: Int = 0,
-    @field:Min(0) @field:Max(255) var sOpenCount: Int = 0,
-    @field:Min(0) @field:Max(255) var sCloseSpeed: Int = 0,
-    @field:Min(0) @field:Max(255) var sCloseCount: Int = 0,
+    @field:Min(1) @field:Max(255) var mInitSpeed: Int = 0,
+    @field:Min(1) @field:Max(255) var mInitCount: Int = 0,
+    @field:Min(1) @field:Max(255) var mOpenSpeed: Int = 0,
+    @field:Min(1) @field:Max(255) var mOpenCount: Int = 0,
+    @field:Min(1) @field:Max(255) var mCloseSpeed: Int = 0,
+    @field:Min(1) @field:Max(255) var mCloseCount: Int = 0,
+    @field:Min(1) @field:Max(255) var sInitSpeed: Int = 0,
+    @field:Min(1) @field:Max(255) var sInitCount: Int = 0,
+    @field:Min(1) @field:Max(255) var sOpenSpeed: Int = 0,
+    @field:Min(1) @field:Max(255) var sOpenCount: Int = 0,
+    @field:Min(1) @field:Max(255) var sCloseSpeed: Int = 0,
+    @field:Min(1) @field:Max(255) var sCloseCount: Int = 0,
 ) {
     fun toMain() = GateControlCommandBuilder.MotorParams(mInitSpeed, mInitCount, mOpenSpeed, mOpenCount, mCloseSpeed, mCloseCount)
     fun toSub() = GateControlCommandBuilder.MotorParams(sInitSpeed, sInitCount, sOpenSpeed, sOpenCount, sCloseSpeed, sCloseCount)
@@ -217,6 +233,11 @@ data class FastGateMotorForm(
     @field:Min(0) @field:Max(65535) var openTurnDelayTimeMs10: Int = 0,
     @field:Min(0) @field:Max(65535) var closedSlideDelayTimeMs10: Int = 0,
 ) {
+    /** 값을 하나도 넣지 않은 폼을 그대로 보내면 모터 값이 모두 0이 된다. */
+    @get:AssertTrue(message = "모터 설정값을 입력하세요")
+    val entered: Boolean
+        get() = listOf(tPos1, tRpm1, tComp1, tPos2, tRpm2, tComp2, tPos3, tRpm3, tComp3, tInitSpeed, sPos1, sRpm1, sComp1, sPos2, sRpm2, sComp2, sPos3, sRpm3, sComp3, sInitSpeed, autoCloseTimeMs10, autoTestTimeMs10, openTurnDelayTimeMs10, closedSlideDelayTimeMs10).any { it != 0 }
+
     fun toParams() = FastGateMotorCodec.Params(
         masterSlave = FastGateMotorCodec.MasterSlave.valueOf(masterSlave),
         turn = FastGateMotorCodec.MotorAxis(
@@ -244,6 +265,7 @@ data class FastGateMotorForm(
 class GateControlController(
     private val gateControlService: GateControlService,
     private val menuProvider: MenuProvider,
+    private val fireGuard: FireCommandGuard,
 ) {
     @GetMapping("/mode")
     fun modeForm(@PathVariable dtlId: Long, model: Model): String {
@@ -260,10 +282,19 @@ class GateControlController(
         binding: BindingResult,
         model: Model,
         redirectAttributes: RedirectAttributes,
+        @RequestParam(defaultValue = "false") confirmFire: Boolean = false,
     ): String {
         val detail = gateControlService.findDetailOrNull(dtlId) ?: return "redirect:/gates/details"
         if (binding.hasErrors()) {
             populateCommon(model, detail, "게이트 모드 변경")
+            return "gates/mode-change"
+        }
+        val warning = if (confirmFire) null else {
+            fireGuard.warning(form.userMode + form.secuMode, listOf(detail.dtlIp to detail.dtlLaneNo))
+        }
+        if (warning != null) {
+            populateCommon(model, detail, "게이트 모드 변경")
+            model.addAttribute("fireWarning", warning)
             return "gates/mode-change"
         }
         gateControlService.sendModeChange(dtlId, form.userMode, form.secuMode, currentUsername())

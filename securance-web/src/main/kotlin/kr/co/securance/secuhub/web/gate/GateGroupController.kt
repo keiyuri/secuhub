@@ -1,5 +1,7 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import jakarta.validation.constraints.Size
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
@@ -50,17 +52,32 @@ class GateTypeCodeService(private val codeMasterRepository: CodeMasterRepository
 class GateGroupService(
     private val groupRepository: GateGroupRepository,
     private val locationRepository: GateLocationRepository,
+    private val scopeProvider: AccessScopeProvider,
 ) {
+    private fun visible(groups: List<GateGroup>): List<GateGroup> {
+        val scope = scopeProvider.current()
+        if (!scope.restricted) return groups
+        return groups.filter { scope.allows(it.location.locId, it.grpId) }
+    }
+
+    private fun requireGroup(grpId: Long) {
+        if (!scopeProvider.current().restricted) return
+        val group = groupRepository.findByIdWithLocation(grpId) ?: return
+        scopeProvider.require(group.location.locId, grpId)
+    }
+
+    @Transactional(readOnly = true)
     fun findByLocation(locId: Long?): List<GateGroup> =
-        if (locId == null) groupRepository.findAll() else groupRepository.findByLocation_LocId(locId)
+        visible(if (locId == null) groupRepository.findAll() else groupRepository.findByLocation_LocId(locId))
 
     /**
      * 그룹 관리(CRUD) 목록 화면이 아닌 곳(리포트/스케줄/리셋/배치도 등)에서 사용 — '사용=Y'인 그룹만
      * 노출한다(2026-08-20 "예외 없이 전체 목록 조회에 적용" 지시, 단 이 화면 자신의 findByLocation()은
      * 비활성 그룹도 재활성화할 수 있어야 하므로 사용자 확인에 따라 그대로 둔다).
      */
+    @Transactional(readOnly = true)
     fun findAllActiveByLocation(locId: Long?): List<GateGroup> =
-        if (locId == null) groupRepository.findAllByUseYnTrue() else groupRepository.findByLocation_LocIdAndUseYnTrue(locId)
+        visible(if (locId == null) groupRepository.findAllByUseYnTrue() else groupRepository.findByLocation_LocIdAndUseYnTrue(locId))
 
     /**
      * 그룹 관리(CRUD) 목록 자체의 조회 — 기본은 '사용=Y'인 그룹만 보여주고, [showInactive]가
@@ -73,7 +90,12 @@ class GateGroupService(
     // location까지 fetch join된 조회 — 반환값을 뷰 렌더링 단계에서 .location.locName처럼
     // 읽어도 LazyInitializationException이 나지 않는다(2026-08-20 Codex 리뷰 지적, 상세는
     // GateGroupRepository.findByIdWithLocation 주석 참고).
-    fun findByIdOrNull(grpId: Long): GateGroup? = groupRepository.findByIdWithLocation(grpId)
+    fun findByIdOrNull(grpId: Long): GateGroup? =
+        groupRepository.findByIdWithLocation(grpId)
+            ?.takeIf { group ->
+                val scope = scopeProvider.current()
+                !scope.restricted || scope.allows(group.location.locId, group.grpId)
+            }
 
     // form.locId는 컨트롤러의 @Validated(@NotNull)가 이미 통과시킨 뒤에만 서비스로 들어오지만,
     // Kotlin 타입 자체는 여전히 nullable(Long?)이라 여기서 한 번 더 unwrap한다.
@@ -81,6 +103,8 @@ class GateGroupService(
     @Transactional
     fun create(form: GateGroupForm) {
         val locId = requireNotNull(form.locId) { "위치를 선택하세요" }
+        // 새 그룹 ID는 아직 범위에 없으므로 그룹이 제한된 사용자는 만들 수 없다.
+        scopeProvider.require(locId, null)
         val location = locationRepository.findById(locId).orElseThrow {
             NoSuchElementException("위치를 찾을 수 없습니다: $locId")
         }
@@ -98,13 +122,18 @@ class GateGroupService(
     @Transactional
     fun update(grpId: Long, form: GateGroupForm) {
         val locId = requireNotNull(form.locId) { "위치를 선택하세요" }
+        requireGroup(grpId)
+        scopeProvider.require(locId, grpId)
         val group = groupRepository.findById(grpId).orElseThrow {
             NoSuchElementException("그룹을 찾을 수 없습니다: $grpId")
         }
         if (group.location.locId != locId) {
-            group.location = locationRepository.findById(locId).orElseThrow {
+            val location = locationRepository.findById(locId).orElseThrow {
                 NoSuchElementException("위치를 찾을 수 없습니다: $locId")
             }
+            group.location = location
+            // 게이트가 loc_id를 따로 들고 있어, 같이 옮기지 않으면 옛 위치의 일괄 명령에 계속 포함된다.
+            groupRepository.moveDetailsToLocation(grpId, location)
         }
         group.grpName = form.grpName
         group.laneCount = form.laneCount
@@ -114,6 +143,7 @@ class GateGroupService(
 
     @Transactional
     fun delete(grpId: Long) {
+        requireGroup(grpId)
         groupRepository.deleteById(grpId)
     }
 
@@ -125,11 +155,14 @@ class GateGroupService(
      */
     @Transactional
     fun updatePosition(grpId: Long, x: Int, y: Int) {
+        requireGroup(grpId)
         val group = groupRepository.findById(grpId).orElseThrow {
             NoSuchElementException("그룹을 찾을 수 없습니다: $grpId")
         }
-        group.grpX = x
-        group.grpY = y
+        // (0,0)은 미배치를 뜻하므로, 모서리에 놓은 마커는 1픽셀 안쪽에 저장한다.
+        val corner = x <= 0 && y <= 0
+        group.grpX = if (corner) 1 else x.coerceAtLeast(0)
+        group.grpY = if (corner) 1 else y.coerceAtLeast(0)
     }
 }
 
@@ -137,6 +170,7 @@ data class GateGroupForm(
     @field:NotNull(message = "위치를 선택하세요")
     var locId: Long? = null,
     @field:NotBlank(message = "그룹명은 필수입니다")
+    @field:Size(max = 200, message = "이름은 200자 이하여야 합니다")
     var grpName: String = "",
     @field:Min(value = 1, message = "레인 수는 1 이상이어야 합니다")
     var laneCount: Int = 1,

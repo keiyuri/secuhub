@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.GateGroupRepository
 import kr.co.securance.secuhub.domain.repository.GateLocationRepository
@@ -109,7 +110,7 @@ class GateTreeService(
         val onlineByKey = if (activeGrpIds.isEmpty()) {
             emptyMap()
         } else {
-            netStateRepository.findByIdGrpIdIn(activeGrpIds).associate { (it.id.dtlIp to it.id.dtlLaneNo) to it.isOnline }
+            netStateRepository.findByIdGrpIdIn(activeGrpIds).associate { Triple(it.id.dtlIp, it.id.dtlLaneNo, it.id.grpId) to it.isOnline }
         }
 
         return locations.map { loc ->
@@ -125,7 +126,8 @@ class GateTreeService(
                                 dtlLaneNo = d.dtlLaneNo,
                                 dtlName = d.dtlName,
                                 dtlType = d.dtlType,
-                                online = onlineByKey[d.dtlIp to d.dtlLaneNo] ?: false,
+                                // 그룹을 옮기기 전의 잔여 행이 현재 상태를 덮지 않도록 그룹까지 맞춘다.
+                                online = onlineByKey[Triple(d.dtlIp, d.dtlLaneNo, requireNotNull(grp.grpId))] ?: false,
                             )
                         }
                     GateTreeGroupNode(
@@ -149,7 +151,17 @@ class GateTreeService(
  * (`anyRequest → hasRole("VIEW")`)만으로 충분하다 — 별도 URL 규칙 추가 불필요.
  */
 @RestController
-class GateTreeApiController(private val gateTreeService: GateTreeService) {
+class GateTreeApiController(
+    private val gateTreeService: GateTreeService,
+    private val scopeProvider: AccessScopeProvider,
+) {
     @GetMapping("/api/gate-tree")
-    fun tree(): List<GateTreeLocationNode> = gateTreeService.buildTree()
+    fun tree(): List<GateTreeLocationNode> {
+        // 캐시는 사용자 공용이므로 권한 필터는 응답 직전에 적용한다.
+        val tree = gateTreeService.buildTree()
+        val scope = scopeProvider.current()
+        if (!scope.restricted) return tree
+        return tree.filter { scope.allowsLocation(it.locId) }
+            .map { loc -> loc.copy(groups = loc.groups.filter { scope.allows(loc.locId, it.grpId) }) }
+    }
 }

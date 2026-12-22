@@ -1,7 +1,10 @@
 package kr.co.securance.secuhub.web.admin
 
+import kr.co.securance.secuhub.web.security.AccessScope
+import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.domain.entity.AppUser
 import kr.co.securance.secuhub.domain.repository.AppUserRepository
+import org.springframework.security.core.session.SessionRegistryImpl
 import org.junit.jupiter.api.assertThrows
 import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.mock
@@ -41,10 +44,20 @@ class UserManagementServiceTest {
     )
 
     @Test
+    fun `대소문자를 바꿔도 로그인 중인 계정은 삭제할 수 없다`() {
+        val userRepository = mock(AppUserRepository::class.java)
+        val service = UserManagementService(userRepository, mock(PasswordEncoder::class.java), scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
+
+        assertThrows<IllegalArgumentException> { service.delete(userId = "ADMIN", currentUserId = "admin") }
+
+        verify(userRepository, never()).deleteById(org.mockito.ArgumentMatchers.anyString())
+    }
+
+    @Test
     fun `현재 로그인 중인 계정과 동일한 userId는 삭제를 거부한다`() {
         val userRepository = mock(AppUserRepository::class.java)
         val passwordEncoder = mock(PasswordEncoder::class.java)
-        val service = UserManagementService(userRepository, passwordEncoder)
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
 
         val ex = assertThrows<IllegalArgumentException> {
             service.delete(userId = "admin", currentUserId = "admin")
@@ -58,7 +71,7 @@ class UserManagementServiceTest {
     fun `다른 계정으로 로그인 중이면 삭제를 허용한다`() {
         val userRepository = mock(AppUserRepository::class.java)
         val passwordEncoder = mock(PasswordEncoder::class.java)
-        val service = UserManagementService(userRepository, passwordEncoder)
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
 
         service.delete(userId = "target", currentUserId = "admin")
 
@@ -70,7 +83,7 @@ class UserManagementServiceTest {
         // SecurityContextHolder.getContext().authentication이 없는 경로(배치/테스트 등) 방어.
         val userRepository = mock(AppUserRepository::class.java)
         val passwordEncoder = mock(PasswordEncoder::class.java)
-        val service = UserManagementService(userRepository, passwordEncoder)
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
 
         service.delete(userId = "target", currentUserId = null)
 
@@ -81,7 +94,7 @@ class UserManagementServiceTest {
     fun `이미 존재하는 아이디로 생성 시도하면 거부한다`() {
         val userRepository = mock(AppUserRepository::class.java)
         val passwordEncoder = mock(PasswordEncoder::class.java)
-        val service = UserManagementService(userRepository, passwordEncoder)
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
         `when`(userRepository.existsById("dup")).thenReturn(true)
 
         val ex = assertThrows<IllegalArgumentException> {
@@ -96,7 +109,7 @@ class UserManagementServiceTest {
     fun `생성 시 비밀번호는 평문이 아니라 인코딩된 값으로 저장된다`() {
         val userRepository = mock(AppUserRepository::class.java)
         val passwordEncoder = mock(PasswordEncoder::class.java)
-        val service = UserManagementService(userRepository, passwordEncoder)
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
         `when`(userRepository.existsById("newbie")).thenReturn(false)
         `when`(passwordEncoder.encode("plain-pw")).thenReturn("encoded-pw")
 
@@ -112,7 +125,7 @@ class UserManagementServiceTest {
     fun `수정 시 비밀번호를 비워두면 기존 해시가 유지된다`() {
         val userRepository = mock(AppUserRepository::class.java)
         val passwordEncoder = mock(PasswordEncoder::class.java)
-        val service = UserManagementService(userRepository, passwordEncoder)
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
         val existing = user(userId = "keep", passwordHash = "original-hash")
         `when`(userRepository.findById("keep")).thenReturn(Optional.of(existing))
 
@@ -127,7 +140,7 @@ class UserManagementServiceTest {
     fun `수정 시 비밀번호를 입력하면 새로 인코딩되어 갱신된다`() {
         val userRepository = mock(AppUserRepository::class.java)
         val passwordEncoder = mock(PasswordEncoder::class.java)
-        val service = UserManagementService(userRepository, passwordEncoder)
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
         val existing = user(userId = "keep", passwordHash = "original-hash")
         `when`(userRepository.findById("keep")).thenReturn(Optional.of(existing))
         `when`(passwordEncoder.encode("new-pw")).thenReturn("new-hash")
@@ -141,7 +154,7 @@ class UserManagementServiceTest {
     fun `존재하지 않는 userId 수정 시도는 예외를 던진다`() {
         val userRepository = mock(AppUserRepository::class.java)
         val passwordEncoder = mock(PasswordEncoder::class.java)
-        val service = UserManagementService(userRepository, passwordEncoder)
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
         `when`(userRepository.findById("ghost")).thenReturn(Optional.empty())
 
         assertThrows<NoSuchElementException> {
@@ -156,7 +169,7 @@ class UserManagementServiceTest {
         // 무기한 남을 수 있어 관리 화면에 개수를 노출한다).
         val userRepository = mock(AppUserRepository::class.java)
         val passwordEncoder = mock(PasswordEncoder::class.java)
-        val service = UserManagementService(userRepository, passwordEncoder)
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
         val legacy = user(userId = "legacy", passwordHash = "plain-text")
         val upgraded = user(userId = "upgraded", passwordHash = "\$2a\$10\$hashed")
         `when`(userRepository.findAll()).thenReturn(listOf(legacy, upgraded))
@@ -164,5 +177,85 @@ class UserManagementServiceTest {
         `when`(passwordEncoder.upgradeEncoding("\$2a\$10\$hashed")).thenReturn(false)
 
         assertEquals(1L, service.legacyPlaintextCount())
+    }
+
+    @Test
+    fun `선택한 위치·그룹을 저장하고 고르지 않으면 ALL로 저장한다`() {
+        val userRepository = mock(AppUserRepository::class.java)
+        val target = user(userId = "target")
+        `when`(userRepository.findById("target")).thenReturn(Optional.of(target))
+        val service = UserManagementService(userRepository, mock(PasswordEncoder::class.java), scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
+
+        service.update("target", UserForm(userId = "target", userName = "a", authLocIds = listOf(10L, 1L)), "admin")
+
+        assertEquals("1,10", target.authLoc)
+        assertEquals("ALL", target.authGrp)
+    }
+
+    @Test
+    fun `로그인 중인 계정의 권한 범위는 바꾸지 않는다`() {
+        val userRepository = mock(AppUserRepository::class.java)
+        `when`(userRepository.findById("admin")).thenReturn(Optional.of(user(userId = "admin")))
+        val service = UserManagementService(userRepository, mock(PasswordEncoder::class.java), scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
+        val form = UserForm(userId = "admin", userName = "a", authAdmin = true, authLocIds = listOf(1L))
+
+        assertThrows<IllegalArgumentException> { service.update("admin", form, "admin") }
+    }
+
+    @Test
+    fun `계정을 비활성화하면 그 사용자의 기존 세션을 만료시킨다`() {
+        val userRepository = mock(AppUserRepository::class.java)
+        `when`(userRepository.findById("target")).thenReturn(Optional.of(user(userId = "target")))
+        val registry = SessionRegistryImpl()
+        val principal = org.springframework.security.core.userdetails.User("target", "x", emptyList())
+        registry.registerNewSession("s1", principal)
+        val service = UserManagementService(userRepository, mock(PasswordEncoder::class.java), scopeProviderOf(), registry, scopeOptions())
+
+        service.update("target", UserForm(userId = "target", userName = "a", useYn = false), "admin")
+
+        kotlin.test.assertTrue(registry.getSessionInformation("s1")!!.isExpired)
+    }
+
+    private fun scopeOptions(groupIds: List<Long> = emptyList()): ScopeOptionProvider =
+        mock(ScopeOptionProvider::class.java).also {
+            `when`(it.options()).thenReturn(ScopeOptions(emptyList(), groupIds.map { id -> ScopeOption(id, "g$id") }))
+        }
+
+    private fun updateWithoutSelection(existingGroups: List<Long>): String {
+        val userRepository = mock(AppUserRepository::class.java)
+        val target = user().apply { authGrp = "5" }
+        `when`(userRepository.findById("tester")).thenReturn(Optional.of(target))
+        val service = UserManagementService(
+            userRepository, mock(PasswordEncoder::class.java), scopeProviderOf(), SessionRegistryImpl(), scopeOptions(existingGroups),
+        )
+
+        service.update("tester", UserForm(userId = "tester", userName = "새 이름"), currentUserId = "admin")
+
+        return target.authGrp.orEmpty()
+    }
+
+    @Test
+    fun `삭제된 그룹만 가진 계정은 선택 없이 저장해도 전체 권한이 되지 않는다`() {
+        assertEquals("5", updateWithoutSelection(existingGroups = emptyList()))
+    }
+
+    @Test
+    fun `존재하는 그룹을 모두 해제하면 전체 권한이 된다`() {
+        assertEquals("ALL", updateWithoutSelection(existingGroups = listOf(5L)))
+    }
+
+    @Test
+    fun `범위가 제한된 관리자는 자기 범위 안의 계정만 볼 수 있다`() {
+        val userRepository = mock(AppUserRepository::class.java)
+        val inside = user(userId = "inside").apply { authLoc = "1" }
+        val outside = user(userId = "outside").apply { authLoc = "2" }
+        val all = user(userId = "all")
+        `when`(userRepository.findByUseYnTrueOrderByUserId()).thenReturn(listOf(all, inside, outside))
+        `when`(userRepository.findById("outside")).thenReturn(Optional.of(outside))
+        val scope = scopeProviderOf(AccessScope(setOf(1L), null))
+        val service = UserManagementService(userRepository, mock(PasswordEncoder::class.java), scope, SessionRegistryImpl(), scopeOptions())
+
+        assertEquals(listOf("inside"), service.findAll().map { it.userId })
+        assertEquals(null, service.findByIdOrNull("outside"))
     }
 }

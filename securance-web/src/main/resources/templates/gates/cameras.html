@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/dashboard-layout}">
+<head><title>카메라 주소</title></head>
+<body>
+<div layout:fragment="content">
+  <div class="alert alert-success py-2" th:if="${message}" th:text="${message}"></div>
+  <div class="alert alert-danger py-2" th:if="${errorMessage}" th:text="${errorMessage}"></div>
+  <p class="text-muted small">주소만 관리합니다. 브라우저는 RTSP를 직접 재생할 수 없어 영상 보기는 제공하지 않습니다. 비워 두고 저장하면 해제됩니다.</p>
+
+  <div class="card">
+    <div class="table-responsive">
+      <table class="table table-sm table-striped mb-0">
+        <thead><tr><th>구분</th><th>이름</th><th>주소</th></tr></thead>
+        <tbody>
+          <tr th:if="${#lists.isEmpty(rows)}"><td colspan="3" class="text-center text-muted">등록된 게이트가 없습니다.</td></tr>
+          <tr th:each="row : ${rows}">
+            <td th:text="${row.kind == 'group'} ? '그룹' : '게이트'"></td>
+            <td th:text="${row.name}"></td>
+            <td>
+              <form th:action="@{/gates/cameras}" method="post" class="d-flex gap-2">
+                <input type="hidden" name="kind" th:value="${row.kind}"/>
+                <input type="hidden" name="id" th:value="${row.id}"/>
+                <input type="text" name="address" maxlength="200" class="form-control form-control-sm" th:value="${row.address}" th:aria-label="${row.name} + ' 카메라 주소'"/>
+                <button type="submit" class="btn btn-sm btn-primary">저장</button>
+              </form>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+</body>
+</html>

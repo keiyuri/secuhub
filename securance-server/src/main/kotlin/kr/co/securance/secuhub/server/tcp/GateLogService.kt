@@ -1,5 +1,7 @@
 package kr.co.securance.secuhub.server.tcp
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kr.co.securance.secuhub.domain.entity.GateLog
 import kr.co.securance.secuhub.domain.repository.GateLogRepository
 import kr.co.securance.secuhub.protocol.GatePacket
@@ -8,6 +10,8 @@ import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants
 import kr.co.securance.secuhub.server.db.GateDbWriteQueue
 import kr.co.securance.secuhub.server.db.GateDbWriteTask
 import org.slf4j.LoggerFactory
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 
 /**
@@ -43,6 +47,7 @@ import org.springframework.stereotype.Component
 class GateLogService(
     private val dbWriteQueue: GateDbWriteQueue,
     private val gateLogRepository: GateLogRepository,
+    private val spool: GateLogSpool,
 ) {
     private val logger = LoggerFactory.getLogger(GateLogService::class.java)
 
@@ -51,8 +56,9 @@ class GateLogService(
      * 향후 대비 경로 — 클래스 KDoc "레이아웃 정정" 참고). Data 영역이 헤더 직후부터 시작한다고
      * 가정한다.
      */
-    fun handle(dtlIp: String, packet: GatePacket) {
-        handleEntries(dtlIp, packet.raw, SpeedGateProtocolConstants.HEADER_LENGTH, packet.dataCount, "GATE_LOG")
+    fun handle(dtlIp: String, packet: GatePacket): Deferred<Unit>? {
+        val dataStart = SpeedGateProtocolConstants.HEADER_LENGTH + packet.dataInfoLength
+        return handleEntries(dtlIp, packet.raw, dataStart, packet.dataCount, "GATE_LOG")
     }
 
     /**
@@ -61,23 +67,67 @@ class GateLogService(
      *
      * @param dataStart 로그 엔트리가 시작하는 [raw] 내 오프셋(`Header+DataInfo+laneCnt*Status블록길이`).
      * @param entryCount 로그 엔트리 개수(헤더 `DATA_COUNT` 필드, [GatePacket.dataCount]와 동일).
+     * @return 로그가 DB나 보존 파일에 남으면 완료되고, 어디에도 남기지 못하면 실패한다. 저장할 것이 없으면 null.
      */
-    fun handleEmbedded(dtlIp: String, raw: ByteArray, dataStart: Int, entryCount: Int) {
-        handleEntries(dtlIp, raw, dataStart, entryCount, "GATE_STATUS 내장 로그")
+    fun handleEmbedded(dtlIp: String, raw: ByteArray, dataStart: Int, entryCount: Int): Deferred<Unit>? {
+        return handleEntries(dtlIp, raw, dataStart, entryCount, "GATE_STATUS 내장 로그")
     }
 
-    private fun handleEntries(dtlIp: String, raw: ByteArray, dataStart: Int, entryCount: Int, sourceLabel: String) {
+    private fun handleEntries(dtlIp: String, raw: ByteArray, dataStart: Int, entryCount: Int, sourceLabel: String): Deferred<Unit>? {
         val entries = decodeEntries(dtlIp, raw, dataStart, entryCount, sourceLabel)
-        if (entries.isEmpty()) return
+        if (entries.isEmpty()) return null
+        val stored = CompletableDeferred<Unit>()
+
+        val original = SpooledGateLogs(
+            dtlIp,
+            entries.size,
+            raw.copyOfRange(dataStart, dataStart + entries.size * SpeedGateProtocolConstants.LOG_ENTRY_LENGTH),
+        )
 
         dbWriteQueue.enqueue(
             GateDbWriteTask(
                 partitionKey = dtlIp,
                 operationName = "SaveGateLog($dtlIp, ${entries.size}건)",
+                onDropOrFinalFailure = {
+                    try {
+                        spool.append(original)
+                    } catch (ex: Exception) {
+                        stored.completeExceptionally(ex)
+                        throw ex
+                    }
+                    stored.complete(Unit)
+                    logger.warn("커넥션[{}] 로그 {}건을 파일에 보존했습니다. DB가 복구되면 다시 저장합니다.", dtlIp, entries.size)
+                },
             ) {
                 entries.forEach { entry -> saveIfAbsent(dtlIp, entry) }
+                stored.complete(Unit)
             },
         )
+        return stored
+    }
+
+    /** 저장에 실패해 보존해 둔 로그를 다시 저장한다. 이미 저장된 엔트리는 [saveIfAbsent]가 건너뛴다. */
+    @Scheduled(fixedDelayString = "\${securance.gate-log.replay-interval-ms:60000}")
+    fun replaySpooled() {
+        val replayed = spool.replay { logs ->
+            try {
+                LogEventCodec.decodeAll(logs.data, logs.entryCount).forEach { saveOrReject(logs.dtlIp, it) }
+                true
+            } catch (ex: Exception) {
+                logger.warn("커넥션[{}] 보존 로그 재저장 실패 — 다음 주기에 다시 시도합니다.", logs.dtlIp, ex)
+                false
+            }
+        }
+        if (replayed > 0) logger.info("보존해 둔 게이트 로그 {}묶음을 다시 저장했습니다.", replayed)
+    }
+
+    // 제약 위반은 다시 해도 성공하지 않으므로, 그 한 건이 뒤의 보존분을 영원히 막지 않게 넘어간다.
+    private fun saveOrReject(dtlIp: String, entry: LogEventCodec.LogEvent) {
+        try {
+            saveIfAbsent(dtlIp, entry)
+        } catch (ex: DataIntegrityViolationException) {
+            logger.error("커넥션[{}] 보존 로그를 저장할 수 없어 건너뜁니다: {}", dtlIp, entry, ex)
+        }
     }
 
     private fun decodeEntries(
@@ -131,8 +181,9 @@ class GateLogService(
         val code = entry.code.toInt() and 0xFF
         val errCode = entry.errCode.toInt() and 0xFF
 
-        val exists = gateLogRepository.existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCode(
+        val exists = gateLogRepository.existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCodeAndReaderTypeAndReaderNumberAndUserData1AndUserData2(
             dtlIp, entry.moduleNumber, eventTime, eventType, code, errCode, entry.functionCode,
+            entry.readerType.toInt() and 0xFF, entry.readerNumber, entry.userData1Hex, entry.userData2Hex,
         )
         if (exists) {
             logger.debug("커넥션[{}] 이미 저장된 로그 엔트리라 건너뜁니다: {}", dtlIp, entry)

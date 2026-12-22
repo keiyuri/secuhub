@@ -62,7 +62,7 @@
     </div>
     <div class="table-responsive">
       <table class="table table-sm table-striped mb-0">
-        <thead><tr><th>일시</th><th>레인</th><th>총 통행</th><th>입</th><th>출</th><th>도어</th></tr></thead>
+        <thead><tr><th>일시</th><th>레인</th><th>통행</th><th>입</th><th>출</th><th>도어</th></tr></thead>
         <tbody>
           <tr th:if="${result.rows.empty}">
             <td colspan="6" class="text-center text-muted">조회된 데이터가 없습니다.</td>
@@ -70,10 +70,10 @@
           <tr th:each="row : ${result.rows.content}">
             <td th:text="${row.id.oprDate}">일시</td>
             <td th:text="${row.id.dtlLaneNo}">0</td>
-            <td th:text="${row.totalCount}">0</td>
-            <td th:text="${row.inTotal}">0</td>
-            <td th:text="${row.outTotal}">0</td>
-            <td th:text="${row.doorTotal}">0</td>
+            <td th:text="${row.userCount}">0</td>
+            <td th:text="${row.inCount}">0</td>
+            <td th:text="${row.outCount}">0</td>
+            <td th:text="${row.doorCount}">0</td>
           </tr>
         </tbody>
       </table>

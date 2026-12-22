@@ -96,7 +96,7 @@ class DirectGateControlService(
                         sndDate = sndDate,
                         // DIRECT는 전송을 즉시 완료 처리한다(폴링 잡이 다시 집어가지 않도록).
                         sndYn = if (accepted) DataSend.YES else DataSend.NO,
-                        chkYn = if (accepted) DataSend.YES else DataSend.NO,
+                        chkYn = if (accepted) DataSend.YES else DataSend.FAILED,
                         dtlIp = request.dtlIp,
                         dtlLaneNo = request.dtlLaneNo,
                         dtlType = laneInfo?.dtlType ?: DEFAULT_GATE_TYPE,

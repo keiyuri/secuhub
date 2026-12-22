@@ -44,3 +44,6 @@ application-local.yaml
 *chunk*.[Tt]xt
 *.[Zz]ip
 *.*[Tt]xt
+
+# 저장 실패 게이트 로그 보존 파일
+data/gate-log-spool/

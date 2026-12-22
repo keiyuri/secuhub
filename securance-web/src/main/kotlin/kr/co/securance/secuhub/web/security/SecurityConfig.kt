@@ -114,6 +114,8 @@ class SecurityConfig {
                 // 매칭되는 경로가 없지만, 추가될 때 이 규칙이 먼저 적용되도록 미리 선언해둔다.
                 authorize("/admin/**", hasRole("ADMIN"))
                 authorize("/control/**", hasRole("CONTROL"))
+                // 카메라 주소에는 계정 정보가 들어 있을 수 있어 조회도 관리자만 허용한다.
+                authorize("/gates/cameras/**", hasRole("ADMIN"))
                 // Opus 전체 리뷰 지적: GateControlController/GateResetController/ScheduleController의
                 // 실제 게이트 제어(모터 설정, 리셋 실행, 스케줄 적용) 엔드포인트가 /control/**이 아니라
                 // /gates/**, /schedule/** 아래(뷰 페이지와 같은 경로 트리)에 있어, 위 두 규칙으로는
@@ -136,6 +138,7 @@ class SecurityConfig {
                 // "/gates/**" -> ROLE_ADMIN 규칙에 걸려버려, 의도한 ROLE_CONTROL 사용자가 제출하면
                 // 403이 났다. 다른 모터 설정과 동일하게 CONTROL/ADMIN을 허용한다.
                 authorize(HttpMethod.POST, "/gates/details/*/fast-motor", hasAnyRole("CONTROL", "ADMIN"))
+                authorize(HttpMethod.POST, "/gates/details/*/device/*", hasAnyRole("CONTROL", "ADMIN"))
                 authorize(HttpMethod.POST, "/gates/reset/execute", hasAnyRole("CONTROL", "ADMIN"))
                 authorize(HttpMethod.POST, "/gates/**", hasRole("ADMIN"))
                 authorize(HttpMethod.PUT, "/gates/**", hasRole("ADMIN"))

@@ -101,6 +101,17 @@ class RetentionCleanupJobTest {
     }
 
     @Test
+    fun `한 테이블 정리가 실패해도 나머지 테이블은 정리한다`() {
+        val gateLogRepository = mock(GateLogRepository::class.java)
+        `when`(gateLogRepository.deleteBatchOlderThan(anyKt(), anyInt())).thenThrow(IllegalStateException("타임아웃"))
+        val dataSendRepository = mock(DataSendRepository::class.java)
+
+        buildJob(gateLogRepository = gateLogRepository, dataSendRepository = dataSendRepository).execute(context)
+
+        verify(dataSendRepository).deleteBatchOlderThan(anyString(), anyInt())
+    }
+
+    @Test
     fun `여덟 테이블을 모두 정리한다`() {
         // 코드 리뷰 지적 D-3 회귀 테스트: 최초 도입 시 tb_data_rcv/tb_data_rcv_anal/tb_gate_log
         // 세 테이블만 대상이었는데, tb_data_rcv_ack/tb_data_rcv_fail/tb_opr_status/

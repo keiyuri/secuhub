@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.security
 
+import java.util.Locale
 import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent
 import org.springframework.security.authentication.event.AuthenticationSuccessEvent
 import org.springframework.context.event.EventListener
@@ -7,6 +8,7 @@ import org.springframework.stereotype.Component
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.text.Normalizer
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -49,13 +51,21 @@ class LoginAttemptService(
         },
     )
 
+    // DB의 user_id 비교(utf8mb4_general_ci)는 대소문자·악센트·뒤 공백을 구분하지 않는다 — 키를 통일하지
+    // 않으면 "Admin"이나 "àdmin"처럼 바꿔 입력해 잠금 횟수를 늘릴 수 있다.
+    private fun keyOf(username: String): String =
+        Normalizer.normalize(username.trimEnd(), Normalizer.Form.NFD)
+            .replace(COMBINING_MARKS, "")
+            .lowercase(Locale.ROOT)
+
     fun isLocked(username: String): Boolean {
+        val key = keyOf(username)
         synchronized(attempts) {
-            val attempt = attempts[username] ?: return false
+            val attempt = attempts[key] ?: return false
             val lockedUntil = attempt.lockedUntil ?: return false
             if (Instant.now(clock).isBefore(lockedUntil)) return true
             // 잠금 시간이 지났으면 자동으로 초기화해 다음 로그인 시도부터 다시 카운트한다.
-            attempts.remove(username)
+            attempts.remove(key)
             return false
         }
     }
@@ -68,7 +78,7 @@ class LoginAttemptService(
         // 스스로 lockedUntil을 계속 미래로 갱신해 잠금이 영원히 풀리지 않는 자기 연장 버그가 된다.
         val username = event.authentication.name ?: return
         synchronized(attempts) {
-            val attempt = attempts.getOrPut(username) { Attempt() }
+            val attempt = attempts.getOrPut(keyOf(username)) { Attempt() }
             val count = attempt.count.incrementAndGet()
             if (count >= MAX_ATTEMPTS) {
                 attempt.lockedUntil = Instant.now(clock).plus(LOCK_DURATION)
@@ -79,10 +89,11 @@ class LoginAttemptService(
     @EventListener
     fun onSuccess(event: AuthenticationSuccessEvent) {
         val username = event.authentication.name ?: return
-        attempts.remove(username)
+        attempts.remove(keyOf(username))
     }
 
     companion object {
+        private val COMBINING_MARKS = Regex("\\p{M}+")
         const val MAX_ATTEMPTS = 5
         const val MAX_TRACKED_USERNAMES = 10_000
         val LOCK_DURATION: Duration = Duration.ofMinutes(15)

@@ -28,10 +28,16 @@
 -- ALTER 문을 unsigned로 수정한다.
 -- ============================================================================
 
-SET @is_baseline_env = (
-    SELECT COUNT(*) FROM flyway_schema_history
-    WHERE version = '1' AND type = 'BASELINE'
+-- 신규 DB에는 flyway_schema_history가 없으므로 있을 때만 조회한다(없으면 비-BASELINE).
+SET @history_sql = IF(
+    (SELECT COUNT(*) FROM information_schema.tables
+      WHERE table_schema = DATABASE() AND table_name = 'flyway_schema_history') > 0,
+    'SELECT COUNT(*) INTO @is_baseline_env FROM flyway_schema_history WHERE version = ''1'' AND type = ''BASELINE''',
+    'SET @is_baseline_env = 0'
 );
+PREPARE history_stmt FROM @history_sql;
+EXECUTE history_stmt;
+DEALLOCATE PREPARE history_stmt;
 
 -- BASELINE 환경에서만 의미 있는 검사 — 8개 컬럼이 전부 목표 타입과 정확히 일치하는지
 -- information_schema.columns의 COLUMN_TYPE으로 직접 확인한다(unsigned 여부까지 포함).

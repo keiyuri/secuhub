@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.domain.repository.GateLaneInfo
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistry
 import kr.co.securance.secuhub.server.connection.GateConnectionState
@@ -52,7 +53,7 @@ class GateControlPageControllerTest {
         `when`(registry.allConnections()).thenReturn(listOf(stateZ, stateA, stateB))
 
         val model = ExtendedModelMap()
-        GateControlPageController(registry).controlPage(model)
+        GateControlPageController(registry, scopeProviderOf()).controlPage(model)
 
         @Suppress("UNCHECKED_CAST")
         val gates = model.getAttribute("gates") as List<ConnectedGateView>
@@ -67,10 +68,27 @@ class GateControlPageControllerTest {
         `when`(registry.allConnections()).thenReturn(listOf(unknown, known))
 
         val model = ExtendedModelMap()
-        GateControlPageController(registry).controlPage(model)
+        GateControlPageController(registry, scopeProviderOf()).controlPage(model)
 
         @Suppress("UNCHECKED_CAST")
         val gates = model.getAttribute("gates") as List<ConnectedGateView>
         assertEquals(listOf("192.168.0.1", "192.168.0.0"), gates.map { it.dtlIp })
+    }
+
+    @Test
+    fun `권한 범위가 제한된 사용자에게는 허용된 레인만 보인다`() {
+        val mine = connectionState(dtlIp = "192.168.0.1", lane = 1, locId = 1L, grpId = 10L, dtlId = 100L)
+        val other = connectionState(dtlIp = "192.168.0.2", lane = 1, locId = 2L, grpId = 20L, dtlId = 200L)
+        val registry = mock(GateConnectionRegistry::class.java)
+        `when`(registry.allConnections()).thenReturn(listOf(mine, other))
+        val scopeProvider = scopeProviderOf()
+        `when`(scopeProvider.allowedLanes()).thenReturn(setOf("192.168.0.1" to 1))
+
+        val model = ExtendedModelMap()
+        GateControlPageController(registry, scopeProvider).controlPage(model)
+
+        @Suppress("UNCHECKED_CAST")
+        val gates = model.getAttribute("gates") as List<ConnectedGateView>
+        assertEquals(listOf("192.168.0.1"), gates.map { it.dtlIp })
     }
 }

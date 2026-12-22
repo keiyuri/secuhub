@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.server.tcp
 
+import kotlinx.coroutines.Deferred
 import kr.co.securance.secuhub.protocol.GatePacket
 import kr.co.securance.secuhub.protocol.PacketDiffer
 import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants
@@ -49,18 +50,34 @@ class DefaultGatePacketHandler(
 
     override suspend fun handle(state: GateConnectionState, packet: GatePacket) {
         // 1. 게이트가 보낸 ACK — 저장만 하고 종료(회신 대상이 아니다).
-        if (packet.command1 == SpeedGateProtocolConstants.Command1.SEND_ACK ||
-            packet.command1 == SpeedGateProtocolConstants.Command1.REQUEST_ACK
+        // 로그 요청의 응답(08/0x61)은 응답 형식이지만 로그를 담고 있어 저장 경로로 보낸다.
+        val isLogReply = packet.command1 == SpeedGateProtocolConstants.Command1.REQUEST_ACK &&
+            packet.objectCode == SpeedGateProtocolConstants.ObjectCode.GATE_LOG
+        if (!isLogReply && (
+                packet.command1 == SpeedGateProtocolConstants.Command1.SEND_ACK ||
+                    packet.command1 == SpeedGateProtocolConstants.Command1.REQUEST_ACK
+                )
         ) {
-            val laneNo = ackLaneNo(state, packet)
+            val trackedLane = state.pollSentLane(packet.objectCode)
+            val laneNo = trackedLane ?: state.primaryLaneInfo?.dtlLaneNo ?: 1
             state.ensureLaneKnown(laneNo)
             persister.persistAck(state, packet.raw, laneNo)
 
             // 제어 명령(0x4C)에 대한 ACK면 디스패처에 알려 `chk_yn`을 확정하게 한다.
             // 여기서는 메모리 플래그만 세우고 DB는 건드리지 않는다 — 통신 스레드에서 DB I/O를
             // 수행하던 레거시 H-4 패턴을 재현하지 않기 위함(실제 갱신은 SendControlJob 스레드).
-            if (packet.objectCode == SpeedGateProtocolConstants.ObjectCode.GATE_SETTING) {
-                controlDispatcher.onDeviceControlAck(state.dtlIp, laneNo)
+            // 0x4C 외의 명령(모터/타임존)은 우리가 실제로 보낸 기록이 있을 때만 확정한다.
+            // 실패·재전송 응답은 확정하지 않는다 — 타임아웃 경로가 재전송하거나 실패 처리한다.
+            val isControlAck = packet.objectCode == SpeedGateProtocolConstants.ObjectCode.GATE_SETTING ||
+                trackedLane != null
+            if (isControlAck) {
+                val rejected = isRejectedAck(packet)
+                val confirmed = when {
+                    trackedLane != null -> state.settleAck(packet.objectCode, trackedLane, rejected)
+                    rejected -> emptyList()
+                    else -> listOf(laneNo)
+                }
+                confirmed.forEach { controlDispatcher.onDeviceControlAck(state.dtlIp, it) }
             }
 
             logger.debug("커넥션[{}] ACK 수신: objectCode=0x{}", state.dtlIp, "%02X".format(packet.objectCode))
@@ -141,6 +158,10 @@ class DefaultGatePacketHandler(
             // 빠진 레인도 동일하게 오프라인으로 전이된다.)
             val newlyOnlineLanes = currentLaneSet - state.onlineLanesRecorded
             val newlyOfflineLanes = state.onlineLanesRecorded - currentLaneSet
+            // 큐잉보다 먼저 확정한다 — 큐잉에 실패한 레인은 registry가 여기서 다시 되돌린다.
+            if (newlyOnlineLanes.isNotEmpty() || newlyOfflineLanes.isNotEmpty()) {
+                state.onlineLanesRecorded = currentLaneSet
+            }
             if (newlyOnlineLanes.isNotEmpty()) {
                 // state를 이미 들고 있으므로 캐시 조회 오버로드로 넘긴다 — dtlIp만 넘기면 매 레인마다
                 // tb_gate_dtl을 재조회하는 오버로드로 빠져, 캐시를 만든 취지(레거시 M-8 N+1 제거)가
@@ -153,10 +174,9 @@ class DefaultGatePacketHandler(
             if (newlyOfflineLanes.isNotEmpty()) {
                 newlyOfflineLanes.forEach { lane -> registry.enqueueNetStateUpdate(state, lane, online = false, rawPacket = packet.raw) }
             }
-            if (newlyOnlineLanes.isNotEmpty() || newlyOfflineLanes.isNotEmpty()) {
-                state.onlineLanesRecorded = currentLaneSet
-            }
         }
+
+        var logsStored: Deferred<Unit>? = null
 
         // 4. 변경분만 저장 — 상태 패킷은 직전 패킷과의 영역 비교로, 그 외 패킷은 항상 저장한다
         //    (설정/모터/스케줄/휴일은 저빈도이고 내용 자체가 곧 변경 이벤트다).
@@ -179,6 +199,8 @@ class DefaultGatePacketHandler(
                     "커넥션[{}] 상태 변경 감지: lane={}, changedLanes={}",
                     state.dtlIp, laneNo, changes.laneChanges.count { it.anyChanged },
                 )
+            } else {
+                persister.observeUnchangedStatus(state, packet.raw)
             }
 
             // 로그 엔트리는 GATE_STATUS 패킷 끝에 이어 붙어 온다(레거시 SpeedServer.cs 검증 결과 —
@@ -190,17 +212,32 @@ class DefaultGatePacketHandler(
                 val logStart = SpeedGateProtocolConstants.HEADER_LENGTH +
                     SpeedGateProtocolConstants.DATA_INFO_LENGTH +
                     laneCount * SpeedGateProtocolConstants.STATUS_DATA_LENGTH
-                gateLogService.handleEmbedded(state.dtlIp, packet.raw, logStart, packet.dataCount)
+                logsStored = gateLogService.handleEmbedded(state.dtlIp, packet.raw, logStart, packet.dataCount)
             }
         } else if (packet.objectCode == SpeedGateProtocolConstants.ObjectCode.GATE_LOG) {
-            gateLogService.handle(state.dtlIp, packet)
+            logsStored = gateLogService.handle(state.dtlIp, packet)
         } else {
             persister.persistReceivedPacket(state, packet, laneNo)
         }
 
         // 5. ACK 회신 — 변경이 없어도 반드시 보낸다. 소켓 write는 커넥션 액터 체인에서 수행되므로
         //    (registry.sendRaw) DB 쓰기 워커나 다른 커넥션을 막지 않는다(레거시 H-4).
-        sendAck(state, packet)
+        // 로그가 실린 패킷은 DB나 보존 파일에 남은 뒤에 회신한다 — 장비는 ACK받은 로그를 다시 보내지
+        // 않으므로, 먼저 회신하면 저장 전에 프로세스가 죽을 때 출입 기록이 사라진다. 회신이 빠지면
+        // 장비가 다시 보낼 수 있고, 로그 저장은 중복에 안전하다. 완료를 기다리지 않아 수신은 멈추지 않는다.
+        val stored = logsStored
+        if (isLogReply) return
+        if (stored == null) {
+            sendAck(state, packet)
+        } else {
+            stored.invokeOnCompletion { failure ->
+                if (failure == null) {
+                    sendAck(state, packet)
+                } else {
+                    logger.error("커넥션[{}] 로그를 남기지 못해 ACK를 보내지 않습니다.", state.dtlIp, failure)
+                }
+            }
+        }
     }
 
     private fun sendAck(state: GateConnectionState, packet: GatePacket) {
@@ -232,32 +269,19 @@ class DefaultGatePacketHandler(
     }
 
     /**
-     * ACK 패킷(CMD1 0x07/0x08)의 대상 레인 번호를 구한다(Codex 리뷰 P1 대응).
-     *
-     * ACK 프레임(Header + 7바이트 타임싱크 DataInfo + Tail)에는 레인 정보가 전혀 없다 — 이전
-     * 코드는 `packet.objectCode == GATE_STATUS`일 때 [PacketDiffer.laneNumbersOf]로 74바이트
-     * 상태 블록을 찾으려 했지만, ACK 프레임은 애초에 그 구조가 아니라 항상 빈 결과만 나왔고,
-     * 그 외 모든 objectCode(예: 제어 명령 GATE_SETTING의 ACK)는 무조건 [GateConnectionState.primaryLaneInfo]
-     * (대표 레인 고정)로 귀속되어 다중 레인 소켓에서 레인 2로 보낸 명령의 ACK가 레인 1의 것으로
-     * 잘못 확인 처리되던 문제가 있었다.
-     *
-     * 이제는 [GateConnectionState.pollSentLane]으로, 이 소켓이 직전에 실제로 전송한 **제어 명령**
-     * 레인을 FIFO 순서로 상관시킨다 — TCP 순서 보장 + 장비가 받은 순서대로 응답한다는 가정에
-     * 기반한다(프로토콜에 상관관계 ID가 없는 이상 이보다 나은 방법은 없다). 추적된 전송이
-     * 없으면(예: 재기동 직후 장비가 보낸 잉여 ACK) 대표 레인으로 대체한다.
-     *
-     * **큐는 `objectCode == GATE_SETTING`(0x4C) ACK에서만 소비한다**(Codex 어드버서리얼 리뷰
-     * 대응). 큐에는 [GateConnectionRegistryImpl.sendToLane]의 `trackForAck=true`(기본값, 제어
-     * 명령 전송만 해당) 항목만 쌓이지만, 그렇더라도 이 소켓에서 제어 명령이 아닌 다른 종류의
-     * ACK(예: 향후 추가될 오브젝트의 ACK)가 먼저 도착하면 그 ACK가 엉뚱하게 제어 명령용 큐
-     * 항목을 하나 소비해 버려 정작 그 제어 명령의 ACK가 도착했을 때 상관시킬 항목이 없어진다.
-     * ACK의 `objectCode`로 "이것이 제어 명령 ACK인가"를 먼저 확인한 뒤에만 큐를 건드리면 이
-     * 상호 오염을 막을 수 있다.
+     * 장비가 명령을 거부(0x03)했거나 재전송을 요청(0x02)한 ACK인지 판별한다. Result 바이트는
+     * `Snd Ack(0x07)`, 32바이트, Data Info Len 0 형식에만 있다 — 날짜가 실린 38바이트 ACK는 성공으로 본다.
      */
-    private fun ackLaneNo(state: GateConnectionState, packet: GatePacket): Int {
-        if (packet.objectCode == SpeedGateProtocolConstants.ObjectCode.GATE_SETTING) {
-            state.pollSentLane()?.let { return it }
-        }
-        return state.primaryLaneInfo?.dtlLaneNo ?: 1
+    private fun isRejectedAck(packet: GatePacket): Boolean {
+        val raw = packet.raw
+        if (packet.command1 != SpeedGateProtocolConstants.Command1.SEND_ACK) return false
+        if (raw.size != RESULT_ACK_LENGTH || raw[SpeedGateProtocolConstants.HeaderOffset.DATA_INFO_LENGTH] != 0.toByte()) return false
+        val result = raw[SpeedGateProtocolConstants.HEADER_LENGTH]
+        return result == SpeedGateProtocolConstants.AckResult.RESEND || result == SpeedGateProtocolConstants.AckResult.FAIL
+    }
+
+    private companion object {
+        /** Header(27) + Result(1) + Tail(4). */
+        const val RESULT_ACK_LENGTH = 32
     }
 }

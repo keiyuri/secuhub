@@ -179,6 +179,11 @@ class GatePacketPersister(
         )
     }
 
+    /** 직전과 같아 저장하지 않는 상태 패킷을 알려 장애 자동 복구의 연속 정상 횟수에 반영한다. */
+    fun observeUnchangedStatus(state: GateConnectionState, raw: ByteArray) {
+        statusAnalysisPersister.observeUnchanged(state, raw)
+    }
+
     /**
      * 상태 패킷(0x4D)을 레인별로 분석해 `tb_data_rcv_anal`에 적재한다 — 실제 구현은
      * [GateStatusAnalysisPersister.persist]에 위임한다(위 클래스 KDoc "책임 분리" 참고).

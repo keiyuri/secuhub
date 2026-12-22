@@ -149,4 +149,21 @@ class LocationMapRenderingTest {
             }
         }
     }
+
+    @Test
+    @WithMockUser
+    fun `좌표가 0,0인 그룹은 다른 클라이언트처럼 미배치로 표시한다`() {
+        val location = GateLocation(locId = 1L, locName = "테스트위치", locMap = "map.png", locMapWidth = 800, locMapHeight = 600)
+        val group = GateGroup(grpId = 1L, location = location, grpName = "테스트그룹", grpX = 0, grpY = 0)
+
+        `when`(menuProvider.menu()).thenReturn(emptyList())
+        `when`(locationService.findByIdOrNull(1L)).thenReturn(location)
+        `when`(locationService.mapImageFileExists("map.png")).thenReturn(true)
+        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(listOf(group))
+
+        mockMvc.get("/gates/locations/1/map") { with(csrf()) }.andExpect {
+            status { isOk() }
+            content { string(allOf(containsString(">미배치<"), containsString("left:5%;top:8%;"))) }
+        }
+    }
 }

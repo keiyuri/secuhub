@@ -264,9 +264,10 @@ CREATE TABLE tb_gate_loc (
     use_yn      CHAR(1) NOT NULL DEFAULT 'Y',
     loc_x       INT NOT NULL DEFAULT 0, -- 실 DB 실측(2026-09-09): NOT NULL DEFAULT 0 (GateLocation.locX 참고)
     loc_y       INT NOT NULL DEFAULT 0,
-    loc_map     VARCHAR(200) NULL,
-    loc_map_w   INT NULL,
-    loc_map_h   INT NULL,
+    -- 운영 계열 DB 실측(2026-12-22): 아래 셋은 NOT NULL + 기본값이다. V1은 NULL 허용.
+    loc_map     VARCHAR(200) NOT NULL DEFAULT '',
+    loc_map_w   INT NOT NULL DEFAULT 0,
+    loc_map_h   INT NOT NULL DEFAULT 0,
     reg_date    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     mod_date    TIMESTAMP NULL
 );
@@ -292,11 +293,11 @@ CREATE TABLE tb_gate_dtl (
     dtl_lane_no     INT NOT NULL,
     dtl_type        INT NOT NULL,
     connect_type    INT NOT NULL DEFAULT 1,
-    dtl_nm          VARCHAR(200) NULL,
-    -- [GateDetail.dtlNo] 매핑 대상(2026-09-08 tb_opr_status.dtl_no 데이터 누락 점검 — 운영 DB 실측).
-    -- 운영 실측은 NOT NULL DEFAULT 1이지만 이 저장소 V1__init_schema.sql은 DEFAULT NULL로 문서화돼
-    -- 있다(Codex 리뷰 지적) — 신규 DB 기준(NULL 허용)으로 맞춘다.
-    dtl_no          INT NULL,
+    -- 운영 계열 DB에서 dtl_nm은 NOT NULL이고 기본값이 없다(2026-12-22 실측).
+    dtl_nm          VARCHAR(200) NOT NULL,
+    -- [GateDetail.dtlNo] 매핑 대상. 운영 계열 DB는 NOT NULL DEFAULT 1이고 V1은 NULL 허용이다.
+    -- 더 엄격한 운영 정의를 써야 NULL을 넣는 저장이 테스트에서 걸린다.
+    dtl_no          INT NOT NULL DEFAULT 1,
     use_yn          VARCHAR(1) NOT NULL DEFAULT 'Y',
     analysis_yn     VARCHAR(1) NOT NULL DEFAULT 'Y',
     CONSTRAINT uq_gate_dtl_ip_lane UNIQUE (dtl_ip, dtl_lane_no)

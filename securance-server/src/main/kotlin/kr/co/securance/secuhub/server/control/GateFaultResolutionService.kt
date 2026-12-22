@@ -86,22 +86,23 @@ class GateFaultResolutionService(
             logger.debug("리셋 계열이 아닌 명령이라 장애 해제를 건너뜁니다: {}", command)
             return 0
         }
-        return resolve(dtlIp, dtlLaneNo, category, resolvedBy, RESET_LOOKBACK)
+        val now = LocalDateTime.now()
+        val sinceYesterday = Duration.between(now.toLocalDate().minusDays(1).atStartOfDay(), now)
+        return resolve(dtlIp, dtlLaneNo, category, resolvedBy, sinceYesterday)
     }
 
     /**
      * 장비가 장애 비트를 내렸을 때의 자동 해제.
      *
-     * 조회 구간(lookback)은 레거시 트리거의 복구 분기와 동일하게 분류별로 다르다 —
-     * 센서 3시간, 화재 1일, 모터 60초. 모터가 유독 짧은 것은 모터 부하 값이 매 패킷 요동쳐
-     * 넓은 구간을 잡으면 과거 장애까지 무분별하게 해제되기 때문이다.
+     * 조회 구간(lookback)은 센서 7일, 화재·모터 1일이다. 장애 행은 최초 발생 시각을 유지하므로
+     * 지속 장애를 놓치지 않으려면 발생 시각 기준 구간이 넉넉해야 한다.
      */
     @Transactional
     fun resolveByRecovery(dtlIp: String, dtlLaneNo: Int, category: GateFaultCategory): Int {
         val lookback = when (category) {
-            GateFaultCategory.SENSOR, GateFaultCategory.ALL -> Duration.ofHours(3)
-            GateFaultCategory.FIRE -> Duration.ofDays(1)
-            GateFaultCategory.MOTOR -> Duration.ofSeconds(60)
+            GateFaultCategory.SENSOR, GateFaultCategory.ALL -> Duration.ofDays(7)
+            // 이어지는 장애는 처음 발생 시각의 행 하나로 남으므로, 짧은 구간으로는 그 행을 놓친다.
+            GateFaultCategory.FIRE, GateFaultCategory.MOTOR -> Duration.ofDays(1)
         }
         return resolve(dtlIp, dtlLaneNo, category, RECOVERY_USER, lookback)
     }
@@ -143,9 +144,6 @@ class GateFaultResolutionService(
     companion object {
         /** `anal_date` 컬럼 포맷(`yyyyMMddHHmm`) — 문자열 비교로 범위를 거르므로 자릿수가 고정이어야 한다. */
         private val ANAL_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
-
-        /** 운영자 리셋의 조회 구간 — 레거시 `UpdateResetFlagGeneric`(전일 0시 ~ 현재)과 동일한 폭. */
-        private val RESET_LOOKBACK: Duration = Duration.ofDays(1)
 
         /** 장비 자동 복구로 해제된 행의 `resolve_user` 값(레거시 트리거와 동일). */
         const val RECOVERY_USER = "SYSTEM"

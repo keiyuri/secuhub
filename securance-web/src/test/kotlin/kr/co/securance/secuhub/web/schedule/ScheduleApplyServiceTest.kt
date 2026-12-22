@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.schedule
 
+import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.domain.entity.DataSend
 import kr.co.securance.secuhub.domain.entity.GateDetail
 import kr.co.securance.secuhub.domain.entity.GateGroup
@@ -45,7 +46,7 @@ class ScheduleApplyServiceTest {
         // 모두 걸고 있으므로, useYn=false거나 상위가 비활성이면 null을 반환한다고 모킹한다.
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository)
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
 
         `when`(detailRepository.findByIdAndUseYnTrueWithActiveParents(1L)).thenReturn(null)
 
@@ -63,7 +64,7 @@ class ScheduleApplyServiceTest {
         // SelectGateDtlIPList/InsertSendDataAll과 동일 — TimeZoneService.broadcastToAllGates 참고).
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository)
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
 
         `when`(detailRepository.findByIdAndUseYnTrueWithActiveParents(1L))
             .thenReturn(detail(1L, "192.168.0.1", 1, analysisYn = false))
@@ -77,7 +78,7 @@ class ScheduleApplyServiceTest {
     fun `dtlId가 없고 grpId가 있으면 그룹 단위로(사용=Y만) 조회한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository)
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
 
         `when`(detailRepository.findByGroup_GrpIdAndUseYnTrue(1L))
             .thenReturn(listOf(detail(1L, "192.168.0.1", 1)))
@@ -92,7 +93,7 @@ class ScheduleApplyServiceTest {
     fun `dtlId·grpId가 없고 locId가 있으면 위치 단위로(사용=Y만) 조회한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository)
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
 
         `when`(detailRepository.findByLocation_LocIdAndUseYnTrue(9L))
             .thenReturn(listOf(detail(1L, "192.168.0.1", 1)))
@@ -106,7 +107,7 @@ class ScheduleApplyServiceTest {
     fun `모두 null이면 빈 목록을 반환한다(위치 미선택)`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository)
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
 
         assertEquals(emptyList(), service.targets(null, null, null))
     }
@@ -115,7 +116,7 @@ class ScheduleApplyServiceTest {
     fun `applyMode는 대상이 없으면 DataSend를 저장하지 않고 0을 반환한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository)
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
 
         val count = service.applyMode(ScheduleApplyForm(locId = null, grpId = null, dtlId = null), "tester")
 
@@ -131,7 +132,7 @@ class ScheduleApplyServiceTest {
         `when`(detailRepository.findByGroup_GrpIdAndUseYnTrue(1L)).thenReturn(
             listOf(detail(1L, "192.168.0.1", 1), detail(2L, "192.168.0.2", 2)),
         )
-        val service = ScheduleApplyService(detailRepository, dataSendRepository)
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
 
         val count = service.resetMode(locId = null, grpId = 1L, dtlId = null, requestedBy = "tester")
 

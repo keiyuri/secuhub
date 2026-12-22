@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.domain.entity.GateDetail
 import kr.co.securance.secuhub.domain.entity.GateGroup
 import kr.co.securance.secuhub.domain.entity.GateLocation
@@ -42,7 +43,7 @@ class GateControlServiceTest {
     fun `존재하지 않는 dtlId는 큐에 아무것도 적재하지 않고 false를 반환한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository)
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
         `when`(detailRepository.findById(99L)).thenReturn(Optional.empty())
 
         val resetResult = service.sendReset(99L, "admin")
@@ -66,7 +67,7 @@ class GateControlServiceTest {
         // 리포트 호환을 유지한다.
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository)
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
         val d = detail()
         `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
 
@@ -89,7 +90,7 @@ class GateControlServiceTest {
     fun `sendModeChange는 빈 값이면 기본 모드(CC+LM)로 대체한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository)
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
         val d = detail()
         `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
 
@@ -104,7 +105,7 @@ class GateControlServiceTest {
     fun `sendModeChange는 대소문자를 정규화해 저장한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository)
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
         val d = detail()
         `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
 
@@ -119,7 +120,7 @@ class GateControlServiceTest {
     fun `sendMotorSetup은 isInit 여부에 따라 typeCd를 MOTOR_INIT MOTOR_CHANGE로 구분한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository)
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
         val d = detail()
         `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
         val params = GateControlCommandBuilder.MotorParams(initSpeed = 10, initCount = 20)
@@ -136,7 +137,7 @@ class GateControlServiceTest {
     fun `sendFastGateMotorSetup은 FAST_MOTOR_SET 타입으로 FastGateMotorCodec 패킷을 적재한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository)
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
         val d = detail(dtlId = 1L, laneNo = 5)
         `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
         val stage = FastGateMotorCodec.MotorStage(position = 10, rpm = 20, compensation = 30)
@@ -163,7 +164,7 @@ class GateControlServiceTest {
     fun `sendFastGateMotorSetup도 존재하지 않는 dtlId면 false를 반환하고 큐에 적재하지 않는다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository)
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
         `when`(detailRepository.findById(99L)).thenReturn(Optional.empty())
         val stage = FastGateMotorCodec.MotorStage(0, 0, 0)
         val axis = FastGateMotorCodec.MotorAxis(stage, stage, stage)

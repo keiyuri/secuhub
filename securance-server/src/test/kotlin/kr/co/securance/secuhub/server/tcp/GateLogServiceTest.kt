@@ -36,6 +36,26 @@ private fun <T> anyKt(): T {
  */
 class GateLogServiceTest {
 
+    @Test
+    fun `저장에 실패해 파일에 보존하면 저장 완료로 알리고 보존도 실패하면 실패로 알린다`() = runBlocking {
+        val tasks = mutableListOf<GateDbWriteTask>()
+        val queue = mock(GateDbWriteQueue::class.java)
+        doAnswer { tasks += it.getArgument<GateDbWriteTask>(0); null }.`when`(queue).enqueue(anyKt())
+        // 보존 폴더 자리에 파일을 두면 보존이 실패한다.
+        val blocked = java.io.File.createTempFile("spool", ".blocked")
+        val saved = GateLogService(queue, mock(GateLogRepository::class.java), GateLogSpool("build/tmp/gate-log-spool-ack"))
+            .handle("192.168.0.30", fakeLogPacket())!!
+        val lost = GateLogService(queue, mock(GateLogRepository::class.java), GateLogSpool(blocked.path))
+            .handle("192.168.0.30", fakeLogPacket())!!
+        kotlin.test.assertFalse(saved.isCompleted)
+
+        tasks[0].onDropOrFinalFailure!!.invoke()
+        runCatching { tasks[1].onDropOrFinalFailure!!.invoke() }
+
+        kotlin.test.assertTrue(saved.isCompleted && !saved.isCancelled)
+        kotlin.test.assertTrue(lost.isCancelled)
+    }
+
     // LogEventCodecTest와 동일한 실수신 로그 엔트리(2025-08-05 15:00:25, System, Door Open, functionCode=0xFF).
     private val sampleEntryHex =
         "1801050B0500000001FF2508051500250000000000000000000000000000000000000000"
@@ -76,8 +96,8 @@ class GateLogServiceTest {
     fun `GATE_LOG 패킷을 디코딩해 새 로그 엔트리를 저장한다`() {
         val repository = mock(GateLogRepository::class.java)
         `when`(
-            repository.existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCode(
-                anyString(), anyInt(), anyKt(), anyInt(), anyInt(), anyInt(), anyInt(),
+            repository.existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCodeAndReaderTypeAndReaderNumberAndUserData1AndUserData2(
+                anyString(), anyInt(), anyKt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyString(), anyString(),
             ),
         ).thenReturn(false)
 
@@ -86,7 +106,7 @@ class GateLogServiceTest {
         doAnswer { invocation -> capturedTask = invocation.getArgument(0); null }
             .`when`(dbWriteQueue).enqueue(anyKt())
 
-        val service = GateLogService(dbWriteQueue, repository)
+        val service = GateLogService(dbWriteQueue, repository, GateLogSpool("build/tmp/gate-log-spool"))
 
         service.handle("192.168.0.40", fakeLogPacket())
         assertEquals("192.168.0.40", capturedTask!!.partitionKey)
@@ -110,8 +130,8 @@ class GateLogServiceTest {
     fun `이미 저장된 자연키와 동일한 엔트리는 다시 저장하지 않는다`() {
         val repository = mock(GateLogRepository::class.java)
         `when`(
-            repository.existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCode(
-                anyString(), anyInt(), anyKt(), anyInt(), anyInt(), anyInt(), anyInt(),
+            repository.existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCodeAndReaderTypeAndReaderNumberAndUserData1AndUserData2(
+                anyString(), anyInt(), anyKt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyString(), anyString(),
             ),
         ).thenReturn(true)
 
@@ -120,7 +140,7 @@ class GateLogServiceTest {
         doAnswer { invocation -> capturedTask = invocation.getArgument(0); null }
             .`when`(dbWriteQueue).enqueue(anyKt())
 
-        val service = GateLogService(dbWriteQueue, repository)
+        val service = GateLogService(dbWriteQueue, repository, GateLogSpool("build/tmp/gate-log-spool"))
 
         service.handle("192.168.0.41", fakeLogPacket())
         runBlocking { capturedTask!!.execute() }
@@ -134,8 +154,8 @@ class GateLogServiceTest {
         // 전체를 버리지 않고, 안전하게 읽을 수 있는 1건까지는 정상 처리해야 한다.
         val repository = mock(GateLogRepository::class.java)
         `when`(
-            repository.existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCode(
-                anyString(), anyInt(), anyKt(), anyInt(), anyInt(), anyInt(), anyInt(),
+            repository.existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCodeAndReaderTypeAndReaderNumberAndUserData1AndUserData2(
+                anyString(), anyInt(), anyKt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyString(), anyString(),
             ),
         ).thenReturn(false)
 
@@ -144,7 +164,7 @@ class GateLogServiceTest {
         doAnswer { invocation -> capturedTask = invocation.getArgument(0); null }
             .`when`(dbWriteQueue).enqueue(anyKt())
 
-        val service = GateLogService(dbWriteQueue, repository)
+        val service = GateLogService(dbWriteQueue, repository, GateLogSpool("build/tmp/gate-log-spool"))
         service.handle("192.168.0.42", fakeLogPacket(dataCount = 2))
         runBlocking { capturedTask!!.execute() }
 
@@ -157,8 +177,8 @@ class GateLogServiceTest {
         // Log(logCnt*36)+Tail(4). laneCnt=1로 두고 로그 엔트리 1건을 Status 블록 뒤에 이어붙인다.
         val repository = mock(GateLogRepository::class.java)
         `when`(
-            repository.existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCode(
-                anyString(), anyInt(), anyKt(), anyInt(), anyInt(), anyInt(), anyInt(),
+            repository.existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCodeAndReaderTypeAndReaderNumberAndUserData1AndUserData2(
+                anyString(), anyInt(), anyKt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyInt(), anyString(), anyString(),
             ),
         ).thenReturn(false)
 
@@ -167,7 +187,7 @@ class GateLogServiceTest {
         doAnswer { invocation -> capturedTask = invocation.getArgument(0); null }
             .`when`(dbWriteQueue).enqueue(anyKt())
 
-        val service = GateLogService(dbWriteQueue, repository)
+        val service = GateLogService(dbWriteQueue, repository, GateLogSpool("build/tmp/gate-log-spool"))
 
         val dataInfo = ByteArray(SpeedGateProtocolConstants.DATA_INFO_LENGTH).also { it[it.size - 1] = 1 } // laneCnt=1
         val statusBlock = ByteArray(SpeedGateProtocolConstants.STATUS_DATA_LENGTH).also { it[0] = 1 } // 레인번호=1
@@ -202,7 +222,7 @@ class GateLogServiceTest {
     fun `데이터 영역이 로그 엔트리 1건보다 짧으면 아무 것도 하지 않는다`() {
         val repository = mock(GateLogRepository::class.java)
         val dbWriteQueue = mock(GateDbWriteQueue::class.java)
-        val service = GateLogService(dbWriteQueue, repository)
+        val service = GateLogService(dbWriteQueue, repository, GateLogSpool("build/tmp/gate-log-spool"))
 
         val tooShort = GatePacket(
             command1 = SpeedGateProtocolConstants.Command1.SEND_DATA,

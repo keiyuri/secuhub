@@ -29,6 +29,21 @@ interface GateLogRepository : JpaRepository<GateLog, Long>, JpaSpecificationExec
         functionCode: Int,
     ): Boolean
 
+    /** V5의 11열 유니크 키와 같은 조건 — 7열만 보면 같은 초의 다른 카드 로그가 중복으로 버려진다. */
+    fun existsByDtlIpAndDtlLaneNoAndEventTimeAndEventTypeAndCodeAndErrCodeAndFunctionCodeAndReaderTypeAndReaderNumberAndUserData1AndUserData2(
+        dtlIp: String,
+        dtlLaneNo: Int,
+        eventTime: LocalDateTime,
+        eventType: Int,
+        code: Int,
+        errCode: Int,
+        functionCode: Int,
+        readerType: Int,
+        readerNumber: Int,
+        userData1: String,
+        userData2: String,
+    ): Boolean
+
     /**
      * D5 데이터 보관 정책(2026-08-12) — `reg_date`(실제 DB 적재 시각, [GateLog.regDate] 참고)
      * 기준 컷오프보다 오래된 로그를 배치 단위로 삭제한다. `event_time`(장치 자체 시각)이 아니라

@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.domain.entity.GateGroup
 import kr.co.securance.secuhub.domain.repository.GateGroupRepository
 import kr.co.securance.secuhub.domain.repository.GateLocationRepository
@@ -25,7 +26,7 @@ class GateGroupServiceTest {
         val group = mock(GateGroup::class.java)
         `when`(groupRepository.findByIdWithLocation(1L)).thenReturn(group)
 
-        val service = GateGroupService(groupRepository, mock(GateLocationRepository::class.java))
+        val service = GateGroupService(groupRepository, mock(GateLocationRepository::class.java), scopeProviderOf())
         val result = service.findByIdOrNull(1L)
 
         assertSame(group, result)

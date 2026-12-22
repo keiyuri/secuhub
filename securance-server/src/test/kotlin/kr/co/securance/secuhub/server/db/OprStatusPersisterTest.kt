@@ -279,4 +279,36 @@ class OprStatusPersisterTest {
 
         assertEquals(false, succeeded)
     }
+
+    @Test
+    fun `센서가 분리된 0 블록은 저장하지 않는다`() {
+        val repository = mock(OprStatusRepository::class.java)
+        val persister = OprStatusPersister(GateDbWriteQueue(shardCount = 1), repository, mock(OprStatusOutboxRepository::class.java))
+        val block = ByteArray(SpeedGateProtocolConstants.STATUS_DATA_LENGTH).apply { this[offsets.LANE_NUMBER] = 1 }
+
+        persister.persistOprStatus(newState("192.168.0.30"), statusPacket(block))
+
+        Thread.sleep(200)
+        verifyNoInteractions(repository)
+    }
+
+    @Test
+    fun `PREV가 없고 카운터가 int 상한을 넘으면 증가분은 0이다`() {
+        val repository = mock(OprStatusRepository::class.java)
+        `when`(repository.findById(anyKt())).thenReturn(Optional.empty())
+        `when`(
+            repository.findLatestBefore(anyLong(), anyString(), anyInt(), anyString(), anyString(), anyKt()),
+        ).thenReturn(emptyList())
+        val persister = OprStatusPersister(GateDbWriteQueue(shardCount = 1), repository, mock(OprStatusOutboxRepository::class.java))
+
+        persister.persistOprStatus(
+            newState("192.168.0.31"),
+            statusPacket(laneBlock(laneNo = 1, total = 3_000_000_000L, door = 10, inCount = 6)),
+        )
+
+        val captor = ArgumentCaptor.forClass(OprStatus::class.java)
+        verify(repository, timeout(5_000)).save(captor.capture())
+        assertEquals(0, captor.value.userCount)
+        assertEquals(10, captor.value.doorCount)
+    }
 }

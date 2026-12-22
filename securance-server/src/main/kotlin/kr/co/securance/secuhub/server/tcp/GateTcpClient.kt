@@ -27,6 +27,7 @@ import kr.co.securance.secuhub.server.config.ServerModeConfig
 import kr.co.securance.secuhub.server.connection.GateConnectionActor
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistryImpl
 import kr.co.securance.secuhub.server.connection.GateConnectionState
+import org.springframework.context.annotation.DependsOn
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import reactor.core.publisher.Mono
@@ -64,6 +65,7 @@ import java.util.concurrent.TimeUnit
  *   연결 자체는 유지한다 — `ReqStatusJob`이 주기적으로도 요청하므로 치명적이지 않다.
  */
 @Component
+@DependsOn("netStateStartupReset")
 class GateTcpClient(
     private val config: ServerModeConfig,
     private val registry: GateConnectionRegistryImpl,

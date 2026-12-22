@@ -26,4 +26,12 @@ class SchedulerPropertiesTest {
     fun `retentionTimeZone에 UTC 오프셋도 허용된다`() {
         SchedulerProperties(retentionTimeZone = "+09:00")
     }
+
+    @Test
+    fun `보관 기간과 배치 설정이 1 미만이면 기동을 막는다`() {
+        // 0일은 "무제한"이 아니라 지금까지의 이력 전부 삭제가 된다.
+        assertFailsWith<IllegalArgumentException> { SchedulerProperties(retentionDays = 0) }
+        assertFailsWith<IllegalArgumentException> { SchedulerProperties(retentionBatchSize = 0) }
+        assertFailsWith<IllegalArgumentException> { SchedulerProperties(retentionMaxBatchesPerRun = 0) }
+    }
 }

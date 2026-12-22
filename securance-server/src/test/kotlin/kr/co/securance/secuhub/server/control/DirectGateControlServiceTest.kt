@@ -142,4 +142,20 @@ class DirectGateControlServiceTest {
         assertEquals(GateControlResult.REJECTED, result)
         state.actor.close()
     }
+
+    @Test
+    fun `거부된 명령은 나중에 전송되지 않도록 실패로 기록한다`() {
+        // snd_yn=N·chk_yn=N은 전송 대기 상태라, 그대로 두면 dispatcher가 거부된 개방 명령을 나중에 보낸다.
+        val registry = RecordingRegistry().apply { acceptSend = false }
+        val state = newState("192.168.0.13", registry)
+        val repository = mock(DataSendRepository::class.java)
+        val service = DirectGateControlService(registry, GateDbWriteQueue(1), repository)
+
+        service.send(GateControlRequest("192.168.0.13", 1, SpeedGateControlCommand.CLOSE))
+
+        val captor = ArgumentCaptor.forClass(DataSend::class.java)
+        verify(repository, timeout(5_000)).save(captor.capture())
+        assertEquals(DataSend.FAILED, captor.value.chkYn)
+        state.actor.close()
+    }
 }

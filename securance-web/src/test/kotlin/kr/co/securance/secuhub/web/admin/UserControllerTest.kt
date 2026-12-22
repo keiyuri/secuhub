@@ -42,6 +42,9 @@ class UserControllerTest {
     private lateinit var userManagementService: UserManagementService
 
     @MockitoBean
+    private lateinit var scopeOptionProvider: ScopeOptionProvider
+
+    @MockitoBean
     private lateinit var menuProvider: MenuProvider
 
     // admin/users.html이 @passwordEncoder.upgradeEncoding(...)을 직접 빈 참조로 호출한다
@@ -62,6 +65,7 @@ class UserControllerTest {
     @WithMockUser
     fun `showInactive 파라미터를 서비스 조회에 그대로 전달한다`() {
         `when`(menuProvider.menu()).thenReturn(emptyList())
+        `when`(scopeOptionProvider.options()).thenReturn(ScopeOptions(emptyList(), emptyList()))
         `when`(userManagementService.findAll(true)).thenReturn(listOf(sampleUser("admin")))
 
         val result = mockMvc.get("/admin/users") {
@@ -81,8 +85,23 @@ class UserControllerTest {
 
     @Test
     @WithMockUser
+    fun `위치와 그룹 선택지가 있어도 화면이 끝까지 렌더링된다`() {
+        `when`(menuProvider.menu()).thenReturn(emptyList())
+        `when`(scopeOptionProvider.options())
+            .thenReturn(ScopeOptions(listOf(ScopeOption(1, "1동")), listOf(ScopeOption(2, "정문"))))
+        `when`(userManagementService.findAll(anyBoolean())).thenReturn(emptyList())
+
+        mockMvc.get("/admin/users") { with(csrf()) }.andExpect {
+            status { isOk() }
+            content { string(org.hamcrest.Matchers.containsString("정문")) }
+        }
+    }
+
+    @Test
+    @WithMockUser
     fun `신규 등록 시 비밀번호를 비우면 바인딩 오류로 화면에 머문다`() {
         `when`(menuProvider.menu()).thenReturn(emptyList())
+        `when`(scopeOptionProvider.options()).thenReturn(ScopeOptions(emptyList(), emptyList()))
         `when`(userManagementService.findAll(anyBoolean())).thenReturn(emptyList())
 
         mockMvc.post("/admin/users") {
@@ -100,6 +119,7 @@ class UserControllerTest {
     @WithMockUser
     fun `아이디가 중복되면 필드 오류로 변환되어 화면에 머물고 500으로 새지 않는다`() {
         `when`(menuProvider.menu()).thenReturn(emptyList())
+        `when`(scopeOptionProvider.options()).thenReturn(ScopeOptions(emptyList(), emptyList()))
         `when`(userManagementService.findAll(anyBoolean())).thenReturn(emptyList())
         Mockito.doThrow(IllegalArgumentException("이미 존재하는 아이디입니다: dup"))
             .`when`(userManagementService).create(anyForm())

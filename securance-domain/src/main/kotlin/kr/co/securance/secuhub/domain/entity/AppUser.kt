@@ -42,4 +42,12 @@ class AppUser(
     @Convert(converter = YnConverter::class)
     @Column(name = "auth_admin", nullable = false)
     var authAdmin: Boolean = false,
+
+    /** 조회·제어할 수 있는 위치 ID 목록(쉼표 구분). `ALL`이면 제한 없음. */
+    @Column(name = "auth_loc", nullable = false, length = 50)
+    var authLoc: String = "ALL",
+
+    /** 조회·제어할 수 있는 그룹 ID 목록(쉼표 구분). `ALL`이면 제한 없음. */
+    @Column(name = "auth_grp", nullable = false, length = 50)
+    var authGrp: String = "ALL",
 )

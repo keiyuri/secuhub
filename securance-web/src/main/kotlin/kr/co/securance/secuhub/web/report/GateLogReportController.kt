@@ -1,11 +1,13 @@
 package kr.co.securance.secuhub.web.report
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.servlet.http.HttpServletResponse
 import kr.co.securance.secuhub.domain.entity.GateLog
 import kr.co.securance.secuhub.domain.repository.GateLogRepository
 import kr.co.securance.secuhub.protocol.LogEventCodec
 import kr.co.securance.secuhub.web.common.ExcelExportService
 import kr.co.securance.secuhub.web.menu.MenuProvider
+import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import org.springframework.data.jpa.domain.Specification
@@ -48,18 +50,18 @@ data class GateLogSearchFilter(
 }
 
 @Service
-class GateLogReportService(private val gateLogRepository: GateLogRepository) {
+class GateLogReportService(private val gateLogRepository: GateLogRepository, private val scopeProvider: AccessScopeProvider) {
     fun search(filter: GateLogSearchFilter, page: Int, size: Int) =
         gateLogRepository.findAll(
-            filter.toSpecification(),
-            PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "logId")),
+            filter.toSpecification().and(scopeProvider.laneSpecification()),
+            PageRequest.of(page.coerceAtLeast(0), size, Sort.by(Sort.Direction.DESC, "logId")),
         )
 
-    fun searchForExport(filter: GateLogSearchFilter): List<GateLog> =
+    fun searchForExport(filter: GateLogSearchFilter): Page<GateLog> =
         gateLogRepository.findAll(
-            filter.toSpecification(),
+            filter.toSpecification().and(scopeProvider.laneSpecification()),
             PageRequest.of(0, MAX_EXPORT_ROWS, Sort.by(Sort.Direction.DESC, "logId")),
-        ).content
+        )
 
     companion object {
         const val MAX_EXPORT_ROWS = 10_000
@@ -122,7 +124,16 @@ class GateLogReportController(
         // 엑셀 다운로드 응답에는 안내 메시지를 실을 화면이 없다(LogReportController.exportExcel과
         // 동일한 이유로 Model을 요구하지 않는 대신 빈 Model을 넘긴다).
         val filter = toFilter(dtlIp, dtlLaneNo, eventType, fromDate, toDate, ExtendedModelMap())
-        val rows = gateLogReportService.searchForExport(filter)
+        val page = gateLogReportService.searchForExport(filter)
+        // 상한을 넘는데 내려주면 잘린 파일이 완전한 결과로 보인다.
+        if (page.totalElements > GateLogReportService.MAX_EXPORT_ROWS) {
+            response.sendError(
+                HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE,
+                "조회 결과가 ${GateLogReportService.MAX_EXPORT_ROWS}건을 초과합니다(총 ${page.totalElements}건). 조회 기간을 좁혀 다시 시도하세요.",
+            )
+            return
+        }
+        val rows = page.content
         excelExportService.export(
             response = response,
             fileName = "수신로그(GATE_LOG)",

@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/dashboard-layout}">
+<head><title>장비 설정</title></head>
+<body>
+<div layout:fragment="content">
+  <div class="alert alert-success py-2" th:if="${message}" th:text="${message}"></div>
+  <div class="alert alert-danger py-2" th:if="${errorMessage}" th:text="${errorMessage}"></div>
+
+  <p><strong th:text="'레인 ' + ${gate.dtlLaneNo} + ' / ' + ${gate.dtlIp}"></strong>
+    <a class="btn btn-sm btn-outline-secondary ms-2" th:href="@{/gates/details}">목록</a></p>
+
+  <div class="row" th:with="base=@{/gates/details/{id}/device(id=${gate.dtlId})}">
+    <div class="col-lg-6">
+      <div class="card card-outline card-primary mb-3">
+        <div class="card-header"><h3 class="card-title">장비에서 읽기</h3></div>
+        <div class="card-body">
+          <form th:action="${base} + '/read'" method="post" class="row g-2 align-items-end mb-3">
+            <div class="col-auto">
+              <select name="block" class="form-select form-select-sm" aria-label="읽을 항목">
+                <option th:each="b : ${blocks}" th:value="${b}" th:text="${b.label}" th:selected="${b == readBlock}"></option>
+              </select>
+            </div>
+            <div class="col-12" th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
+            <div class="col-auto"><button type="submit" class="btn btn-sm btn-primary">읽기 요청</button></div>
+          </form>
+
+          <div th:if="${readBlock != null and values == null}" class="alert alert-secondary py-2">
+            장비 응답을 기다리는 중입니다. 잠시 뒤
+            <a href="" onclick="location.reload(); return false;">다시 확인</a>하세요. 오래 걸리면 게이트 연결을 확인하세요.
+          </div>
+          <table class="table table-sm table-striped mb-0" th:if="${values != null}">
+            <thead><tr><th>항목</th><th>값</th></tr></thead>
+            <tbody>
+              <tr th:each="v : ${values}"><td th:text="${v.name}"></td><td th:text="${v.value}"></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-6">
+      <div class="card card-outline card-warning mb-3">
+        <div class="card-header"><h3 class="card-title">NC/NO</h3></div>
+        <div class="card-body">
+          <form th:action="${base} + '/ncno'" method="post" class="row g-2 align-items-end">
+            <div class="col-auto">
+              <select name="normallyOpen" class="form-select form-select-sm" aria-label="접점">
+                <option value="true">NO</option>
+                <option value="false">NC</option>
+              </select>
+            </div>
+            <div class="col-12" th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
+            <div class="col-auto"><button type="submit" class="btn btn-sm btn-warning">적용</button></div>
+          </form>
+        </div>
+      </div>
+
+      <div class="card card-outline card-warning mb-3">
+        <div class="card-header"><h3 class="card-title">서보</h3></div>
+        <div class="card-body">
+          <form th:action="${base} + '/servo'" method="post" class="row g-2 align-items-end"
+                onsubmit="return confirm('서보 값을 변경하시겠습니까?');">
+            <div class="col-auto">
+              <select name="motor" class="form-select form-select-sm" aria-label="모터">
+                <option value="1">MAIN</option>
+                <option value="2">SUB</option>
+              </select>
+            </div>
+            <div class="col-auto">
+              <select name="type" class="form-select form-select-sm" aria-label="서보 항목">
+                <option th:each="item : ${servoItems}" th:value="${item.key}" th:text="${item.value}"></option>
+              </select>
+            </div>
+            <div class="col-auto"><input type="number" name="value" min="0" max="255" required class="form-control form-control-sm" style="width:6rem" aria-label="값"/></div>
+            <div class="col-12" th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
+            <div class="col-auto"><button type="submit" class="btn btn-sm btn-warning">적용</button></div>
+          </form>
+        </div>
+      </div>
+
+      <div class="card card-outline card-warning mb-3">
+        <div class="card-header"><h3 class="card-title">게이트 기능</h3></div>
+        <div class="card-body">
+          <form th:action="${base} + '/function'" method="post" class="row g-2 align-items-end mb-3"
+                onsubmit="return confirm('게이트 기능 값을 변경하시겠습니까?');">
+            <div class="col-auto">
+              <select name="type" class="form-select form-select-sm" aria-label="기능 항목">
+                <option th:each="item : ${functionItems}" th:value="${item.key}" th:text="${item.value}"></option>
+              </select>
+            </div>
+            <div class="col-auto"><input type="number" name="value" min="0" max="250" required class="form-control form-control-sm" style="width:6rem" aria-label="값"/></div>
+            <div class="col-12" th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
+            <div class="col-auto"><button type="submit" class="btn btn-sm btn-warning">적용</button></div>
+          </form>
+          <form th:action="${base} + '/name'" method="post" class="row g-2 align-items-end">
+            <div class="col-auto"><input type="text" name="name" maxlength="32" pattern="[ -~]*" class="form-control form-control-sm" placeholder="이름(영문·숫자 32자)" aria-label="이름"/></div>
+            <div class="col-12" th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
+            <div class="col-auto"><button type="submit" class="btn btn-sm btn-warning">이름 적용</button></div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

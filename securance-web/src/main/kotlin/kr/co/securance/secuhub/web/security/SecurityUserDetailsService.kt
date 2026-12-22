@@ -31,7 +31,7 @@ class SecurityUserDetailsService(
         val user = appUserRepository.findById(username)
             .orElseThrow { UsernameNotFoundException("사용자를 찾을 수 없습니다: $username") }
 
-        return toUserDetails(user.userId, user.passwordHash, user)
+        return toUserDetails(appUserRepository.findStoredUserId(username) ?: user.userId, user.passwordHash, user)
     }
 
     // 조회(findById)와 저장(save)이 하나의 트랜잭션으로 묶이지 않으면(적대적 리뷰 지적) 그 사이에

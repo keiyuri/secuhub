@@ -1,6 +1,7 @@
 package kr.co.securance.secuhub.server.control
 
 import kotlinx.coroutines.Dispatchers
+import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants
 import kr.co.securance.secuhub.common.util.HexCodec
 import kr.co.securance.secuhub.domain.entity.DataSend
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
@@ -105,13 +106,14 @@ class GateControlDispatcherTest {
         sndId: Long = 1,
         dtlIp: String = "192.168.0.10",
         command: SpeedGateControlCommand = SpeedGateControlCommand.OPEN,
+        laneNo: Int = 1,
     ): DataSend {
         val packet = SpeedGatePacketCodec.buildControlCommand(1, command)
         return DataSend(
             sndId = sndId,
             sndDate = "20260810120000",
             dtlIp = dtlIp,
-            dtlLaneNo = 1,
+            dtlLaneNo = laneNo,
             sndUser = "operator1",
             sndTypeCd = command.legacyCode,
             sndRaw = HexCodec.toHex(packet),
@@ -276,6 +278,35 @@ class GateControlDispatcherTest {
     }
 
     @Test
+    fun `안전 창을 넘긴 제어 명령은 게이트가 접속해 있어도 보내지 않는다`() {
+        val registry = RecordingRegistry()
+        connect(registry, "192.168.0.10")
+        val row = pendingCommand()
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        row.sndDate = LocalDateTime.now(clock).minusSeconds(31).format(SEND_DATE_FORMAT)
+
+        val summary = dispatcherOf(registry, repositoryOf(row), clock).dispatchPending()
+
+        assertEquals(0, summary.sent)
+        assertEquals(DataSend.FAILED, row.chkYn)
+    }
+
+    @Test
+    fun `안전 창은 설정 명령에 적용하지 않는다`() {
+        val registry = RecordingRegistry()
+        connect(registry, "192.168.0.10")
+        val row = pendingCommand()
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        row.sndDate = LocalDateTime.now(clock).minusSeconds(31).format(SEND_DATE_FORMAT)
+        val offset = SpeedGateProtocolConstants.HeaderOffset.OBJECT_CODE * 2
+        row.sndRaw = row.sndRaw.replaceRange(offset, offset + 2, "54")
+
+        val summary = dispatcherOf(registry, repositoryOf(row), clock).dispatchPending()
+
+        assertEquals(1, summary.sent)
+    }
+
+    @Test
     fun `액터 대기열이 포화되어 전송이 거부되면 대기 상태를 유지한다`() {
         val registry = RecordingRegistry().apply { acceptSend = false }
         connect(registry, "192.168.0.10")
@@ -424,6 +455,31 @@ class GateControlDispatcherTest {
         assertEquals(1, summary.failed)
         assertEquals(DataSend.FAILED, row.chkYn)
         assertEquals(3, registry.sentPackets.size, "실패 확정 후에는 더 이상 전송하지 않는다")
+    }
+
+    @Test
+    fun `같은 장비의 재전송은 한 레인씩 보내 응답하는 레인이 따로 확정되게 한다`() {
+        val registry = RecordingRegistry()
+        connect(registry, "192.168.0.10")
+        val first = pendingCommand(sndId = 1, laneNo = 1)
+        val second = pendingCommand(sndId = 2, laneNo = 2)
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val dispatcher = dispatcherOf(registry, repositoryOf(first, second), clock)
+
+        dispatcher.dispatchPending()
+        assertEquals(2, registry.sentPackets.size, "최초 전송은 묶어서 보낸다")
+
+        clock.advance(Duration.ofSeconds(11))
+        dispatcher.dispatchPending()
+        assertEquals(3, registry.sentPackets.size)
+
+        dispatcher.dispatchPending()
+        assertEquals(3, registry.sentPackets.size, "재전송이 ACK 대기 중이면 같은 장비에 더 보내지 않는다")
+
+        clock.advance(Duration.ofSeconds(11))
+        dispatcher.dispatchPending()
+        assertEquals(4, registry.sentPackets.size)
+        assertEquals(DataSend.YES, second.sndYn, "아직 재전송하지 않은 레인이 먼저 나간다")
     }
 
     @Test

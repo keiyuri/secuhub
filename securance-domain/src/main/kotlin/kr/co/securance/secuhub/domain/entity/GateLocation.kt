@@ -9,8 +9,11 @@ import jakarta.persistence.Id
 import jakarta.persistence.Table
 import kr.co.securance.secuhub.domain.converter.YnConverter
 import java.time.LocalDateTime
+import org.hibernate.annotations.DynamicInsert
 
 /** `tb_gate_loc` — 게이트 설치 위치(최상위 계층: 위치 → 그룹 → 상세). */
+// 운영 계열 DB에는 NOT NULL + 기본값인 컬럼이 있어, 값이 없는 필드는 INSERT 문에서 빼야 DB 기본값이 적용된다.
+@DynamicInsert
 @Entity
 @Table(name = "tb_gate_loc")
 class GateLocation(

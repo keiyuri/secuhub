@@ -8,6 +8,7 @@ import kr.co.securance.secuhub.domain.entity.OprStatusOutbox
 import kr.co.securance.secuhub.domain.repository.OprStatusOutboxRepository
 import kr.co.securance.secuhub.domain.repository.OprStatusRepository
 import kr.co.securance.secuhub.protocol.GateStatusAnalyzer
+import kr.co.securance.secuhub.protocol.PacketDiffer
 import kr.co.securance.secuhub.server.connection.GateConnectionState
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
@@ -34,8 +35,8 @@ import java.time.format.DateTimeFormatter
  *   같은 분에 같은 레인의 패킷이 다시 오면(재수신) 새 행을 만들지 않고 **기존 행을 UPDATE**하며,
  *   이때 delta는 이번에 막 조회한 PREV가 아니라 **INSERT 시점에 저장해둔 `opr_before_total` 등
  *   3종 before 값 기준**으로 재계산한다(SP 원문 그대로 — 재수신이 반복돼도 기준점이 흔들리지 않게).
- * - PREV(직전 값) 조회는 최근 24시간 이내로 제한한다 — 무제한으로 과거를 훑으면 레인이 오래
- *   쉬었다 재개할 때 매우 오래된 값과 비교해 델타가 비정상적으로 커질 수 있기 때문(SP 원문 조건).
+ * - PREV(직전 값) 조회는 기간을 제한하지 않는다(SP 원문). 제한하면 오래 쉰 레인의 누적값 전체가
+ *   증가분으로 잡힌다. 센서가 분리된 0 블록은 저장하지 않는다.
  * - **`opr_out_total`은 SP 원문에 없는 secuhub 자체 추가분이다(2026-08-12, codex 적대적 리뷰
  *   지적)**: 레거시 SP는 `opr_out_count`(증가분)만 채우고 `opr_out_total`(누적)은 항상 기본값
  *   0으로 남겨뒀다 — Total/In/Door과 달리 프로토콜에 "누적 출구 카운터" 원시 바이트가 없어서다.
@@ -114,13 +115,19 @@ class OprStatusPersister(
 
         val now = LocalDateTime.now()
         val dateKey = now.format(MINUTE_FORMAT)
-        val sinceDateKey = now.minusDays(1).toLocalDate().atStartOfDay().format(MINUTE_FORMAT)
+        // 기간을 제한하면 조용했던 레인의 누적 카운터 전체가 통행량으로 잡힌다(usp_process_status에도 제한 없음).
+        val sinceDateKey = NO_LOWER_BOUND
+        val laneOffsets = PacketDiffer.laneOffsetsOf(raw)
 
         for (analysis in analyses) {
             // 레인 번호 0은 사용하지 않는 슬롯(SP의 `IF vRealLaneNo = 0 THEN LEAVE`와 동일).
             if (analysis.laneNumber == 0) continue
 
             val laneNo = analysis.laneNumber
+            // 센서가 분리된 0 블록을 저장하면 재연결 첫 분에 누적값 전체가 통행량이 된다.
+            val blockOffset = laneOffsets[laneNo]
+            if (blockOffset != null && !PacketDiffer.isLaneConnected(raw, blockOffset)) continue
+
             val info = state.laneInfoOf(laneNo)
             val dtlId = info?.dtlId
             if (info == null || dtlId == null) {
@@ -199,7 +206,8 @@ class OprStatusPersister(
                 userModeRaw = userModeRaw,
                 securityModeRaw = securityModeRaw,
                 inoutTime = inoutTime,
-                reason = "DROPPED_OR_FINAL_FAILURE",
+                // reason 컬럼은 varchar(20)이다 — 넘기면 fallback 저장 자체가 실패한다.
+                reason = "DROP_OR_FAIL",
             ),
         )
         logger.warn(
@@ -244,7 +252,8 @@ class OprStatusPersister(
                 operationName = "ReplayOprStatus(${entry.dtlIp},${entry.dtlLaneNo})",
                 onDropOrFinalFailure = { result.complete(false) },
             ) {
-                upsert(
+                // 뒤 분(分)이 이미 저장됐다면 그 증가분에 이 구간이 포함돼 있다 — 다시 넣으면 이중 집계다.
+                if (!isAlreadyAbsorbed(entry)) upsert(
                     entry.dtlIp, entry.dtlLaneNo, entry.dtlId, entry.dtlType, entry.dtlNo, entry.locId, entry.grpId,
                     entry.oprDate, entry.sinceDate, entry.currTotal, entry.currDoor, entry.currIn,
                     entry.gateTypeRaw, entry.userModeRaw, entry.securityModeRaw, entry.inoutTime,
@@ -262,6 +271,19 @@ class OprStatusPersister(
         }
         return completed ?: false
     }
+
+    private fun isAlreadyAbsorbed(entry: OprStatusOutbox): Boolean {
+        val hasNewerBucket = oprStatusRepository.existsByIdDtlIpAndIdDtlLaneNoAndIdOprDateGreaterThan(
+            entry.dtlIp, entry.dtlLaneNo, entry.oprDate,
+        )
+        if (hasNewerBucket) return true
+        val sameBucket = oprStatusRepository
+            .findById(OprStatusId(oprDate = entry.oprDate, oprSeq = 1, dtlIp = entry.dtlIp, dtlLaneNo = entry.dtlLaneNo))
+            .orElse(null) ?: return false
+        return (sameBucket.totalCount ?: 0L) >= entry.currTotal
+    }
+
+    private fun delta(current: Long, previous: Long): Long = (current - previous).coerceIn(0L, Int.MAX_VALUE.toLong())
 
     private fun upsert(
         dtlIp: String,
@@ -292,9 +314,9 @@ class OprStatusPersister(
 
         if (existing != null) {
             // 같은 분 재수신 — delta는 INSERT 시점에 저장해둔 before 값 기준으로 재계산한다.
-            val deltaTotal = (currTotal - (existing.beforeTotal ?: 0L)).coerceAtLeast(0L)
-            val deltaDoor = (currDoor - (existing.doorBefore ?: 0L)).coerceAtLeast(0L)
-            val deltaIn = (currIn - (existing.inBefore ?: 0L)).coerceAtLeast(0L)
+            val deltaTotal = delta(currTotal, existing.beforeTotal ?: 0L)
+            val deltaDoor = delta(currDoor, existing.doorBefore ?: 0L)
+            val deltaIn = delta(currIn, existing.inBefore ?: 0L)
             val deltaOut = (deltaTotal - deltaIn).coerceAtLeast(0L)
 
             existing.userCount = deltaTotal.toInt()
@@ -322,16 +344,18 @@ class OprStatusPersister(
         val prev = oprStatusRepository
             .findLatestBefore(dtlId, dtlIp, laneNo, dateKey, sinceDateKey, PageRequest.of(0, 1))
             .firstOrNull()
-        val prevTotal = prev?.totalCount ?: 0L
-        val prevDoor = prev?.doorTotal ?: 0L
-        val prevIn = prev?.inTotal ?: 0L
+        // 직전 기록이 없는데 카운터가 int 상한을 넘으면 증가분이 아니라 기준값으로 삼는다(usp_process_status).
+        fun baseline(current: Long) = if (current > Int.MAX_VALUE) current else 0L
+        val prevTotal = if (prev == null) baseline(currTotal) else prev.totalCount ?: 0L
+        val prevDoor = if (prev == null) baseline(currDoor) else prev.doorTotal ?: 0L
+        val prevIn = if (prev == null) baseline(currIn) else prev.inTotal ?: 0L
         // 프로토콜에는 "누적 출구 카운터" 원시 바이트가 없어(Total/In/Door과 달리) PREV의 outTotal을
         // 그대로 이어받아 누적한다(codex 적대적 리뷰 지적, 2026-08-12 B6 후속 수정 — KDoc 참고).
         val prevOut = prev?.outTotal ?: 0L
 
-        val deltaTotal = (currTotal - prevTotal).coerceAtLeast(0L)
-        val deltaDoor = (currDoor - prevDoor).coerceAtLeast(0L)
-        val deltaIn = (currIn - prevIn).coerceAtLeast(0L)
+        val deltaTotal = delta(currTotal, prevTotal)
+        val deltaDoor = delta(currDoor, prevDoor)
+        val deltaIn = delta(currIn, prevIn)
         val deltaOut = (deltaTotal - deltaIn).coerceAtLeast(0L)
 
         oprStatusRepository.save(
@@ -375,5 +399,8 @@ class OprStatusPersister(
          * (`DECLARE vDtlNo INT UNSIGNED DEFAULT 1`)과 동일하다(Codex 리뷰 지적, 2026-09-08).
          */
         const val DEFAULT_DTL_NO = 1
+
+        /** PREV 조회 하한 — 모든 `yyyyMMddHHmm` 키보다 작다. */
+        const val NO_LOWER_BOUND = "000000000000"
     }
 }

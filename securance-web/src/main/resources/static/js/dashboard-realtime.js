@@ -62,7 +62,28 @@
   // 그대로 호출한다(2026-08-11 B3, 계획서 3절 C4). 화재 경보는 시스템 리셋(RESET_SYSTEM),
   // 그 외(모터 장애 등)는 모터 리셋(RESET_MOTOR)으로 매핑한다 — 레거시 SR_F_Warning/GateControl의
   // 화재↔시스템 리셋, 모터 장애↔모터 리셋 대응과 동일하다.
+  // 팝업이 열려 있을 때 온 알림은 대기시킨다 — 덮어쓰면 화재 경고가 뒤의 장애 알림에 가려진다.
+  var pendingAlerts = [];
+  var currentAlert = null;
+
+  function alertKey(payload) {
+    return [payload.alertType, payload.dtlIp, payload.dtlLaneNo].join('|');
+  }
+
   function showAlertModal(payload) {
+    var modal = document.getElementById('rt-alert-modal');
+    if (!modal) return;
+    if (currentAlert && alertKey(currentAlert) !== alertKey(payload)) {
+      pendingAlerts = pendingAlerts.filter(function (p) { return alertKey(p) !== alertKey(payload); });
+      // 화재는 장애보다 먼저 보여준다.
+      if (payload.alertType === 'FIRE') pendingAlerts.unshift(payload); else pendingAlerts.push(payload);
+      return;
+    }
+    renderAlert(payload);
+  }
+
+  function renderAlert(payload) {
+    currentAlert = payload;
     var isFire = payload.alertType === 'FIRE';
     var modalEl = document.getElementById('rt-alert-modal');
     if (!modalEl) return;
@@ -150,7 +171,12 @@
     return String(ip).replace(IP_MASK_REGEX, '*.$1');
   }
 
-  if (document.getElementById('rt-alert-modal')) {
+  var alertModal = document.getElementById('rt-alert-modal');
+  if (alertModal) {
+    alertModal.addEventListener('hidden.bs.modal', function () {
+      currentAlert = null;
+      if (pendingAlerts.length) renderAlert(pendingAlerts.shift());
+    });
     connect();
   }
 })();

@@ -58,6 +58,17 @@ class LoginAttemptServiceTest {
     }
 
     @Test
+    fun `악센트나 뒤 공백만 바꾼 아이디는 같은 계정으로 센다`() {
+        // tb_users의 collation(utf8mb4_general_ci)은 이들을 같은 행으로 조회한다.
+        val service = LoginAttemptService()
+        val variants = listOf("admin", "\u00e0dmin", "ADMIN ", "adm\u00edn", "\u00e2dmin")
+
+        variants.forEach { service.onFailure(failureEvent(it)) }
+
+        assertTrue(service.isLocked("admin"))
+    }
+
+    @Test
     fun `잠금 시간이 지나면 자동으로 해제된다`() {
         val fixed = Instant.parse("2026-01-01T00:00:00Z")
         val mutableClock = MutableClock(fixed)
@@ -91,5 +102,16 @@ class LoginAttemptServiceTest {
         override fun instant(): Instant = instant
         override fun getZone() = ZoneOffset.UTC
         override fun withZone(zone: java.time.ZoneId?): Clock = this
+    }
+
+    @Test
+    fun `아이디 대소문자를 바꿔도 같은 잠금이 적용된다`() {
+        val service = LoginAttemptService()
+        repeat(LoginAttemptService.MAX_ATTEMPTS) {
+            val authentication = UsernamePasswordAuthenticationToken("ADMIN", "x")
+            service.onFailure(AuthenticationFailureBadCredentialsEvent(authentication, BadCredentialsException("x")))
+        }
+
+        assertTrue(service.isLocked("admin"))
     }
 }

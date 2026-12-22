@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.control
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import kr.co.securance.secuhub.domain.entity.DataSend
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
 import kr.co.securance.secuhub.web.menu.MenuProvider
@@ -50,11 +51,11 @@ data class ControlHistoryFilter(
 }
 
 @Service
-class ControlHistoryService(private val dataSendRepository: DataSendRepository) {
+class ControlHistoryService(private val dataSendRepository: DataSendRepository, private val scopeProvider: AccessScopeProvider) {
     fun search(filter: ControlHistoryFilter, page: Int, size: Int) =
         dataSendRepository.findAll(
-            filter.toSpecification(),
-            PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "sndId")),
+            filter.toSpecification().and(scopeProvider.laneSpecification()),
+            PageRequest.of(page.coerceAtLeast(0), size, Sort.by(Sort.Direction.DESC, "sndId")),
         )
 }
 

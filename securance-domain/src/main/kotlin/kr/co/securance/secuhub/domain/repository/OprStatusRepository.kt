@@ -26,6 +26,9 @@ interface OprStatusRepository : JpaRepository<OprStatus, OprStatusId> {
         pageable: Pageable,
     ): Page<OprStatus>
 
+    /** outbox 재처리 전에 더 뒤의 분 버킷이 이미 저장됐는지 확인한다. */
+    fun existsByIdDtlIpAndIdDtlLaneNoAndIdOprDateGreaterThan(dtlIp: String, dtlLaneNo: Int, oprDate: String): Boolean
+
     /**
      * 화면 상단 요약 위젯(입/출/도어 합계)은 전체 조회 결과에 대한 집계라 [Pageable]로 페이지를
      * 나눠도 값이 달라지면 안 된다 — 행을 메모리로 가져와 합산하는 대신 DB에서 SUM으로 직접
@@ -33,9 +36,9 @@ interface OprStatusRepository : JpaRepository<OprStatus, OprStatusId> {
      */
     @Query(
         """
-        SELECT COALESCE(SUM(o.inTotal), 0) AS totalIn,
-               COALESCE(SUM(o.outTotal), 0) AS totalOut,
-               COALESCE(SUM(o.doorTotal), 0) AS totalDoor
+        SELECT COALESCE(SUM(o.inCount), 0) AS totalIn,
+               COALESCE(SUM(o.outCount), 0) AS totalOut,
+               COALESCE(SUM(o.doorCount), 0) AS totalDoor
         FROM OprStatus o
         WHERE o.locId = :locId AND o.grpId = :grpId AND o.id.oprDate BETWEEN :fromDateKey AND :toDateKey
         """,
@@ -88,6 +91,19 @@ interface OprStatusRepository : JpaRepository<OprStatus, OprStatusId> {
         """,
     )
     fun sumUserCountToday(@Param("fromDateKey") fromDateKey: String, @Param("toDateKey") toDateKey: String): Long
+
+    /** [sumUserCountToday]의 레인별 합계. 각 원소는 `[dtl_ip, dtl_lane_no, 합계]`다. */
+    @Query(
+        """
+        SELECT o.id.dtlIp, o.id.dtlLaneNo, SUM(o.userCount) FROM OprStatus o
+        WHERE o.useYn = 'Y' AND o.id.oprDate BETWEEN :fromDateKey AND :toDateKey
+        GROUP BY o.id.dtlIp, o.id.dtlLaneNo
+        """,
+    )
+    fun sumUserCountByLane(
+        @Param("fromDateKey") fromDateKey: String,
+        @Param("toDateKey") toDateKey: String,
+    ): List<Array<Any?>>
 
     /**
      * 코드 리뷰 지적 D-3 대응: `tb_opr_status`는 레인 × 분(分) 버킷마다 1행씩 쌓이는 고빈도

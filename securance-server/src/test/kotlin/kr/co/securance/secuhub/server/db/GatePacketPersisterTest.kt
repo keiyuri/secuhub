@@ -1,5 +1,10 @@
 package kr.co.securance.secuhub.server.db
 
+import kotlin.test.assertNull
+import org.mockito.Mockito
+import org.mockito.Mockito.doAnswer
+import kr.co.securance.secuhub.server.db.GateDbWriteTask
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
 import kr.co.securance.secuhub.domain.entity.DataReceive
 import kr.co.securance.secuhub.domain.entity.DataReceiveAck
@@ -41,6 +46,13 @@ import kotlin.test.assertTrue
  * dtl_type 캐시 staleness 수정). [OprStatusPersisterTest]와 동일하게 실제 [GateDbWriteQueue]
  * (shardCount=1)를 쓰고 `Mockito.timeout`으로 비동기 완료를 기다린다.
  */
+/** Kotlin non-null 파라미터에 Mockito 매처를 넘기기 위한 우회. */
+@Suppress("UNCHECKED_CAST")
+private fun <T> anyTask(): T {
+    Mockito.any<T>()
+    return null as T
+}
+
 class GatePacketPersisterTest {
 
     private val offsets = GateStatusAnalyzer.StatusOffset
@@ -483,20 +495,161 @@ class GatePacketPersisterTest {
     }
 
     @Test
-    fun `err_type=3(장애)는 직전과 동일해도 매번 새로 INSERT하고 최신행 조회를 하지 않는다`() {
-        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
+    fun `같은 날 같은 내용의 미해결 장애가 있으면 새 행을 만들지 않고 내용이 다르면 새로 남긴다`() {
+        val saves = java.util.concurrent.CopyOnWriteArrayList<DataReceiveAnalysis>()
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java) { invocation ->
+            when {
+                invocation.method.name == "save" -> invocation.getArgument<DataReceiveAnalysis>(0).also { saves += it }
+                invocation.method.name.startsWith("findTop20") -> saves.distinct().reversed()
+                else -> null
+            }
+        }
         val persister = newPersister(analysisRepository)
         val state = newState("192.168.0.205")
-        val packet = statusPacket(laneBlock(laneNo = 1, errCheck = GateStatusAnalyzer.ErrorCheck.ERROR, totalCount = 100))
+        fun fault(totalCount: Long, operation: Int = 0) = statusPacket(
+            laneBlock(laneNo = 1, errCheck = GateStatusAnalyzer.ErrorCheck.ERROR, totalCount = totalCount)
+                .also { it[offsets.OPERATION_SENSOR1] = operation.toByte() },
+        )
+        fun awaitSaves(count: Int) {
+            val deadline = System.currentTimeMillis() + 5_000
+            while (saves.size < count && System.currentTimeMillis() < deadline) Thread.sleep(10)
+            assertEquals(count, saves.size)
+        }
+
+        persister.persistStatusAnalysis(state, fault(100))
+        persister.persistStatusAnalysis(state, fault(101))
+        awaitSaves(2)
+        assertSame(saves[0], saves[1], "통과 인원만 바뀐 같은 장애는 기존 행을 갱신한다")
+
+        persister.persistStatusAnalysis(state, fault(102, operation = 3))
+        awaitSaves(3)
+        assertNotSame(saves[0], saves[2])
+    }
+
+    @Test
+    fun `다른 장애가 남아 있어도 화재 비트가 내려가면 화재를 해제한다`() {
+        // 해제하지 않으면 같은 날 화재가 다시 났을 때 기존 미해결 행의 시각만 갱신돼 팝업이 뜨지 않는다.
+        val resolutions = java.util.concurrent.CopyOnWriteArrayList<kr.co.securance.secuhub.server.control.GateFaultCategory>()
+        val resolution = mock(GateFaultResolutionService::class.java) { invocation ->
+            if (invocation.method.name == "resolveByRecovery") resolutions += invocation.getArgument<kr.co.securance.secuhub.server.control.GateFaultCategory>(2)
+            0
+        }
+        val persister = GatePacketPersister(
+            GateDbWriteQueue(shardCount = 1),
+            mock(DataReceiveRepository::class.java),
+            mock(DataReceiveAckRepository::class.java),
+            mock(DataReceiveFailRepository::class.java),
+            mock(DataReceiveAnalysisRepository::class.java),
+            mock(GateDetailRepository::class.java),
+            resolution,
+        )
+        val state = newState("192.168.0.205")
+        fun fault(fire: Boolean) = statusPacket(
+            laneBlock(laneNo = 1, errCheck = GateStatusAnalyzer.ErrorCheck.ERROR)
+                .also { it[offsets.FIRE_ALARM] = if (fire) 1 else 0 },
+        )
+        val fireCategory = kr.co.securance.secuhub.server.control.GateFaultCategory.FIRE
+
+        persister.persistStatusAnalysis(state, fault(fire = true))
+        Thread.sleep(300)
+        assertEquals(emptyList<Any>(), resolutions.toList())
+
+        persister.persistStatusAnalysis(state, fault(fire = false))
+        Thread.sleep(300)
+        assertEquals(listOf(fireCategory), resolutions.toList())
+    }
+
+    @Test
+    fun `센서 장애는 정상 패킷이 연속 3회 들어와야 해제한다`() {
+        val resolutions = java.util.concurrent.CopyOnWriteArrayList<kr.co.securance.secuhub.server.control.GateFaultCategory>()
+        val resolution = mock(GateFaultResolutionService::class.java) { invocation ->
+            if (invocation.method.name == "resolveByRecovery") resolutions += invocation.getArgument<kr.co.securance.secuhub.server.control.GateFaultCategory>(2)
+            0
+        }
+        val queue = GateDbWriteQueue(shardCount = 1)
+        val persister = GatePacketPersister(
+            queue,
+            mock(DataReceiveRepository::class.java),
+            mock(DataReceiveAckRepository::class.java),
+            mock(DataReceiveFailRepository::class.java),
+            mock(DataReceiveAnalysisRepository::class.java),
+            mock(GateDetailRepository::class.java),
+            resolution,
+        )
+        val state = newState("192.168.0.205")
+        val normal = statusPacket(laneBlock(laneNo = 1))
+        val sensor = kr.co.securance.secuhub.server.control.GateFaultCategory.SENSOR
+        fun drain() = Thread.sleep(300)
+
+        persister.persistStatusAnalysis(state, normal)
+        persister.observeUnchangedStatus(state, normal)
+        drain()
+        assertEquals(0, resolutions.count { it == sensor })
+
+        persister.observeUnchangedStatus(state, normal)
+        drain()
+        assertEquals(1, resolutions.count { it == sensor })
+
+        persister.observeUnchangedStatus(state, normal)
+        drain()
+        assertEquals(1, resolutions.count { it == sensor })
+    }
+
+    @Test
+    fun `센서가 분리된 0 블록이 오면 정상 연속 횟수를 끊는다`() {
+        val resolutions = java.util.concurrent.CopyOnWriteArrayList<kr.co.securance.secuhub.server.control.GateFaultCategory>()
+        val resolution = mock(GateFaultResolutionService::class.java) { invocation ->
+            if (invocation.method.name == "resolveByRecovery") resolutions += invocation.getArgument<kr.co.securance.secuhub.server.control.GateFaultCategory>(2)
+            0
+        }
+        val persister = GatePacketPersister(
+            GateDbWriteQueue(shardCount = 1),
+            mock(DataReceiveRepository::class.java),
+            mock(DataReceiveAckRepository::class.java),
+            mock(DataReceiveFailRepository::class.java),
+            mock(DataReceiveAnalysisRepository::class.java),
+            mock(GateDetailRepository::class.java),
+            resolution,
+        )
+        val state = newState("192.168.0.205")
+        val disconnected = statusPacket(
+            ByteArray(SpeedGateProtocolConstants.STATUS_DATA_LENGTH).also { it[offsets.LANE_NUMBER] = 1 },
+        )
+
+        persister.persistStatusAnalysis(state, statusPacket(laneBlock(laneNo = 1)))
+        persister.persistStatusAnalysis(state, disconnected)
+        repeat(3) { persister.observeUnchangedStatus(state, disconnected) }
+        Thread.sleep(500)
+
+        assertEquals(0, resolutions.count { it == kr.co.securance.secuhub.server.control.GateFaultCategory.SENSOR })
+    }
+
+    @Test
+    fun `장애 해제 저장이 최종 실패하면 같은 상태 패킷을 다시 처리할 수 있게 한다`() {
+        val resolution = mock(GateFaultResolutionService::class.java) { invocation ->
+            if (invocation.method.name == "resolveByRecovery") throw IllegalStateException("DB 장애")
+            0
+        }
+        val persister = GatePacketPersister(
+            GateDbWriteQueue(shardCount = 1),
+            mock(DataReceiveRepository::class.java),
+            mock(DataReceiveAckRepository::class.java),
+            mock(DataReceiveFailRepository::class.java),
+            mock(DataReceiveAnalysisRepository::class.java),
+            mock(GateDetailRepository::class.java),
+            resolution,
+        )
+        val state = newState("192.168.0.205")
+        val packet = statusPacket(
+            laneBlock(laneNo = 1, errCheck = GateStatusAnalyzer.ErrorCheck.ERROR),
+        )
+        state.lastStatusPacket = packet
 
         persister.persistStatusAnalysis(state, packet)
-        persister.persistStatusAnalysis(state, packet)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (state.lastStatusPacket != null && System.currentTimeMillis() < deadline) Thread.sleep(100)
 
-        val captor = ArgumentCaptor.forClass(DataReceiveAnalysis::class.java)
-        verify(analysisRepository, timeout(5_000).times(2)).save(captor.capture())
-        assertNotSame(captor.allValues[0], captor.allValues[1])
-        assertTrue(captor.allValues.all { it.errType == GateStatusAnalyzer.ErrorCheck.ERROR })
-        verify(analysisRepository, never()).findTopByDtlIpAndDtlLaneNoOrderByAnalIdDesc(anyString(), anyInt())
+        assertEquals(null, state.lastStatusPacket)
     }
 
     @Test
@@ -634,5 +787,34 @@ class GatePacketPersisterTest {
         assertEquals(headerHex, saved.ackHeader)
         assertEquals(dataHex, saved.ackData)
         assertEquals(tailHex, saved.ackTail)
+    }
+
+    @Test
+    fun `상태 분석 저장이 최종 실패하면 같은 상태 패킷을 다시 저장할 수 있게 한다`() {
+        // 직전 패킷이 남아 있으면 같은 화재 패킷은 "변화 없음"으로 판단돼 DB가 복구돼도 저장되지 않는다.
+        val dbWriteQueue = mock(GateDbWriteQueue::class.java)
+        val tasks = mutableListOf<GateDbWriteTask>()
+        doAnswer { invocation -> tasks += invocation.getArgument<GateDbWriteTask>(0); null }
+            .`when`(dbWriteQueue).enqueue(anyTask())
+        val persister = GatePacketPersister(
+            dbWriteQueue,
+            mock(DataReceiveRepository::class.java),
+            mock(DataReceiveAckRepository::class.java),
+            mock(DataReceiveFailRepository::class.java),
+            mock(DataReceiveAnalysisRepository::class.java),
+            mock(GateDetailRepository::class.java),
+            mock(GateFaultResolutionService::class.java),
+        )
+        for (errCheck in listOf(GateStatusAnalyzer.ErrorCheck.NORMAL, GateStatusAnalyzer.ErrorCheck.ERROR)) {
+            tasks.clear()
+            val state = newState("192.168.0.206")
+            val packet = statusPacket(laneBlock(laneNo = 1, errCheck = errCheck))
+            state.lastStatusPacket = packet
+
+            persister.persistStatusAnalysis(state, packet)
+            runBlocking { tasks.mapNotNull { it.onDropOrFinalFailure }.forEach { it.invoke() } }
+
+            assertNull(state.lastStatusPacket, "errCheck=$errCheck")
+        }
     }
 }

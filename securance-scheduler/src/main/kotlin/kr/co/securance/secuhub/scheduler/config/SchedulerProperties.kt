@@ -88,6 +88,11 @@ data class SchedulerProperties(
     val oprStatusOutboxMaxRetries: Int = 10,
 ) {
     init {
+        require(retentionDays >= 1) { "securance.scheduler.retention-days는 1 이상이어야 합니다: $retentionDays" }
+        require(retentionBatchSize >= 1) { "securance.scheduler.retention-batch-size는 1 이상이어야 합니다: $retentionBatchSize" }
+        require(retentionMaxBatchesPerRun >= 1) {
+            "securance.scheduler.retention-max-batches-per-run은 1 이상이어야 합니다: $retentionMaxBatchesPerRun"
+        }
         // Opus 검증 리뷰 지적(2026-08-28): java.util.TimeZone.getTimeZone(id)는 알 수 없는 ID에
         // 대해 예외 없이 조용히 GMT를 반환한다 — 오타(예: "Asia/Seuol")를 내도 기동은 성공하고,
         // retentionTimeZone을 명시적으로 지정해 막으려던 "새벽 3시 의도가 어긋나는" 문제가 GMT라는

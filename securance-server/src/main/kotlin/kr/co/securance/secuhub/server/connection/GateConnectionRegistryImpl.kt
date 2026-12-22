@@ -1,5 +1,8 @@
 package kr.co.securance.secuhub.server.connection
 
+import kr.co.securance.secuhub.server.control.ControlProperties
+import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.reactive.awaitFirstOrNull
 import kotlinx.coroutines.withContext
@@ -33,6 +36,7 @@ class GateConnectionRegistryImpl(
     private val dbWriteQueue: GateDbWriteQueue,
     private val gateDetailRepository: GateDetailRepository,
     private val serverModeConfig: ServerModeConfig,
+    private val controlProperties: ControlProperties = ControlProperties(),
 ) : GateConnectionRegistry {
 
     private val logger = LoggerFactory.getLogger(GateConnectionRegistryImpl::class.java)
@@ -92,8 +96,11 @@ class GateConnectionRegistryImpl(
      * 상태를 덮어쓰는 레거시 버그 패턴을 피하기 위함(계획서 3.3절 재연결 레이스 가드).
      */
     fun register(state: GateConnectionState) {
+        state.ackTtlNanos = Duration.ofSeconds(controlProperties.ackTimeoutSeconds).toNanos()
         val previous = connections.put(state.dtlIp, state)
         if (previous != null && previous !== state) {
+            // DB에 온라인으로 남아 있는 레인을 이어받아야, 새 커넥션이 끊긴 레인을 오프라인으로 돌릴 수 있다.
+            state.onlineLanesRecorded = previous.onlineLanesRecorded
             if (!previous.actor.isClosed) {
                 previous.actor.close()
             }
@@ -190,7 +197,11 @@ class GateConnectionRegistryImpl(
         // 있도록 전송 순서를 기록해 둔다(Codex 리뷰 P1 — GateConnectionState.recordSentLane 참고).
         // trackForAck=false(상태 폴링 등)인 전송은 기록하지 않는다 — 상관관계가 필요 없는 전송이
         // 이 큐에 섞이면 뒤이어 도착한 제어 명령 ACK가 엉뚱한 레인으로 잘못 귀속된다.
-        if (accepted && trackForAck) state.recordSentLane(dtlLaneNo)
+        if (accepted && trackForAck) {
+            val objectCode = packet.getOrNull(SpeedGateProtocolConstants.HeaderOffset.OBJECT_CODE)
+                ?: SpeedGateProtocolConstants.ObjectCode.GATE_SETTING
+            state.recordSentLane(dtlLaneNo, objectCode)
+        }
         return accepted
     }
 
@@ -236,8 +247,22 @@ class GateConnectionRegistryImpl(
         // 즉 호출 시점에 시퀀스를 발급한다(GateDbWriteQueue의 타임아웃/버려진 실행 재시도로 인한
         // 순서 역전 방지 — 클래스 상단 주석 참고). DB가 발급하는 전역 시퀀스라 블로킹 JDBC 호출을
         // Dispatchers.IO로 옮긴다(GateTcpServer/GateTcpClient의 다른 DB 조회 호출과 동일한 패턴).
-        val seq = withContext(Dispatchers.IO) { netStateRepository.nextSeq() }
-        enqueueGuardedNetStateWrite(dtlIp, dtlLaneNo, online, seq, rawPacket) {
+        enqueueByDetailLookup(dtlIp, dtlLaneNo, online, rawPacket, onFailure = null)
+    }
+
+    private suspend fun enqueueByDetailLookup(
+        dtlIp: String,
+        dtlLaneNo: Int,
+        online: Boolean,
+        rawPacket: ByteArray?,
+        onFailure: (suspend () -> Unit)?,
+    ) {
+        val seq = nextSeqOrNull(dtlIp, dtlLaneNo)
+        if (seq == null) {
+            onFailure?.invoke()
+            return
+        }
+        enqueueGuardedNetStateWrite(dtlIp, dtlLaneNo, online, seq, rawPacket, onFailure) {
             val gateDetail = gateDetailRepository.findByDtlIpAndDtlLaneNo(dtlIp, dtlLaneNo)
             if (gateDetail == null) {
                 // tb_gate_dtl에 없는 레인 — 접속은 됐지만 아직(혹은 더 이상) 등록되지 않은
@@ -276,17 +301,39 @@ class GateConnectionRegistryImpl(
         online: Boolean,
         rawPacket: ByteArray? = null,
     ) {
+        // 쓰지 못한 레인은 "아직 기록 안 됨"으로 되돌려야 다음 상태 패킷에서 다시 쓴다.
+        // 실패가 확정되기 전에 재접속하면 기록 상태는 새 커넥션이 이어받았으므로, 현재 커넥션을 되돌린다.
+        val revert: suspend () -> Unit = {
+            val current = connections[state.dtlIp] ?: state
+            current.onlineLanesRecorded =
+                if (online) current.onlineLanesRecorded - dtlLaneNo else current.onlineLanesRecorded + dtlLaneNo
+        }
         val info = state.laneInfoOf(dtlLaneNo) ?: state.primaryLaneInfo
         if (info == null) {
             // 캐시가 비어 있는 커넥션(연결 수립 직후 등) — DB에서 직접 확인하는 경로로 넘긴다.
-            enqueueNetStateUpdate(state.dtlIp, dtlLaneNo, online, rawPacket)
+            enqueueByDetailLookup(state.dtlIp, dtlLaneNo, online, rawPacket, revert)
             return
         }
-        val seq = withContext(Dispatchers.IO) { netStateRepository.nextSeq() }
+        val seq = nextSeqOrNull(state.dtlIp, dtlLaneNo)
+        if (seq == null) {
+            revert()
+            return
+        }
         val id = NetStateId(dtlIp = state.dtlIp, dtlLaneNo = dtlLaneNo, locId = info.locId, grpId = info.grpId)
         val target = NetStateWriteTarget(id = id, dtlType = info.dtlType, dtlId = info.dtlId)
-        enqueueGuardedNetStateWrite(state.dtlIp, dtlLaneNo, online, seq, rawPacket) { target }
+        enqueueGuardedNetStateWrite(state.dtlIp, dtlLaneNo, online, seq, rawPacket, revert) { target }
     }
+
+    /** 시퀀스 조회 실패가 패킷 처리(로그 저장·ACK)까지 중단시키지 않도록 null로 돌려준다. */
+    private suspend fun nextSeqOrNull(dtlIp: String, dtlLaneNo: Int): Long? =
+        try {
+            withContext(Dispatchers.IO) { netStateRepository.nextSeq() }
+        } catch (ex: CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            logger.error("net_state 시퀀스 발급 실패(dtlIp={}, lane={})", dtlIp, dtlLaneNo, ex)
+            null
+        }
 
     /** [enqueueGuardedNetStateWrite]가 실제 UPSERT에 필요한 식별 정보를 한데 묶은 결과. */
     private data class NetStateWriteTarget(val id: NetStateId, val dtlType: Int, val dtlId: Long?)
@@ -305,12 +352,14 @@ class GateConnectionRegistryImpl(
         online: Boolean,
         seq: Long,
         rawPacket: ByteArray?,
+        onFailure: (suspend () -> Unit)?,
         resolveTarget: () -> NetStateWriteTarget?,
     ) {
         dbWriteQueue.enqueue(
             GateDbWriteTask(
                 partitionKey = dtlIp,
                 operationName = "UpdateNetState($dtlIp,$dtlLaneNo,$online)",
+                onDropOrFinalFailure = onFailure,
             ) {
                 val target = resolveTarget() ?: return@GateDbWriteTask
                 val id = target.id

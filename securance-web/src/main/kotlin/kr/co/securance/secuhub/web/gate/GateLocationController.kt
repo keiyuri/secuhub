@@ -1,6 +1,8 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.validation.Valid
+import jakarta.validation.constraints.Size
 import jakarta.validation.constraints.NotBlank
 import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.repository.GateLocationRepository
@@ -39,16 +41,22 @@ import javax.imageio.ImageIO
 @Service
 class GateLocationService(
     private val locationRepository: GateLocationRepository,
+    private val scopeProvider: AccessScopeProvider,
     @Value("\${securance.location.image-dir:./data/loc-images}") private val imageDir: String,
 ) {
-    fun findAll(): List<GateLocation> = locationRepository.findAll(org.springframework.data.domain.Sort.by("locName"))
+    fun findAll(): List<GateLocation> = visible(locationRepository.findAll(org.springframework.data.domain.Sort.by("locName")))
 
     /**
      * 위치 관리(CRUD) 목록 화면이 아닌 곳(리포트/스케줄/리셋/그룹 관리의 위치 드롭다운 등)에서 사용 —
      * '사용=Y'인 위치만 노출한다(2026-08-20 "예외 없이 전체 목록 조회에 적용" 지시, 단 이 화면
      * 자신의 findAll()은 비활성 위치도 재활성화할 수 있어야 하므로 사용자 확인에 따라 그대로 둔다).
      */
-    fun findAllActive(): List<GateLocation> = locationRepository.findByUseYnTrueOrderByLocName()
+    fun findAllActive(): List<GateLocation> = visible(locationRepository.findByUseYnTrueOrderByLocName())
+
+    private fun visible(locations: List<GateLocation>): List<GateLocation> {
+        val scope = scopeProvider.current()
+        return locations.filter { scope.allowsLocation(it.locId) }
+    }
 
     /**
      * 위치 관리(CRUD) 목록 자체의 조회 — 기본은 '사용=Y'만 보여주고, [showInactive]가 true일
@@ -58,7 +66,8 @@ class GateLocationService(
     fun findAllForManagement(showInactive: Boolean): List<GateLocation> =
         if (showInactive) findAll() else findAllActive()
 
-    fun findByIdOrNull(locId: Long): GateLocation? = locationRepository.findById(locId).orElse(null)
+    fun findByIdOrNull(locId: Long): GateLocation? =
+        locationRepository.findById(locId).orElse(null)?.takeIf { scopeProvider.current().allowsLocation(it.locId) }
 
     /**
      * 버그 수정(2026-09-02): [GateLocation.locMap]에 파일명이 채워져 있어도, 그 참조가 가리키는
@@ -74,11 +83,14 @@ class GateLocationService(
 
     @Transactional
     fun create(form: GateLocationForm) {
+        // 새 위치는 제한된 사용자의 범위에 들어갈 수 없다.
+        scopeProvider.requireUnrestricted()
         locationRepository.save(GateLocation(locName = form.locName, useYn = form.useYn))
     }
 
     @Transactional
     fun update(locId: Long, form: GateLocationForm) {
+        scopeProvider.requireLocation(locId)
         val location = locationRepository.findById(locId).orElseThrow {
             NoSuchElementException("위치를 찾을 수 없습니다: $locId")
         }
@@ -90,6 +102,7 @@ class GateLocationService(
 
     @Transactional
     fun delete(locId: Long) {
+        scopeProvider.requireLocation(locId)
         locationRepository.deleteById(locId)
     }
 
@@ -103,6 +116,7 @@ class GateLocationService(
      */
     @Transactional
     fun uploadMap(locId: Long, file: MultipartFile) {
+        scopeProvider.requireLocation(locId)
         require(!file.isEmpty) { "이미지 파일을 선택하세요" }
         val location = locationRepository.findById(locId).orElseThrow {
             NoSuchElementException("위치를 찾을 수 없습니다: $locId")
@@ -163,6 +177,7 @@ class GateLocationService(
 
 data class GateLocationForm(
     @field:NotBlank(message = "위치명은 필수입니다")
+    @field:Size(max = 200, message = "이름은 200자 이하여야 합니다")
     var locName: String = "",
     var useYn: Boolean = true,
 )

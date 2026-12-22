@@ -39,3 +39,12 @@ dependencies {
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     archiveFileName.set("securance-app.jar")
 }
+
+// 개발자 PC의 접속 정보(비밀번호 포함)가 배포 산출물에 섞여 나가지 않게 한다.
+// jar로 local 프로필을 쓸 때는 jar 옆 config/ 폴더나 --spring.config.additional-location으로 지정한다.
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    exclude("application-local.yml", "application-local.yaml")
+}
+tasks.named<Jar>("jar") {
+    exclude("application-local.yml", "application-local.yaml")
+}

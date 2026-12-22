@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.domain.entity.GateDetail
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.GateGroupRepository
@@ -29,7 +30,7 @@ class GateDetailServiceTest {
         `when`(detailRepository.findByGroup_GrpIdAndUseYnTrueAndAnalysisYnTrueOrderByDtlId(1L))
             .thenReturn(filtered)
 
-        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java))
+        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java), scopeProviderOf())
         val result = service.findAllForManagement(1L, showInactive = false)
 
         assertEquals(filtered, result)
@@ -42,7 +43,7 @@ class GateDetailServiceTest {
         val all = listOf(mock(GateDetail::class.java), mock(GateDetail::class.java))
         `when`(detailRepository.findByGroup_GrpIdOrderByDtlId(1L)).thenReturn(all)
 
-        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java))
+        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java), scopeProviderOf())
         val result = service.findAllForManagement(1L, showInactive = true)
 
         assertEquals(all, result)
@@ -52,7 +53,7 @@ class GateDetailServiceTest {
     @Test
     fun `findAllForManagement은 grpId가 null이면 showInactive와 무관하게 빈 목록을 반환한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
-        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java))
+        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java), scopeProviderOf())
 
         assertEquals(emptyList(), service.findAllForManagement(null, showInactive = true))
     }
@@ -67,7 +68,7 @@ class GateDetailServiceTest {
         val all = listOf(mock(GateDetail::class.java))
         `when`(detailRepository.findByGroup_GrpIdAndUseYnTrue(1L)).thenReturn(all)
 
-        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java))
+        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java), scopeProviderOf())
         val result = service.findByGroupForSchedule(1L)
 
         assertEquals(all, result)
@@ -77,7 +78,7 @@ class GateDetailServiceTest {
     @Test
     fun `findByGroupForSchedule은 grpId가 null이면 조회 없이 빈 목록을 반환한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
-        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java))
+        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java), scopeProviderOf())
 
         assertEquals(emptyList(), service.findByGroupForSchedule(null))
     }

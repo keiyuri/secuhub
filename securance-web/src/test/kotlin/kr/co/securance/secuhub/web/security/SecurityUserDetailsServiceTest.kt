@@ -26,6 +26,19 @@ class SecurityUserDetailsServiceTest {
         )
 
     @Test
+    fun `악센트만 다른 아이디로 로그인해도 DB에 저장된 아이디를 principal로 쓴다`() {
+        val repository = mock(AppUserRepository::class.java)
+        `when`(repository.findById("\u00e0dmin")).thenReturn(
+            Optional.of(AppUser(userId = "\u00e0dmin", passwordHash = "hash", userName = "관리자")),
+        )
+        `when`(repository.findStoredUserId("\u00e0dmin")).thenReturn("admin")
+
+        val userDetails = SecurityUserDetailsService(repository, LoginAttemptService()).loadUserByUsername("\u00e0dmin")
+
+        assertEquals("admin", userDetails.username)
+    }
+
+    @Test
     fun `loadUserByUsername은 저장된 해시와 권한을 그대로 UserDetails에 반영한다`() {
         val repository = mock(AppUserRepository::class.java)
         `when`(repository.findById("tester")).thenReturn(Optional.of(fakeUser(passwordHash = "stored-hash")))

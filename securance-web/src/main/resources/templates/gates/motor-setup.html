@@ -22,6 +22,10 @@
       <form id="motorForm" th:action="@{/gates/details/{id}/motor(id=${detail.dtlId})}" th:object="${form}" method="post">
         <input type="hidden" name="mode" id="motorMode" value="CHANGE"/>
 
+        <div class="alert alert-danger py-2" th:if="${#fields.hasErrors('*')}">
+          모든 항목에 1~255 값을 입력하세요. 0은 장비에 그대로 전송되므로 허용하지 않습니다.
+        </div>
+
         <div class="row">
           <div class="col-md-6">
             <fieldset class="mb-3">

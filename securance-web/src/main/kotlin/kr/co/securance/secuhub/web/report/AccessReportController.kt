@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.report
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.servlet.http.HttpServletResponse
 import kr.co.securance.secuhub.domain.repository.OprStatusRepository
 import kr.co.securance.secuhub.web.common.ExcelExportService
@@ -24,7 +25,10 @@ import java.time.format.DateTimeFormatter
  * `uvw_user_cnt` 위젯과 동일한 원본 테이블, 계획서 5.2절)를 기간으로 재조회한다.
  */
 @Service
-class AccessReportService(private val oprStatusRepository: OprStatusRepository) {
+class AccessReportService(
+    private val oprStatusRepository: OprStatusRepository,
+    private val scopeProvider: AccessScopeProvider,
+) {
     /**
      * 코드 리뷰 지적(2026-08-28): 형제 리포트들(LogReportController 등)과 달리 이 화면만
      * 페이지네이션 없이 조건에 맞는 전체 행을 로드했다 — 기간 상한(3개월)은 있어도 건수 상한이
@@ -34,6 +38,7 @@ class AccessReportService(private val oprStatusRepository: OprStatusRepository) 
      * 무관하게 항상 전체 기간 합계를 보여준다.
      */
     fun search(locId: Long, grpId: Long, fromDate: LocalDate, toDate: LocalDate, page: Int): AccessReportResult {
+        scopeProvider.require(locId, grpId)
         val from = "${fromDate.format(DAY)}0000"
         val to = "${toDate.format(DAY)}2359"
         val rows = oprStatusRepository.findByLocIdAndGrpIdAndIdOprDateBetween(
@@ -56,11 +61,13 @@ class AccessReportService(private val oprStatusRepository: OprStatusRepository) 
      * [Page] 전체(=`totalElements` 포함)를 반환해, 호출측(컨트롤러)이 상한 초과 여부를 판단해
      * 명시적으로 내보내기를 거부할 수 있게 한다.
      */
-    fun searchForExport(locId: Long, grpId: Long, fromDate: LocalDate, toDate: LocalDate): Page<kr.co.securance.secuhub.domain.entity.OprStatus> =
-        oprStatusRepository.findByLocIdAndGrpIdAndIdOprDateBetween(
+    fun searchForExport(locId: Long, grpId: Long, fromDate: LocalDate, toDate: LocalDate): Page<kr.co.securance.secuhub.domain.entity.OprStatus> {
+        scopeProvider.require(locId, grpId)
+        return oprStatusRepository.findByLocIdAndGrpIdAndIdOprDateBetween(
             locId, grpId, "${fromDate.format(DAY)}0000", "${toDate.format(DAY)}2359",
             PageRequest.of(0, MAX_EXPORT_ROWS, Sort.by(Sort.Direction.DESC, "id.oprDate", "id.oprSeq")),
         )
+    }
 
     companion object {
         const val PAGE_SIZE = 30
@@ -104,7 +111,7 @@ class AccessReportController(
         model.addAttribute("fromDate", range.first)
         model.addAttribute("toDate", range.second)
         if (locId != null && grpId != null) {
-            model.addAttribute("result", accessReportService.search(locId, grpId, range.first, range.second, page))
+            model.addAttribute("result", accessReportService.search(locId, grpId, range.first, range.second, page.coerceAtLeast(0)))
         }
         return "reports/access"
     }
@@ -136,9 +143,9 @@ class AccessReportController(
         excelExportService.export(
             response = response,
             fileName = "이용자통계",
-            headers = listOf("일시", "순번", "레인", "총 통행", "입", "출", "도어"),
+            headers = listOf("일시", "순번", "레인", "통행", "입", "출", "도어"),
             rows = page.content.map {
-                listOf(it.id.oprDate, it.id.oprSeq, it.id.dtlLaneNo, it.totalCount, it.inTotal, it.outTotal, it.doorTotal)
+                listOf(it.id.oprDate, it.id.oprSeq, it.id.dtlLaneNo, it.userCount, it.inCount, it.outCount, it.doorCount)
             },
         )
     }

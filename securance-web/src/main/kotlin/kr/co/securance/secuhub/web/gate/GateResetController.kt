@@ -1,5 +1,7 @@
 package kr.co.securance.secuhub.web.gate
 
+import org.springframework.transaction.annotation.Transactional
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import kr.co.securance.secuhub.domain.repository.NetStateRepository
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import org.springframework.security.core.context.SecurityContextHolder
@@ -21,16 +23,30 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes
 class GateResetGridService(
     private val detailRepository: kr.co.securance.secuhub.domain.repository.GateDetailRepository,
     private val netStateRepository: NetStateRepository,
+    private val scopeProvider: AccessScopeProvider,
 ) {
+    private fun allowed(grpId: Long): Set<Long>? {
+        val scope = scopeProvider.current()
+        if (!scope.restricted) return null
+        return detailRepository.findByGroup_GrpIdAndUseYnTrue(grpId)
+            .filter { scope.allows(it.location.locId, it.group.grpId) }
+            .mapNotNull { it.dtlId }
+            .toSet()
+    }
+
+    @Transactional(readOnly = true)
     fun rowsFor(grpId: Long?): List<GateResetRow> {
         if (grpId == null) return emptyList()
+        val allowed = allowed(grpId)
         // Opus 전체 리뷰 지적: dtlLaneNo만으로 키를 만들면 같은 그룹 안에 IP가 다른 두 장비가
         // 같은 레인 번호를 쓸 때 한쪽 상태가 다른 쪽에 덮어써진다. tb_net_state의 실제 복합키
         // (dtlIp, dtlLaneNo, ...)와 동일하게 (dtlIp, dtlLaneNo) 조합으로 키를 만든다.
         val netStateByKey = netStateRepository.findByIdGrpId(grpId).associateBy { it.id.dtlIp to it.id.dtlLaneNo }
         // 관리(CRUD) 목록 화면이 아니므로 '사용=Y'·'분석=Y' 대상만 노출한다
         // (2026-08-20 "예외 없이 전체 목록 조회에 적용" 지시).
-        return detailRepository.findByGroup_GrpIdAndUseYnTrueAndAnalysisYnTrueOrderByDtlId(grpId).map { detail ->
+        return detailRepository.findByGroup_GrpIdAndUseYnTrueAndAnalysisYnTrueOrderByDtlId(grpId)
+            .filter { allowed == null || it.dtlId in allowed }
+            .map { detail ->
             GateResetRow(
                 dtlId = requireNotNull(detail.dtlId),
                 dtlLaneNo = detail.dtlLaneNo,
@@ -51,10 +67,12 @@ class GateResetGridService(
      * 요청받은 dtlId를 그대로 통과시켰는데, 이는 grpId 파라미터를 비운 조작된 POST로 소속/상태
      * 검증을 완전히 우회할 수 있는 구멍이었다(2026-08-20 Codex 적대적 리뷰 지적).
      */
+    @Transactional(readOnly = true)
     fun filterByGroupMembership(grpId: Long?, dtlIds: List<Long>): List<Long> {
         if (dtlIds.isEmpty()) return dtlIds
         if (grpId == null) return emptyList()
         val validIds = detailRepository.findByDtlIdInAndGroup_GrpId(dtlIds, grpId).mapNotNull { it.dtlId }.toSet()
+            .let { ids -> allowed(grpId)?.let { ids intersect it } ?: ids }
         return dtlIds.filter { it in validIds }
     }
 }

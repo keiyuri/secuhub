@@ -444,4 +444,66 @@ class GateConnectionRegistryImplTest {
 
         assertTrue(upsertCalls.isEmpty())
     }
+
+    @Test
+    fun `재연결하면 이전 커넥션이 온라인으로 기록한 레인을 이어받는다`() {
+        // 이어받지 않으면 재접속 직후 끊겨 있는 레인이 "새로 오프라인"으로 잡히지 않아 계속 온라인으로 남는다.
+        val registry = newRegistry()
+        val previous = newState("192.168.0.40").apply { onlineLanesRecorded = setOf(1, 2) }
+        val next = newState("192.168.0.40")
+
+        registry.register(previous)
+        registry.register(next)
+
+        assertEquals(setOf(1, 2), next.onlineLanesRecorded)
+    }
+
+    @Test
+    fun `시퀀스 발급이 실패해도 예외 없이 그 레인의 온라인 기록만 되돌린다`() {
+        val netStateRepository = mock(NetStateRepository::class.java)
+        `when`(netStateRepository.nextSeq()).thenThrow(IllegalStateException("DB 끊김"))
+        val registry = newRegistry(netStateRepository = netStateRepository)
+        val state = newState("192.168.0.41").apply { onlineLanesRecorded = setOf(1, 2) }
+
+        runBlocking { registry.enqueueNetStateUpdate(state, 2, online = true) }
+
+        assertEquals(setOf(1), state.onlineLanesRecorded)
+    }
+
+    @Test
+    fun `net_state 저장이 최종 실패하면 다음 패킷에서 다시 쓰도록 기록을 되돌린다`() {
+        val netStateRepository = mock(NetStateRepository::class.java)
+        `when`(netStateRepository.nextSeq()).thenReturn(1L)
+        val dbWriteQueue = mock(GateDbWriteQueue::class.java)
+        var capturedTask: GateDbWriteTask? = null
+        doAnswer { invocation -> capturedTask = invocation.getArgument(0); null }
+            .`when`(dbWriteQueue).enqueue(anyKt())
+        val registry = newRegistry(netStateRepository = netStateRepository, dbWriteQueue = dbWriteQueue)
+        val state = newState("192.168.0.42").apply { onlineLanesRecorded = setOf(1) }
+
+        runBlocking { registry.enqueueNetStateUpdate(state, 2, online = false) }
+        runBlocking { capturedTask!!.onDropOrFinalFailure!!.invoke() }
+
+        assertEquals(setOf(1, 2), state.onlineLanesRecorded)
+    }
+
+    @Test
+    fun `이전 커넥션의 온라인 쓰기가 실패하면 현재 커넥션이 다시 쓰도록 되돌린다`() {
+        val netStateRepository = mock(NetStateRepository::class.java)
+        `when`(netStateRepository.nextSeq()).thenReturn(1L)
+        val tasks = mutableListOf<GateDbWriteTask>()
+        val dbWriteQueue = mock(GateDbWriteQueue::class.java)
+        doAnswer { invocation -> tasks.add(invocation.getArgument(0)); null }.`when`(dbWriteQueue).enqueue(anyKt())
+        val registry = newRegistry(netStateRepository = netStateRepository, dbWriteQueue = dbWriteQueue)
+        val previous = newState("192.168.0.61")
+        registry.register(previous)
+        previous.onlineLanesRecorded = setOf(1)
+        runBlocking { registry.enqueueNetStateUpdate(previous, 1, online = true) }
+
+        val next = newState("192.168.0.61")
+        registry.register(next)
+        runBlocking { tasks.single().onDropOrFinalFailure!!.invoke() }
+
+        assertEquals(emptySet(), next.onlineLanesRecorded)
+    }
 }

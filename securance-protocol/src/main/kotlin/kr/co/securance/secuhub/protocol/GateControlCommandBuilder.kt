@@ -126,8 +126,8 @@ object GateControlCommandBuilder {
      *   ([SpeedGateProtocolConstants.MAX_LANE_COUNT])만 허용한다 — 이쪽(레거시 모드변경/모터설정
      *   화면 재현 경로)과는 범위가 다르니 두 빌더의 laneNo 검증 기대치를 섞지 않는다.
      * @param controlType 레거시 `sUserMode + sSecuMode` 조합 문자열(예: "CCLM"). 앞 2글자가 운영모드
-     *   코드(CC/CF/FC/FF/OP/RP/CL/CS/CX/XC/FX/XF, 그 외는 Normal), 문자열 어디든 "LM"/"MM"/"HM"이
-     *   포함되면 보안모드로 반영된다(레거시와 동일하게 `Contains` 기반 판정).
+     *   코드(CC/CF/FC/FF/OP/RP/CL/CS/CX/XC/FX/XF, 그 외는 Normal), 3~4번째 글자가 "LM"/"MM"/"HM"이면
+     *   보안모드로 반영된다(4글자 미만이면 문자열 전체를 보안 코드로 본다).
      * @param timeDataUser 사용자 시간대 3바이트(스케줄 미선택 시 null — Phase 5 TimeZone 엔티티
      *   도입 전까지는 항상 null로 호출된다).
      * @param timeDataSecu 보안 시간대 3바이트(위와 동일).
@@ -163,10 +163,12 @@ object GateControlCommandBuilder {
         // 반영되고 보안등급만 조용히 누락되는 불일치가 생겼다. 유일한 현재 호출부(GateControlController)가
         // 호출 전 이미 uppercase()를 적용해 우연히 가려져 있었을 뿐이다.
         val normalizedControlType = controlType.uppercase()
-        when {
-            normalizedControlType.contains("LM") -> body[2] = 0x01
-            normalizedControlType.contains("MM") -> body[2] = 0x02
-            normalizedControlType.contains("HM") -> body[2] = 0x03
+        // 전체 문자열에서 찾으면 "CL"+"MM"(="CLMM")의 가운데 "LM"이 걸려 LOW로 나간다 — 보안 코드 자리만 본다.
+        val securityCode = if (normalizedControlType.length >= 4) normalizedControlType.substring(2, 4) else normalizedControlType
+        when (securityCode) {
+            "LM" -> body[2] = 0x01
+            "MM" -> body[2] = 0x02
+            "HM" -> body[2] = 0x03
         }
 
         timeDataUser?.let {

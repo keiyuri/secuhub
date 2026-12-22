@@ -656,4 +656,27 @@ class GateDbWriteQueueTest {
             queue.shutdown()
         }
     }
+
+    @Test
+    fun `종료 때 처리 중이던 작업도 대체 저장을 거친다`() {
+        val queue = GateDbWriteQueue(shardCount = 1)
+        val started = CountDownLatch(1)
+        val fallbackRan = CountDownLatch(1)
+        queue.enqueue(
+            GateDbWriteTask(
+                partitionKey = "192.168.0.60",
+                operationName = "IN_FLIGHT",
+                timeout = 60.seconds,
+                onDropOrFinalFailure = { fallbackRan.countDown() },
+            ) {
+                started.countDown()
+                Thread.sleep(20_000)
+            },
+        )
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+
+        queue.shutdown()
+
+        assertTrue(fallbackRan.await(1, TimeUnit.SECONDS), "DB 장애 중 종료해도 처리 중이던 로그는 보존해야 한다")
+    }
 }

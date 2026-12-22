@@ -59,16 +59,17 @@ object TimeZoneCommandBuilder {
         }
     }
 
+    const val MAX_TIMEZONE_ID = 1024
+
     /**
      * 26바이트 타임존 페이로드를 만든다 — [0..1]=타임존ID(2바이트, big-endian),
      * 이후 슬롯 4개 × 6바이트(시작시/시작분/종료시/종료분/요일1/요일2).
      *
-     * @param timezoneId DB에서 발급된(또는 발급될) 타임존 ID — Short 범위(0~32767)만 지원한다
-     *   (레거시가 `BitConverter.GetBytes(Convert.ToInt16(...))`로 Int16 변환 후 뒤집는 것과 동일).
+     * @param timezoneId DB에서 발급된 타임존 ID — 프로토콜 문서가 정한 1~1024만 장비가 받는다.
      * @param slots 정확히 4개(레거시 타임존1~4 고정 슬롯). 비어 있는 슬롯은 all-false Slot(0,0,0,0)로 채운다.
      */
     fun buildTimezoneHexData(timezoneId: Int, slots: List<Slot>): ByteArray {
-        require(timezoneId in 0..Short.MAX_VALUE) { "타임존 ID는 0~${Short.MAX_VALUE} 범위여야 합니다: $timezoneId" }
+        require(timezoneId in 1..MAX_TIMEZONE_ID) { "타임존 ID는 1~$MAX_TIMEZONE_ID 범위여야 합니다: $timezoneId" }
         require(slots.size == 4) { "타임존 슬롯은 정확히 4개여야 합니다: ${slots.size}개" }
 
         val data = ByteArray(26)
@@ -99,7 +100,7 @@ object TimeZoneCommandBuilder {
      */
     fun buildScheduleReference(scheduleSlot: Int, timezoneId: Int): ByteArray {
         require(scheduleSlot in 0..255) { "예약 슬롯 값은 0~255 범위여야 합니다: $scheduleSlot" }
-        require(timezoneId in 0..Short.MAX_VALUE) { "타임존 ID는 0~${Short.MAX_VALUE} 범위여야 합니다: $timezoneId" }
+        require(timezoneId in 0..MAX_TIMEZONE_ID) { "타임존 ID는 0~$MAX_TIMEZONE_ID 범위여야 합니다: $timezoneId" }
         return byteArrayOf(
             scheduleSlot.toByte(),
             ((timezoneId ushr 8) and 0xFF).toByte(),

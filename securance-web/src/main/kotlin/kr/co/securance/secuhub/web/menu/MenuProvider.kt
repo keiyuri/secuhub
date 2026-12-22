@@ -1,11 +1,24 @@
 package kr.co.securance.secuhub.web.menu
 
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Component
 
 /** 1차 스캐폴드 사이드바 메뉴 — 후속 작업에서 DB(권한별 메뉴) 기반으로 대체 가능. */
 @Component
 class MenuProvider {
-    fun menu(): List<MenuNode> = listOf(
+    /** `SecurityConfig`가 막는 화면은 메뉴에도 보이지 않게 한다. */
+    fun menu(): List<MenuNode> {
+        val roles = SecurityContextHolder.getContext().authentication?.authorities?.map { it.authority }.orEmpty().toSet()
+        val visible = allItems().filterNot { node ->
+            node is MenuNode.Item && REQUIRED_ROLE[node.href]?.let { it !in roles } == true
+        }
+        // 항목이 모두 빠진 구역의 제목은 남기지 않는다.
+        return visible.filterIndexed { index, node ->
+            node !is MenuNode.Header || visible.getOrNull(index + 1).let { it != null && it !is MenuNode.Header }
+        }
+    }
+
+    private fun allItems(): List<MenuNode> = listOf(
         MenuNode.Header("모니터링"),
         MenuNode.Item("대시보드", "/dashboard", icon = "bi-speedometer2"),
         MenuNode.Group(
@@ -19,6 +32,7 @@ class MenuProvider {
                 MenuNode.Item("위치", "/gates/locations", popup = true),
                 MenuNode.Item("게이트그룹", "/gates/groups", popup = true),
                 MenuNode.Item("게이트 상세", "/gates/details", popup = true),
+                MenuNode.Item("카메라 주소", "/gates/cameras", popup = true),
                 // 버그 수정(2026-08-11, B5): 전용 컨트롤러 없이 /gates/net-state로 링크돼 있어 404였다.
                 // 온라인/오프라인 연결 상태를 실제로 보여주는 화면은 /gates/reset(GateResetGridService가
                 // tb_net_state를 레인별 online 컬럼으로 노출)이라 그쪽으로 재연결한다.
@@ -37,4 +51,8 @@ class MenuProvider {
         MenuNode.Item("제어 명령 이력", "/control/history", icon = "bi-terminal"),
         MenuNode.Item("사용자 관리", "/admin/users", icon = "bi-people"),
     )
+
+    private companion object {
+        val REQUIRED_ROLE = mapOf("/control/history" to "ROLE_CONTROL", "/admin/users" to "ROLE_ADMIN", "/gates/cameras" to "ROLE_ADMIN",)
+    }
 }

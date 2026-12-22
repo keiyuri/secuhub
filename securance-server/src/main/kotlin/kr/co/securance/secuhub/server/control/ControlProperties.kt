@@ -66,4 +66,11 @@ data class ControlProperties(
      * 잡아, 잠깐의 재접속 지연으로 정상 명령까지 조기 실패 처리되지 않게 한다.
      */
     val pendingExpirySeconds: Long = 300,
+
+    /**
+     * 개폐·모드·리셋 명령(Object Code 0x4C)을 등록한 뒤 물리 전송(재전송 포함)할 수 있는 최대 시간(초).
+     * 늦게 실행된 개방·폐쇄는 사고가 되므로 GateControl·SecurePro의 안전 창(30초)과 같게 둔다.
+     * 모터·타임존 같은 설정 명령은 늦게 도착해도 안전해 [pendingExpirySeconds]를 따른다.
+     */
+    val safetyWindowSeconds: Long = 30,
 )

@@ -187,9 +187,10 @@
   // 리셋(/api/gate-control/reset)과 일반 운영 명령(/api/gate-control/command, 개방/폐쇄/복구/FREE/
   // 역방향 개방)은 둘 다 GateControlReauthInterceptor가 같은 방식으로 재인증을 요구하므로
   // (dtlIp/dtlLaneNo/command + 선택적 reauthPassword) 요청 조립·응답 파싱 로직을 공유한다.
-  function postGateControl(path, dtlIp, dtlLaneNo, command, reauthPassword) {
+  function postGateControl(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire) {
     var payload = { dtlIp: dtlIp, dtlLaneNo: dtlLaneNo, command: command };
     if (reauthPassword) payload.reauthPassword = reauthPassword;
+    if (confirmFire) payload.confirmFire = 'true';
     var params = new URLSearchParams(payload);
     return fetch(path, { method: 'POST', headers: csrfHeaders(), body: params.toString() })
       .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, status: res.status, body: body }; }); });
@@ -297,14 +298,37 @@
   // 취소하면 전체 일괄 전송을 여기서 중단한다(null 반환) — 부분 실행 없이 아무 게이트도 건드리지
   // 않은 채로 끝난다. 재인증이 필요 없는 구성이면 이 "확인 요청"이 곧 실제 첫 번째 명령 전송이라
   // 낭비 없이 그대로 이어간다.
+  // 화재 미해제로 막힌(409 fireConfirmRequired) 대상만 모아 확인을 한 번 받고 다시 보낸다.
+  function confirmFireBlocked(targets, promises, command, password) {
+    var settled = promises.map(function (p) {
+      return p.then(function (r) { return r; }, function () { return null; });
+    });
+    return Promise.all(settled).then(function (results) {
+      var blocked = [];
+      results.forEach(function (r, i) {
+        if (r && r.body && r.body.fireConfirmRequired) blocked.push(i);
+      });
+      if (blocked.length === 0) return promises;
+      var message = results[blocked[0]].body.message + '\n대상 ' + blocked.length + '대에도 명령을 보내시겠습니까?';
+      if (!window.confirm(message)) return promises;
+      var resent = sendBulkSequentialByIp(blocked.map(function (i) { return targets[i]; }), function (dtlIp, dtlLaneNo) {
+        return postGateControl('/api/gate-control/command', dtlIp, dtlLaneNo, command, password, true);
+      });
+      var merged = promises.slice();
+      blocked.forEach(function (index, n) { merged[index] = resent[n]; });
+      return merged;
+    });
+  }
+
   function sendBulkOperationCommand(targets, command) {
     if (targets.length === 0) return Promise.resolve([]);
+    var password;
     var first = targets[0];
     var rest = targets.slice(1);
     var firstPromise = postGateControl('/api/gate-control/command', first.dtlIp, first.dtlLaneNo, command);
     return firstPromise.then(function (r) {
       if (r.body && r.body.reauthRequired) {
-        var password = window.prompt('게이트 제어 재인증 — 비밀번호를 입력하세요.');
+        password = window.prompt('게이트 제어 재인증 — 비밀번호를 입력하세요.');
         if (!password) return null;
         // 첫 대상도 아직 실행되지 않았으므로 targets 전체를 비밀번호와 함께 다시 보낸다.
         return sendBulkSequentialByIp(targets, function (dtlIp, dtlLaneNo) {
@@ -332,6 +356,8 @@
         return postGateControl('/api/gate-control/command', dtlIp, dtlLaneNo, command);
       });
       return [firstPromise].concat(restPromises);
+    }).then(function (promises) {
+      return promises && confirmFireBlocked(targets, promises, command, password);
     });
   }
 
@@ -346,13 +372,19 @@
   // sendResetCommand와 동일한 패턴(재인증 필요 시 비밀번호 프롬프트로 단 한 번만 자동 재시도)으로
   // 구현한다. 두 엔드포인트(command/reset)는 경로만 다르고 재시도 로직이 완전히 같으므로,
   // postGateControl과 같은 이유로 공유 헬퍼(sendWithReauth)로 뽑아 중복을 없앤다.
-  function sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword) {
-    return postGateControl(path, dtlIp, dtlLaneNo, command, reauthPassword)
+  function sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire) {
+    return postGateControl(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire)
       .then(function (r) {
         if (r.body && r.body.reauthRequired && !reauthPassword) {
           var password = window.prompt('게이트 제어 재인증 — 비밀번호를 입력하세요.');
           if (!password) return { ok: false, status: r.status, body: { message: '재인증이 취소되어 전송하지 않았습니다.' } };
-          return sendWithReauth(path, dtlIp, dtlLaneNo, command, password);
+          return sendWithReauth(path, dtlIp, dtlLaneNo, command, password, confirmFire);
+        }
+        if (r.body && r.body.fireConfirmRequired && !confirmFire) {
+          if (!window.confirm(r.body.message + '\n그래도 명령을 보내시겠습니까?')) {
+            return { ok: false, status: r.status, body: { message: '화재 확인이 취소되어 전송하지 않았습니다.' } };
+          }
+          return sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword, true);
         }
         return r;
       });

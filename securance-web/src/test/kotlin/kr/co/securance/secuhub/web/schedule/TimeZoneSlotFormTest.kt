@@ -50,3 +50,22 @@ class TimeZoneSlotFormTest {
         assertTrue(violations.isNotEmpty(), "TimeZoneForm.slot1의 범위 위반이 캐스케이드 검증되어야 한다")
     }
 }
+
+class TimeZoneStoredDaysTest {
+    @Test
+    fun `저장된 영문 요일과 이전 한글 요일을 모두 화면 값으로 되살리고 저장은 영문으로 한다`() {
+        val english = TimeZoneSlotForm.of("08:30", "18:00", "monday,friday,user1")
+        kotlin.test.assertEquals(TimeZoneSlotForm(8, 30, 18, 0, monday = true, friday = true, holiday1 = true), english)
+        kotlin.test.assertEquals(listOf("monday", "friday", "user1"), english.dayKeys())
+        kotlin.test.assertEquals(listOf("sunday", "saturday"), TimeZoneSlotForm.of("", "", "일,토").dayKeys())
+    }
+
+    @Test
+    fun `사용하는 구간이 없거나 시작이 종료보다 늦으면 거부한다`() {
+        val day = TimeZoneSlotForm(fromHour = 9, toHour = 18, monday = true)
+        kotlin.test.assertTrue(TimeZoneForm("주간", slot1 = day).validSlots)
+        kotlin.test.assertFalse(TimeZoneForm("빈값").validSlots)
+        kotlin.test.assertFalse(TimeZoneForm("역전", slot1 = day.copy(fromHour = 19)).validSlots)
+        kotlin.test.assertFalse(TimeZoneForm("요일없음", slot1 = day, slot2 = TimeZoneSlotForm(toHour = 3)).validSlots)
+    }
+}

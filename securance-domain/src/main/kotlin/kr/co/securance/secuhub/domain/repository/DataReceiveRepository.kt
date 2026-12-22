@@ -70,6 +70,12 @@ interface DataReceiveFailRepository : JpaRepository<DataReceiveFail, Long> {
 
 interface DataReceiveAckRepository : JpaRepository<DataReceiveAck, Long> {
 
+    fun findTopByOrderByAckIdDesc(): DataReceiveAck?
+
+    /** 조회 요청 뒤에 도착한 장비 응답을 최신순으로 읽는다. */
+    fun findTop100ByDtlIpAndAckIdGreaterThanOrderByAckIdDesc(dtlIp: String, ackId: Long): List<DataReceiveAck>
+
+
     /**
      * 코드 리뷰 지적 D-3 대응: `tb_data_rcv_ack`는 장비 ACK 수신마다 1행씩 쌓이는 고빈도 테이블인데도
      * D5 보관 정책 대상에서 빠져 있었다. `ack_date`는 `yyyyMMddHHmmss`(초 단위) 문자열이라 사전식

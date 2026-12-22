@@ -166,4 +166,11 @@ class GateControlCommandBuilderTest {
             GateControlCommandBuilder.buildTimeSyncCommand(ByteArray(65536))
         }
     }
+
+    @Test
+    fun `폐쇄와 MIDDLE 조합은 LOW가 아니라 MIDDLE로 인코딩한다`() {
+        val packet = GateControlCommandBuilder.buildModeChangeCommand(1, "CLMM")
+
+        assertEquals(0x02.toByte(), packet[SpeedGateProtocolConstants.HEADER_LENGTH + 2])
+    }
 }

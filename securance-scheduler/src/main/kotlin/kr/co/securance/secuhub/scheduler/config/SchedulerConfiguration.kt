@@ -69,32 +69,19 @@ class SchedulerConfiguration {
     fun reqStatusJobTrigger(reqStatusJobDetail: JobDetail, properties: SchedulerProperties): Trigger =
         simpleTrigger(reqStatusJobDetail, startDelayMillis = 20_000, repeatIntervalMillis = properties.reqStatusIntervalSeconds * 1000)
 
-    // ── 제어 명령 전송 잡(QUEUED 모드 전용) ──────────────────────────
+    // ── 제어 명령 전송 잡 ──────────────────────────
 
     @Bean
-    @ConditionalOnProperty(
-        prefix = "securance.control",
-        name = ["dispatch-mode"],
-        havingValue = "QUEUED",
-        matchIfMissing = true,
-    )
     fun sendControlJobDetail(): JobDetail = jobDetail(SendControlJob::class.java, "sendControlJob")
 
     /**
      * 제어 명령 폴링 트리거. 다른 잡들과 달리 시작 지연을 짧게(+5초) 둔다 — 운영자가 누른 제어
      * 명령이 기동 직후에도 최대한 빨리 나가야 하기 때문이다.
      *
-     * DIRECT 모드에서는 [GateControlDispatcher]가 쓰이지 않으므로 이 잡을 등록하지 않는다
-     * (`@ConditionalOnProperty`). 등록해도 `tb_data_snd`에 대기 행이 없어 무해하지만,
-     * 매초 불필요한 DB 폴링이 돌게 된다.
+     * `dispatch-mode`와 관계없이 등록한다 — 웹 화면의 명령은 항상 `tb_data_snd`에 쌓이므로,
+     * DIRECT에서 이 잡을 빼면 그 명령이 영구히 전송되지 않는다.
      */
     @Bean
-    @ConditionalOnProperty(
-        prefix = "securance.control",
-        name = ["dispatch-mode"],
-        havingValue = "QUEUED",
-        matchIfMissing = true,
-    )
     fun sendControlJobTrigger(sendControlJobDetail: JobDetail, properties: ControlProperties): Trigger =
         // 폴링이 밀렸을 때 밀린 횟수만큼 몰아서 실행하면 같은 명령을 반복 조회하게 되므로,
         // 다음 정상 시각으로 재조정만 하고 지나간 실행은 버린다(simpleTrigger의 공통 정책).

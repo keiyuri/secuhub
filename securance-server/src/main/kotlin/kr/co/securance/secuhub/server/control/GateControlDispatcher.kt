@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.server.control
 
+import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants
 import kr.co.securance.secuhub.common.util.HexCodec
 import kr.co.securance.secuhub.domain.entity.DataSend
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
@@ -338,23 +339,58 @@ class GateControlDispatcher(
         val guard = Duration.ofSeconds(properties.resendGuardSeconds)
         var sent = 0
         var skipped = 0
+        val safetyCutoff = LocalDateTime.now(clock)
+            .minusSeconds(properties.safetyWindowSeconds)
+            .format(GateControlDateFormats.SEND_DATE)
 
         // 레인당 동시 in-flight 명령 1건 제한(Codex 어드버서리얼 리뷰 대응)의 인스턴스 로컬
         // 사전 필터. 진짜 강제력은 [DataSendRepository.claimForSend]의 NOT EXISTS 조건(DB 레벨,
         // 다중 인스턴스에도 적용)에 있다 — 여기서는 같은 배치 안에서 같은 레인 명령을 두 번
         // 시도하는 낭비(어차피 두 번째는 claimForSend에서 거부됨)만 미리 걸러낸다.
-        val lanesInFlight = dataSendRepository.findAwaitingAck(PageRequest.of(0, properties.batchSize))
-            .mapTo(mutableSetOf()) { it.dtlIp to it.dtlLaneNo }
+        val awaiting = dataSendRepository.findAwaitingAck(PageRequest.of(0, properties.batchSize))
+        val lanesInFlight = awaiting.mapTo(mutableSetOf()) { it.dtlIp to it.dtlLaneNo }
+
+        // ACK 묶음 확정([GateConnectionState.settleAck]) 때문에 한 레인이 계속 무응답이면 정상 레인까지
+        // 함께 실패한다. 그래서 제어 명령의 재전송은 장비당 한 건씩 따로 보내고, 덜 시도한 레인을 먼저 보낸다.
+        val busyIps = awaiting.filter { isGateSetting(it.sndRaw) }.mapTo(mutableSetOf()) { it.dtlIp }
+        val soloIps = awaiting.filter { isGateSetting(it.sndRaw) && (attempts[it.sndId] ?: 1) > 1 }
+            .mapTo(mutableSetOf()) { it.dtlIp }
+        val fewestAttempts = pending.filter { isGateSetting(it.sndRaw) && attempts[it.sndId] != null }
+            .groupBy { it.dtlIp }
+            .mapValues { (_, rows) -> rows.minOf { attempts[it.sndId] ?: 1 } }
 
         for (command in pending) {
             val sndId = command.sndId ?: continue
             val laneKey = command.dtlIp to command.dtlLaneNo
+
+            // 레인 대기·미접속 판단보다 먼저 본다 — 그러지 않으면 늦은 명령이 재접속 순간에 실행된다.
+            if (command.sndDate < safetyCutoff && isGateSetting(command.sndRaw)) {
+                command.chkYn = DataSend.FAILED
+                if (!trySave(command, "안전창초과")) continue
+                clearTracking(sndId)
+                logger.warn(
+                    "게이트[{}] 레인 {} 제어 명령이 안전 창({}초)을 넘겨 전송하지 않고 실패 확정: snd_id={}, cmd={}",
+                    command.dtlIp, command.dtlLaneNo, properties.safetyWindowSeconds, sndId, command.sndTypeCd,
+                )
+                continue
+            }
 
             if (laneKey in lanesInFlight) {
                 // 같은 레인에 이미 ACK 대기 중인 명령이 있다 — 그 명령의 ACK(또는 실패 확정)가
                 // 처리될 때까지 다음 명령을 보내지 않는다. 그러지 않으면 ACK 1건이 어떤 명령에
                 // 대한 응답인지 프로토콜상 구분할 수 없어, 아직 수행되지 않은 명령까지 함께
                 // 확인 처리될 수 있다(예: RESET이 조기 확정되어 장애 기록이 잘못 해제됨).
+                skipped++
+                continue
+            }
+
+            val gateSetting = isGateSetting(command.sndRaw)
+            val attempted = attempts[sndId]
+            val waitsForSoloRetry = gateSetting && (
+                command.dtlIp in soloIps ||
+                    attempted != null && (command.dtlIp in busyIps || attempted > fewestAttempts.getValue(command.dtlIp))
+                )
+            if (waitsForSoloRetry) {
                 skipped++
                 continue
             }
@@ -432,12 +468,23 @@ class GateControlDispatcher(
             sent++
             // 이 배치 안에서 같은 레인의 다음 명령이 또 시도되지 않도록 즉시 in-flight로 표시한다.
             lanesInFlight += laneKey
+            if (gateSetting) {
+                busyIps += command.dtlIp
+                if (attempted != null) soloIps += command.dtlIp
+            }
             logger.info(
                 "게이트[{}] 레인 {} 제어 명령 전송: snd_id={}, cmd={}, 시도={}회",
                 command.dtlIp, command.dtlLaneNo, sndId, command.sndTypeCd, attempts[sndId],
             )
         }
         return sent to skipped
+    }
+
+    private fun isGateSetting(sndRaw: String): Boolean {
+        val offset = SpeedGateProtocolConstants.HeaderOffset.OBJECT_CODE * 2
+        if (sndRaw.length < offset + 2) return false
+        return sndRaw.substring(offset, offset + 2).toIntOrNull(16) ==
+            (SpeedGateProtocolConstants.ObjectCode.GATE_SETTING.toInt() and 0xFF)
     }
 
     /** 명령이 종료(확인/실패)되면 추적 자료구조에서 제거한다 — 장기 가동 시 메모리 누수 방지(레거시 L-3). */

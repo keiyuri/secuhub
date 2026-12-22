@@ -23,6 +23,7 @@ import kr.co.securance.secuhub.server.config.ServerModeConfig
 import kr.co.securance.secuhub.server.connection.GateConnectionActor
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistryImpl
 import kr.co.securance.secuhub.server.connection.GateConnectionState
+import org.springframework.context.annotation.DependsOn
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Component
@@ -49,6 +50,7 @@ import java.util.concurrent.Executors
  * 결정이며, 전제 조건과 배포 시 유의사항은 README의 "보안 전제 — 게이트 연결의 IP 기반 신뢰 모델" 참고.
  */
 @Component
+@DependsOn("netStateStartupReset")
 class GateTcpServer(
     private val config: ServerModeConfig,
     private val registry: GateConnectionRegistryImpl,

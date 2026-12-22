@@ -4,6 +4,7 @@ import tools.jackson.databind.ObjectMapper
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
 import kr.co.securance.secuhub.web.dashboard.DashboardService
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
 import org.springframework.scheduling.annotation.Scheduled
@@ -37,6 +38,7 @@ class DashboardPushService(
     // ObjectMapper로 선언했을 때는 해당 타입의 빈이 없어 컨텍스트 기동 자체가 실패했다
     // (SecuranceApplicationTests가 잡아낸 문제, Opus 리뷰의 "컨텍스트 로드 테스트 부재" 지적).
     private val objectMapper: ObjectMapper,
+    private val scopeProvider: AccessScopeProvider,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -48,13 +50,12 @@ class DashboardPushService(
     fun pushSummary() {
         if (!webSocketHandler.hasSessions()) return
         runCatching {
-            val view = dashboardService.loadDashboard()
-            val payload = mapOf(
-                "type" to "SUMMARY",
-                "summary" to view.summary,
-                "recentErrors" to view.recentErrors,
-            )
-            webSocketHandler.broadcast(objectMapper.writeValueAsString(payload))
+            val lanesByUser = lanesByUser()
+            if (lanesByUser.values.all { it == null }) {
+                webSocketHandler.sendToUsers(lanesByUser.keys, summaryJson(null))
+            } else {
+                lanesByUser.forEach { (user, lanes) -> webSocketHandler.sendToUser(user, summaryJson(lanes)) }
+            }
         }.onFailure { log.warn("대시보드 요약 push 실패", it) }
     }
 
@@ -70,6 +71,7 @@ class DashboardPushService(
             val newErrors = analysisRepository.findNewUnresolvedErrors(baselineId, PageRequest.of(0, NEW_ALERTS_BATCH_LIMIT))
             if (newErrors.isEmpty()) return@runCatching
 
+            val lanesByUser = lanesByUser()
             newErrors.forEach { error ->
                 val payload = mapOf(
                     "type" to "ALERT",
@@ -83,10 +85,31 @@ class DashboardPushService(
                     "description" to alertDescription(error),
                     "analDate" to error.analDate,
                 )
-                webSocketHandler.broadcast(objectMapper.writeValueAsString(payload))
+                publishAlert(objectMapper.writeValueAsString(payload), error.dtlIp to error.dtlLaneNo, lanesByUser)
             }
             lastSeenAnalId.set(newErrors.maxOf { requireNotNull(it.analId) })
         }.onFailure { log.warn("실시간 알림 push 실패", it) }
+    }
+
+    /** 접속 중인 사용자별 접근 가능 레인. 값이 null이면 제한 없음. */
+    private fun lanesByUser(): Map<String?, Set<Pair<String, Int>>?> =
+        webSocketHandler.connectedUsers().associateWith { user -> user?.let(scopeProvider::allowedLanesOf) }
+
+    private fun publishAlert(json: String, lane: Pair<String, Int>, lanesByUser: Map<String?, Set<Pair<String, Int>>?>) {
+        if (lanesByUser.values.all { it == null }) {
+            webSocketHandler.sendToUsers(lanesByUser.keys, json)
+            return
+        }
+        lanesByUser.forEach { (user, lanes) ->
+            if (lanes == null || lane in lanes) webSocketHandler.sendToUser(user, json)
+        }
+    }
+
+    private fun summaryJson(lanes: Set<Pair<String, Int>>?): String {
+        val view = dashboardService.loadDashboard(lanes)
+        return objectMapper.writeValueAsString(
+            mapOf("type" to "SUMMARY", "summary" to view.summary, "recentErrors" to view.recentErrors),
+        )
     }
 
     private fun initializeBaseline() {

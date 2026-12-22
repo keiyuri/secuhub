@@ -196,6 +196,24 @@ class AccessReportControllerTest {
             rows = anyOf<List<List<Any?>>>(),
         )
     }
+
+    @Test
+    @WithMockUser
+    fun `음수 페이지는 첫 페이지로 조회한다`() {
+        val today = LocalDate.now()
+        `when`(accessReportService.search(1L, 2L, today, today, 0)).thenReturn(emptyResult)
+
+        mockMvc.get("/reports/access") {
+            param("locId", "1")
+            param("grpId", "2")
+            param("fromDate", today.toString())
+            param("toDate", today.toString())
+            param("page", "-1")
+            with(csrf())
+        }.andExpect { status { isOk() } }
+
+        verify(accessReportService).search(1L, 2L, today, today, 0)
+    }
 }
 
 // Kotlin에서 Mockito의 Java any(Class)는 null을 반환하는데, Kotlin이 그 반환값을 비-nullable

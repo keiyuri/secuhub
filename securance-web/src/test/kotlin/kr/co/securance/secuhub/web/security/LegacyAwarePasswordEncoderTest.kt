@@ -53,4 +53,14 @@ class LegacyAwarePasswordEncoderTest {
         // null-safe 처리(rawPassword?.toString() ?: "")가 여전히 유효한지 확인한다.
         assertFalse(encoder.matches(null, "plainSecret1"))
     }
+
+    @Test
+    fun `MariaDB PASSWORD 형식은 원래 비밀번호로만 일치하고 해시 문자열은 거부한다`() {
+        val encoder = LegacyAwarePasswordEncoder()
+        val stored = "*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19" // PASSWORD('password')
+
+        assertTrue(encoder.matches("password", stored))
+        assertFalse(encoder.matches(stored, stored))
+        assertTrue(encoder.upgradeEncoding(stored))
+    }
 }

@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.domain.entity.GateDetail
 import kr.co.securance.secuhub.domain.entity.GateGroup
 import kr.co.securance.secuhub.domain.entity.GateLocation
@@ -63,7 +64,7 @@ class GateResetGridServiceTest {
             ),
         )
 
-        val service = GateResetGridService(detailRepository, netStateRepository)
+        val service = GateResetGridService(detailRepository, netStateRepository, scopeProviderOf())
         val rows = service.rowsFor(1L)
 
         assertEquals(2, rows.size)
@@ -75,7 +76,7 @@ class GateResetGridServiceTest {
     fun `grpId가 null이면 빈 목록을 반환한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val netStateRepository = mock(NetStateRepository::class.java)
-        val service = GateResetGridService(detailRepository, netStateRepository)
+        val service = GateResetGridService(detailRepository, netStateRepository, scopeProviderOf())
 
         assertEquals(emptyList(), service.rowsFor(null))
     }
@@ -89,7 +90,7 @@ class GateResetGridServiceTest {
         val netStateRepository = mock(NetStateRepository::class.java)
         `when`(netStateRepository.findByIdGrpId(1L)).thenReturn(emptyList())
 
-        val service = GateResetGridService(detailRepository, netStateRepository)
+        val service = GateResetGridService(detailRepository, netStateRepository, scopeProviderOf())
         val rows = service.rowsFor(1L)
 
         assertFalse(rows.single().online)
@@ -102,7 +103,7 @@ class GateResetGridServiceTest {
         // 리셋 버튼이 노출되므로 정상 경로에서는 grpId가 항상 채워져 있다.
         val detailRepository = mock(GateDetailRepository::class.java)
         val netStateRepository = mock(NetStateRepository::class.java)
-        val service = GateResetGridService(detailRepository, netStateRepository)
+        val service = GateResetGridService(detailRepository, netStateRepository, scopeProviderOf())
 
         val result = service.filterByGroupMembership(null, listOf(1L, 2L))
 
@@ -122,7 +123,7 @@ class GateResetGridServiceTest {
             ),
         )
         val netStateRepository = mock(NetStateRepository::class.java)
-        val service = GateResetGridService(detailRepository, netStateRepository)
+        val service = GateResetGridService(detailRepository, netStateRepository, scopeProviderOf())
 
         val result = service.filterByGroupMembership(1L, listOf(1L, 2L, 99L))
 
@@ -133,7 +134,7 @@ class GateResetGridServiceTest {
     fun `dtlIds가 비어 있으면 조회 없이 빈 목록을 반환한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val netStateRepository = mock(NetStateRepository::class.java)
-        val service = GateResetGridService(detailRepository, netStateRepository)
+        val service = GateResetGridService(detailRepository, netStateRepository, scopeProviderOf())
 
         val result = service.filterByGroupMembership(1L, emptyList())
 

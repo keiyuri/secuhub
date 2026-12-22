@@ -47,6 +47,17 @@ class TimeZoneCommandBuilderTest {
     }
 
     @Test
+    fun `타임존ID는 장비가 받는 1에서 1024까지만 허용한다`() {
+        TimeZoneCommandBuilder.buildTimezoneHexData(1024, List(4) { emptySlot })
+        assertFailsWith<IllegalArgumentException> {
+            TimeZoneCommandBuilder.buildTimezoneHexData(1025, List(4) { emptySlot })
+        }
+        assertFailsWith<IllegalArgumentException> {
+            TimeZoneCommandBuilder.buildTimezoneHexData(0, List(4) { emptySlot })
+        }
+    }
+
+    @Test
     fun `슬롯이 4개가 아니면 예외`() {
         assertFailsWith<IllegalArgumentException> {
             TimeZoneCommandBuilder.buildTimezoneHexData(1, listOf(emptySlot, emptySlot))

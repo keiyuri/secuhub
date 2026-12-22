@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import kr.co.securance.secuhub.protocol.SpeedGateControlCommand
 import kr.co.securance.secuhub.protocol.SpeedGateSecurityMode
 import kr.co.securance.secuhub.server.control.GateControlRequest
@@ -25,6 +26,8 @@ data class GateControlResponse(
     val result: GateControlResult,
     val message: String,
     val resolvedFaults: Int = 0,
+    /** true면 화면이 사용자 확인을 받은 뒤 `confirmFire=true`로 다시 요청한다. */
+    val fireConfirmRequired: Boolean = false,
 )
 
 /**
@@ -40,6 +43,8 @@ data class GateControlResponse(
 class GateControlApiController(
     private val gateControlService: ServerGateControlService,
     private val faultResolutionService: GateFaultResolutionService,
+    private val fireGuard: FireCommandGuard,
+    private val scopeProvider: AccessScopeProvider,
 ) {
     private val logger = LoggerFactory.getLogger(GateControlApiController::class.java)
 
@@ -51,7 +56,17 @@ class GateControlApiController(
         @RequestParam command: SpeedGateControlCommand,
         @RequestParam(required = false) securityMode: SpeedGateSecurityMode?,
         @AuthenticationPrincipal user: UserDetails?,
-    ): ResponseEntity<GateControlResponse> = dispatch(dtlIp, dtlLaneNo, command, securityMode, user)
+        @RequestParam(defaultValue = "false") confirmFire: Boolean = false,
+    ): ResponseEntity<GateControlResponse> {
+        // 범위 밖 레인의 화재 여부가 경고 문구로 새지 않도록 범위를 먼저 본다.
+        outOfScope(dtlIp, dtlLaneNo)?.let { return it }
+        val warning = if (confirmFire) null else fireGuard.warning(command.legacyCode, listOf(dtlIp to dtlLaneNo))
+        if (warning != null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(GateControlResponse(GateControlResult.REJECTED, warning, fireConfirmRequired = true))
+        }
+        return dispatch(dtlIp, dtlLaneNo, command, securityMode, user)
+    }
 
     /**
      * 리셋/장애 해제 명령 — 레거시 `SR_F_GateReset` + `UpdateResetFlag*` 계열.
@@ -103,6 +118,13 @@ class GateControlApiController(
         )
     }
 
+    private fun outOfScope(dtlIp: String, dtlLaneNo: Int): ResponseEntity<GateControlResponse>? {
+        val lanes = scopeProvider.allowedLanes() ?: return null
+        if (dtlIp to dtlLaneNo in lanes) return null
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+            .body(GateControlResponse(GateControlResult.REJECTED, "권한 범위를 벗어난 게이트입니다."))
+    }
+
     private fun dispatch(
         dtlIp: String,
         dtlLaneNo: Int,
@@ -110,6 +132,8 @@ class GateControlApiController(
         securityMode: SpeedGateSecurityMode?,
         user: UserDetails?,
     ): ResponseEntity<GateControlResponse> {
+        // 화면의 트리가 걸러져 있어도 API는 임의의 IP를 받으므로 여기서 다시 확인한다.
+        outOfScope(dtlIp, dtlLaneNo)?.let { return it }
         val result = gateControlService.send(
             GateControlRequest(
                 dtlIp = dtlIp,

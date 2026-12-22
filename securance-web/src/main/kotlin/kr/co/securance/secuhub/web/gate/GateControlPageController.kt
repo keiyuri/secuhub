@@ -3,6 +3,7 @@ package kr.co.securance.secuhub.web.gate
 import kr.co.securance.secuhub.protocol.SpeedGateControlCommand
 import kr.co.securance.secuhub.protocol.SpeedGateSecurityMode
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistry
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import org.springframework.stereotype.Controller
 import org.springframework.ui.Model
 import org.springframework.web.bind.annotation.GetMapping
@@ -36,10 +37,12 @@ data class ConnectedGateView(
 @Controller
 class GateControlPageController(
     private val registry: GateConnectionRegistry,
+    private val scopeProvider: AccessScopeProvider,
 ) {
 
     @GetMapping("/gates/control")
     fun controlPage(model: Model): String {
+        val allowed = scopeProvider.allowedLanes()
         val gates = registry.allConnections()
             .flatMap { state ->
                 val lanes = state.laneSnapshot().sorted().ifEmpty { listOf(1) }
@@ -56,6 +59,7 @@ class GateControlPageController(
                     )
                 }
             }
+            .filter { allowed == null || (it.dtlIp to it.dtlLaneNo) in allowed }
             // 정렬은 위치ID→그룹ID→게이트ID 순(2026-08-21 사용자 요청 — 게이트 목록의 표시 순서는
             // 화면 어디서든 이 기준을 따라야 한다, GateTreeController 트리뷰와 동일한 기준).
             // `tb_gate_dtl`에 아직 등록되지 않은 레인(locId/grpId/dtlId를 모름)은 식별자가 있는

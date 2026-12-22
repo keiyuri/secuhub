@@ -36,21 +36,22 @@ class GateTimeZone(
     @Column(name = "timezone_desc", length = 200)
     var timezoneDesc: String? = null,
 
-    @Column(name = "timezone_fr1", length = 10) var timezoneFr1: String? = null,
-    @Column(name = "timezone_to1", length = 10) var timezoneTo1: String? = null,
-    @Column(name = "timezone_day1", length = 100) var timezoneDay1: String? = null,
+    // 실제 스키마의 NOT NULL 때문에 NULL을 넣으면 저장이 실패한다 — 미사용 슬롯은 빈 문자열이다.
+    @Column(name = "timezone_fr1", length = 10) var timezoneFr1: String? = "",
+    @Column(name = "timezone_to1", length = 10) var timezoneTo1: String? = "",
+    @Column(name = "timezone_day1", length = 100) var timezoneDay1: String? = "",
 
-    @Column(name = "timezone_fr2", length = 10) var timezoneFr2: String? = null,
-    @Column(name = "timezone_to2", length = 10) var timezoneTo2: String? = null,
-    @Column(name = "timezone_day2", length = 100) var timezoneDay2: String? = null,
+    @Column(name = "timezone_fr2", length = 10) var timezoneFr2: String? = "",
+    @Column(name = "timezone_to2", length = 10) var timezoneTo2: String? = "",
+    @Column(name = "timezone_day2", length = 100) var timezoneDay2: String? = "",
 
-    @Column(name = "timezone_fr3", length = 10) var timezoneFr3: String? = null,
-    @Column(name = "timezone_to3", length = 10) var timezoneTo3: String? = null,
-    @Column(name = "timezone_day3", length = 100) var timezoneDay3: String? = null,
+    @Column(name = "timezone_fr3", length = 10) var timezoneFr3: String? = "",
+    @Column(name = "timezone_to3", length = 10) var timezoneTo3: String? = "",
+    @Column(name = "timezone_day3", length = 100) var timezoneDay3: String? = "",
 
-    @Column(name = "timezone_fr4", length = 10) var timezoneFr4: String? = null,
-    @Column(name = "timezone_to4", length = 10) var timezoneTo4: String? = null,
-    @Column(name = "timezone_day4", length = 100) var timezoneDay4: String? = null,
+    @Column(name = "timezone_fr4", length = 10) var timezoneFr4: String? = "",
+    @Column(name = "timezone_to4", length = 10) var timezoneTo4: String? = "",
+    @Column(name = "timezone_day4", length = 100) var timezoneDay4: String? = "",
 
     // 컬럼 타입 재점검(2026-09-09, 개발 DB 실측): 실제 DB는 `timezone_hex_data tinytext`
     // (최대 255바이트)인데 엔티티는 `@Lob`으로 선언돼 있었다 — `@Lob`은 Hibernate/MariaDB

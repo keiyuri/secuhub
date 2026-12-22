@@ -1,5 +1,7 @@
 package kr.co.securance.secuhub.server.db
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -16,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -209,6 +212,9 @@ open class GateDbWriteQueue(
     private val shards: List<Channel<GateDbWriteTask>> = List(shardCount) { Channel(capacity = 1000) }
     private val droppedCount = AtomicLong(0)
 
+    // 종료 취소로 중단된 작업. 큐에서 이미 꺼냈으므로 따로 모아야 대체 저장을 거친다.
+    private val interruptedTasks = ConcurrentLinkedQueue<GateDbWriteTask>()
+
     /**
      * maxAttempts를 모두 소진하고도 끝내 실패한 작업 수(적대적 리뷰 지적) — 예전에는 로그 한 줄만
      * 남기고 카운터가 전혀 없어, 이런 작업이 얼마나 쌓이는지 프로그램적으로 확인할 방법이 없었다.
@@ -257,6 +263,15 @@ open class GateDbWriteQueue(
 
     fun shutdown() {
         shards.forEach { it.close() }
+        // 곧바로 취소하면 대기 중인 수신·로그·통행량 저장이 fallback도 없이 사라진다 — 상한을 두고 비운다.
+        val drained = runBlocking {
+            withTimeoutOrNull(SHUTDOWN_DRAIN_TIMEOUT_MILLIS) {
+                (0 until shardCount).forEach { activeWorkerJobs.get(it).join() }
+            }
+        }
+        if (drained == null) {
+            logger.error("종료 대기 {}ms 안에 DB 쓰기 큐를 비우지 못해 남은 작업을 버립니다.", SHUTDOWN_DRAIN_TIMEOUT_MILLIS)
+        }
         // activeWorkerJobs는 ThreadDeath 재시작으로 교체될 수 있어(클래스 KDoc 참고) 생성 시점의
         // 고정 목록이 아니라 "지금 이 순간" 각 슬롯이 가리키는 코루틴을 취소한다 — 고정 목록을
         // 취소했다면 ThreadDeath 이후 새로 띄운 후임 코루틴은 취소되지 않고 남아있게 된다.
@@ -289,7 +304,40 @@ open class GateDbWriteQueue(
         // graceful shutdown: 이미 blockingExecutor에서 돌고 있는 블로킹 호출을 강제 인터럽트하지 않는다
         // (표준 Socket.read()는 인터럽트에 반응하지 않으므로 효과도 없다) — JDBC 소켓 타임아웃이
         // 각 스레드를 알아서 정리해줄 때까지 기다리게 둔다.
+        // 처리하지 못하고 남은 작업은 대체 저장이라도 하고 끝낸다.
+        runBlocking {
+            withTimeoutOrNull(SHUTDOWN_DRAIN_TIMEOUT_MILLIS) {
+                (0 until shardCount).forEach { activeWorkerJobs.get(it).join() }
+            }
+        }
+        saveRemaining()
         blockingExecutor.shutdown()
+    }
+
+    /**
+     * 끝내지 못한 작업의 대체 저장. DB 장애 중에는 블로킹 풀이 버려진 호출로 차 있을 수 있어 [Dispatchers.IO]에서
+     * 돌리고, 종료가 무한정 늘어지지 않게 전체 시간에 상한을 둔다.
+     */
+    private fun saveRemaining() {
+        val pending = ArrayList<GateDbWriteTask>(interruptedTasks)
+        shards.forEach { shard ->
+            while (true) pending.add(shard.tryReceive().getOrNull() ?: break)
+        }
+        val withFallback = pending.filter { it.onDropOrFinalFailure != null }
+        if (withFallback.isEmpty()) return
+        var saved = 0
+        runBlocking {
+            withTimeoutOrNull(SHUTDOWN_FALLBACK_TIMEOUT_MILLIS) {
+                for (task in withFallback) {
+                    val result = scope.async(Dispatchers.IO) { runCatching { task.onDropOrFinalFailure?.invoke() } }.await()
+                    result.onFailure { logger.error("종료 중 대체 저장 실패: op={}", task.operationName, it) }
+                    saved++
+                }
+            }
+        }
+        if (saved < withFallback.size) {
+            logger.error("종료 대기 시간 안에 대체 저장을 끝내지 못했습니다: 남은 작업 {}건", withFallback.size - saved)
+        }
     }
 
     /**
@@ -344,6 +392,7 @@ open class GateDbWriteQueue(
             try {
                 processTask(shardIndex, task)
             } catch (ex: CancellationException) {
+                interruptedTasks.add(task)
                 // shutdown()/workerJobs 개별 cancel()로 인한 진짜 취소 — 그대로 전파해야 for 루프가
                 // 멈추고 워커 코루틴이 정상적으로 종료된다.
                 throw ex
@@ -491,6 +540,10 @@ open class GateDbWriteQueue(
     companion object {
         /** [superviseShardWorker]가 `VirtualMachineError` 이후 워커를 재시작하기 전 대기하는 시간. */
         private val SHARD_WORKER_RESTART_DELAY = 1.seconds
+
+        /** 종료 시 대기 작업을 비우는 상한 — 서비스 종료 제한 시간보다 짧게 둔다. */
+        private const val SHUTDOWN_DRAIN_TIMEOUT_MILLIS = 5_000L
+        private const val SHUTDOWN_FALLBACK_TIMEOUT_MILLIS = 5_000L
 
         /**
          * [shutdown]이 `activeWorkerJobs`의 슬롯 교체(ThreadDeath 후임)를 재확인하며 취소를

@@ -27,10 +27,16 @@
 -- 막혀 기동조차 안 되는 배포 차단 결함"으로 지적해 수정했다 — 아래 3) 참고).
 -- ============================================================================
 
-SET @is_baseline_env = (
-    SELECT COUNT(*) FROM flyway_schema_history
-    WHERE version = '1' AND type = 'BASELINE'
+-- 신규 DB에는 flyway_schema_history가 없으므로 있을 때만 조회한다(없으면 비-BASELINE).
+SET @history_sql = IF(
+    (SELECT COUNT(*) FROM information_schema.tables
+      WHERE table_schema = DATABASE() AND table_name = 'flyway_schema_history') > 0,
+    'SELECT COUNT(*) INTO @is_baseline_env FROM flyway_schema_history WHERE version = ''1'' AND type = ''BASELINE''',
+    'SET @is_baseline_env = 0'
 );
+PREPARE history_stmt FROM @history_sql;
+EXECUTE history_stmt;
+DEALLOCATE PREPARE history_stmt;
 
 -- ---------------------------------------------------------------------------
 -- 1) tb_data_snd: dtl_no / snd_server_cd / reg_user / mod_user

@@ -15,6 +15,7 @@
         </a>
         <ul class="dropdown-menu dropdown-menu-lg dropdown-menu-end">
           <li class="user-footer d-flex justify-content-between p-2">
+            <a class="btn btn-default btn-sm" th:href="@{/account/password}" th:if="${#authentication?.name != null}">비밀번호 변경</a>
             <form th:action="@{/logout}" method="post">
               <button type="submit" class="btn btn-default btn-sm">로그아웃</button>
             </form>

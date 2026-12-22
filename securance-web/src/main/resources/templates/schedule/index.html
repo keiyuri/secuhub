@@ -18,10 +18,10 @@
     <div class="col-lg-6">
       <div class="card card-outline card-primary mb-3">
         <div class="card-header">
-          <h3 class="card-title">타임존 등록</h3>
+          <h3 class="card-title" th:text="${editingId == null} ? '타임존 등록' : '타임존 수정 (ID ' + ${editingId} + ')'">타임존 등록</h3>
         </div>
         <div class="card-body">
-          <form th:action="@{/schedule/timezones}" th:object="${timezoneForm}" method="post">
+          <form th:action="${editingId == null} ? @{/schedule/timezones} : @{/schedule/timezones/{id}(id=${editingId})}" th:object="${timezoneForm}" method="post">
             <div class="row g-2 mb-3">
               <div class="col-md-6">
                 <label class="form-label">명칭</label>
@@ -33,97 +33,31 @@
               </div>
             </div>
 
-            <!--/* 4개 슬롯을 명시적으로 반복한다 — Thymeleaf th:field는 동적 프로퍼티 경로보다
-                 정적 경로가 훨씬 안전하다(레거시도 슬롯 4개가 고정이라 반복 자체가 자연스럽다). */-->
-            <div class="border rounded p-2 mb-2">
-              <div class="fw-bold small mb-1">타임존 1</div>
-              <div class="row g-1 align-items-center mb-1">
-                <div class="col-auto">
-                  <input type="number" min="0" max="23" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot1.fromHour}" placeholder="시"/>
-                  :
-                  <input type="number" min="0" max="59" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot1.fromMinute}" placeholder="분"/>
-                  ~
-                  <input type="number" min="0" max="23" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot1.toHour}" placeholder="시"/>
-                  :
-                  <input type="number" min="0" max="59" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot1.toMinute}" placeholder="분"/>
-                </div>
+            <div class="border rounded p-2 mb-2" th:each="i : ${#numbers.sequence(1, 4)}">
+              <div class="fw-bold small mb-1" th:text="'타임존 ' + ${i}"></div>
+              <div class="mb-1">
+                <input type="number" min="0" max="23" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{__${'slot' + i}__.fromHour}" aria-label="시작 시"/>
+                :
+                <input type="number" min="0" max="59" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{__${'slot' + i}__.fromMinute}" aria-label="시작 분"/>
+                ~
+                <input type="number" min="0" max="23" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{__${'slot' + i}__.toHour}" aria-label="종료 시"/>
+                :
+                <input type="number" min="0" max="59" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{__${'slot' + i}__.toMinute}" aria-label="종료 분"/>
               </div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot1.sunday}"/><label class="form-check-label">일</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot1.monday}"/><label class="form-check-label">월</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot1.tuesday}"/><label class="form-check-label">화</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot1.wednesday}"/><label class="form-check-label">수</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot1.thursday}"/><label class="form-check-label">목</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot1.friday}"/><label class="form-check-label">금</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot1.saturday}"/><label class="form-check-label">토</label></div>
+              <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{__${'slot' + i}__.sunday}"/> 일</label>
+              <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{__${'slot' + i}__.monday}"/> 월</label>
+              <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{__${'slot' + i}__.tuesday}"/> 화</label>
+              <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{__${'slot' + i}__.wednesday}"/> 수</label>
+              <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{__${'slot' + i}__.thursday}"/> 목</label>
+              <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{__${'slot' + i}__.friday}"/> 금</label>
+              <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{__${'slot' + i}__.saturday}"/> 토</label>
+              <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{__${'slot' + i}__.holiday1}"/> 휴일1</label>
+              <label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{__${'slot' + i}__.holiday2}"/> 휴일2</label>
             </div>
 
-            <div class="border rounded p-2 mb-2">
-              <div class="fw-bold small mb-1">타임존 2</div>
-              <div class="row g-1 align-items-center mb-1">
-                <div class="col-auto">
-                  <input type="number" min="0" max="23" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot2.fromHour}" placeholder="시"/>
-                  :
-                  <input type="number" min="0" max="59" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot2.fromMinute}" placeholder="분"/>
-                  ~
-                  <input type="number" min="0" max="23" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot2.toHour}" placeholder="시"/>
-                  :
-                  <input type="number" min="0" max="59" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot2.toMinute}" placeholder="분"/>
-                </div>
-              </div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot2.sunday}"/><label class="form-check-label">일</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot2.monday}"/><label class="form-check-label">월</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot2.tuesday}"/><label class="form-check-label">화</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot2.wednesday}"/><label class="form-check-label">수</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot2.thursday}"/><label class="form-check-label">목</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot2.friday}"/><label class="form-check-label">금</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot2.saturday}"/><label class="form-check-label">토</label></div>
-            </div>
-
-            <div class="border rounded p-2 mb-2">
-              <div class="fw-bold small mb-1">타임존 3</div>
-              <div class="row g-1 align-items-center mb-1">
-                <div class="col-auto">
-                  <input type="number" min="0" max="23" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot3.fromHour}" placeholder="시"/>
-                  :
-                  <input type="number" min="0" max="59" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot3.fromMinute}" placeholder="분"/>
-                  ~
-                  <input type="number" min="0" max="23" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot3.toHour}" placeholder="시"/>
-                  :
-                  <input type="number" min="0" max="59" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot3.toMinute}" placeholder="분"/>
-                </div>
-              </div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot3.sunday}"/><label class="form-check-label">일</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot3.monday}"/><label class="form-check-label">월</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot3.tuesday}"/><label class="form-check-label">화</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot3.wednesday}"/><label class="form-check-label">수</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot3.thursday}"/><label class="form-check-label">목</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot3.friday}"/><label class="form-check-label">금</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot3.saturday}"/><label class="form-check-label">토</label></div>
-            </div>
-
-            <div class="border rounded p-2 mb-2">
-              <div class="fw-bold small mb-1">타임존 4</div>
-              <div class="row g-1 align-items-center mb-1">
-                <div class="col-auto">
-                  <input type="number" min="0" max="23" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot4.fromHour}" placeholder="시"/>
-                  :
-                  <input type="number" min="0" max="59" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot4.fromMinute}" placeholder="분"/>
-                  ~
-                  <input type="number" min="0" max="23" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot4.toHour}" placeholder="시"/>
-                  :
-                  <input type="number" min="0" max="59" style="width:4.5rem" class="form-control form-control-sm d-inline-block" th:field="*{slot4.toMinute}" placeholder="분"/>
-                </div>
-              </div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot4.sunday}"/><label class="form-check-label">일</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot4.monday}"/><label class="form-check-label">월</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot4.tuesday}"/><label class="form-check-label">화</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot4.wednesday}"/><label class="form-check-label">수</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot4.thursday}"/><label class="form-check-label">목</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot4.friday}"/><label class="form-check-label">금</label></div>
-              <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" th:field="*{slot4.saturday}"/><label class="form-check-label">토</label></div>
-            </div>
-
-            <button type="submit" class="btn btn-primary btn-sm">등록(전체 게이트 자동 전송)</button>
+            <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
+            <button type="submit" class="btn btn-primary btn-sm" th:text="${editingId == null} ? '등록(전체 게이트 자동 전송)' : '수정(전체 게이트 재전송)'">등록</button>
+            <a class="btn btn-outline-secondary btn-sm" th:href="@{/schedule}" th:if="${editingId != null}">취소</a>
           </form>
         </div>
       </div>
@@ -133,16 +67,17 @@
           <h3 class="card-title">등록된 타임존</h3>
           <div class="card-tools">
             <form th:action="@{/schedule/timezones/sync}" method="post" class="d-inline">
+              <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
               <button type="submit" class="btn btn-sm btn-outline-secondary">전체 게이트 동기화</button>
             </form>
           </div>
         </div>
         <div class="table-responsive">
           <table class="table table-sm table-striped mb-0">
-            <thead><tr><th>ID</th><th>명칭</th><th>타임존1</th><th>타임존2</th><th>타임존3</th><th>타임존4</th></tr></thead>
+            <thead><tr><th>ID</th><th>명칭</th><th>타임존1</th><th>타임존2</th><th>타임존3</th><th>타임존4</th><th></th></tr></thead>
             <tbody>
               <tr th:if="${#lists.isEmpty(timezones)}">
-                <td colspan="6" class="text-center text-muted">등록된 타임존이 없습니다.</td>
+                <td colspan="7" class="text-center text-muted">등록된 타임존이 없습니다.</td>
               </tr>
               <tr th:each="tz : ${timezones}">
                 <td th:text="${tz.timezoneId}">1</td>
@@ -152,6 +87,14 @@
                 <td th:text="${tz.timezoneFr2 != null and !#strings.isEmpty(tz.timezoneFr2)} ? ${tz.timezoneFr2 + ' ~ ' + tz.timezoneTo2} : ''"></td>
                 <td th:text="${tz.timezoneFr3 != null and !#strings.isEmpty(tz.timezoneFr3)} ? ${tz.timezoneFr3 + ' ~ ' + tz.timezoneTo3} : ''"></td>
                 <td th:text="${tz.timezoneFr4 != null and !#strings.isEmpty(tz.timezoneFr4)} ? ${tz.timezoneFr4 + ' ~ ' + tz.timezoneTo4} : ''"></td>
+                <td class="text-nowrap">
+                  <a class="btn btn-sm btn-outline-primary" th:href="@{/schedule(editId=${tz.timezoneId})}">수정</a>
+                  <form th:action="@{/schedule/timezones/{id}/delete(id=${tz.timezoneId})}" method="post" class="d-inline"
+                        onsubmit="return confirm('타임존을 삭제하시겠습니까? 장비에 이미 저장된 값은 바뀌지 않습니다.');">
+                    <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
+                    <button type="submit" class="btn btn-sm btn-outline-danger">삭제</button>
+                  </form>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -242,6 +185,8 @@
               </div>
             </div>
 
+            <div th:replace="~{fragments/widgets/fire-confirm :: fireConfirm()}"></div>
+            <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
             <button type="submit" class="btn btn-warning btn-sm">적용(전송 대기열 등록)</button>
           </form>
 
@@ -250,6 +195,8 @@
             <input type="hidden" th:field="*{locId}"/>
             <input type="hidden" th:field="*{grpId}"/>
             <input type="hidden" th:field="*{dtlId}"/>
+            <div th:replace="~{fragments/widgets/fire-confirm :: fireConfirm()}"></div>
+            <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
             <button type="submit" class="btn btn-outline-danger btn-sm">예약 초기화(해제)</button>
           </form>
         </div>

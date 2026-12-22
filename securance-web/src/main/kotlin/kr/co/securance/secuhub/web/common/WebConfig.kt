@@ -47,11 +47,14 @@ class WebConfig(
                 "/gates/details/*/mode",
                 "/gates/details/*/motor",
                 "/gates/details/*/fast-motor",
+                "/gates/details/*/device/*",
                 "/gates/reset/execute",
                 "/schedule/apply",
                 "/schedule/reset",
                 "/schedule/timezones",
                 "/schedule/timezones/sync",
+                "/schedule/timezones/*",
+                "/schedule/timezones/*/delete",
             )
     }
 }

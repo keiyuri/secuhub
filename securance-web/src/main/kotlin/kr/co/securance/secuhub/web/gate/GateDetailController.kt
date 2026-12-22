@@ -1,5 +1,9 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import jakarta.validation.constraints.Pattern
+import jakarta.validation.constraints.Size
+import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
@@ -33,7 +37,26 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes
 class GateDetailService(
     private val detailRepository: GateDetailRepository,
     private val groupRepository: GateGroupRepository,
+    private val scopeProvider: AccessScopeProvider,
 ) {
+    private fun visible(details: List<GateDetail>): List<GateDetail> {
+        val scope = scopeProvider.current()
+        if (!scope.restricted) return details
+        return details.filter { scope.allows(it.location.locId, it.group.grpId) }
+    }
+
+    private fun requireDetail(dtlId: Long) {
+        if (!scopeProvider.current().restricted) return
+        val detail = detailRepository.findById(dtlId).orElse(null) ?: return
+        scopeProvider.require(detail.location.locId, detail.group.grpId)
+    }
+
+    private fun requireGroup(grpId: Long) {
+        if (!scopeProvider.current().restricted) return
+        val group = groupRepository.findById(grpId).orElse(null) ?: return
+        scopeProvider.require(group.location.locId, grpId)
+    }
+
     /**
      * 레인 관리(CRUD) 목록 자체의 조회 — 기본은 사용/분석 대상(둘 다 'Y')인 레인만 보여주고,
      * [showInactive]가 true일 때만 비활성·미분석 레인까지 전부 노출한다(2026-08-20 코드 리뷰
@@ -41,13 +64,14 @@ class GateDetailService(
      * 있어 비활성/미분석 레인을 목록에서 찾아 재활성화할 방법이 없었다). 그룹 미선택(grpId=null)
      * 시에는 토글 여부와 무관하게 빈 목록을 반환한다.
      */
+    @Transactional(readOnly = true)
     fun findAllForManagement(grpId: Long?, showInactive: Boolean): List<GateDetail> =
         if (grpId == null) {
             emptyList()
         } else if (showInactive) {
-            detailRepository.findByGroup_GrpIdOrderByDtlId(grpId)
+            visible(detailRepository.findByGroup_GrpIdOrderByDtlId(grpId))
         } else {
-            detailRepository.findByGroup_GrpIdAndUseYnTrueAndAnalysisYnTrueOrderByDtlId(grpId)
+            visible(detailRepository.findByGroup_GrpIdAndUseYnTrueAndAnalysisYnTrueOrderByDtlId(grpId))
         }
 
     /**
@@ -56,10 +80,14 @@ class GateDetailService(
      * 참고) `useYn=true`인 레인만 필터하고 `analysisYn`은 확인하지 않는다(2026-08-20 사용자 확인:
      * "분석=N도 포함, 사용=Y만 필터").
      */
+    @Transactional(readOnly = true)
     fun findByGroupForSchedule(grpId: Long?): List<GateDetail> =
-        if (grpId == null) emptyList() else detailRepository.findByGroup_GrpIdAndUseYnTrue(grpId)
+        if (grpId == null) emptyList() else visible(detailRepository.findByGroup_GrpIdAndUseYnTrue(grpId))
 
-    fun findByIdOrNull(dtlId: Long): GateDetail? = detailRepository.findById(dtlId).orElse(null)
+    @Transactional(readOnly = true)
+    fun findByIdOrNull(dtlId: Long): GateDetail? =
+        detailRepository.findById(dtlId).orElse(null)
+            ?.takeIf { !scopeProvider.current().restricted || visible(listOf(it)).isNotEmpty() }
 
     // form.grpId/dtlType은 컨트롤러의 @Validated(@NotNull)를 통과한 뒤에만 들어오지만,
     // Kotlin 타입 자체는 여전히 nullable(Long?/Int?)이라 여기서 한 번 더 unwrap한다.
@@ -68,6 +96,7 @@ class GateDetailService(
     fun create(form: GateDetailForm) {
         val grpId = requireNotNull(form.grpId) { "그룹을 선택하세요" }
         val dtlType = requireNotNull(form.dtlType) { "게이트 타입을 선택하세요" }
+        requireGroup(grpId)
         val group = groupRepository.findById(grpId).orElseThrow {
             NoSuchElementException("그룹을 찾을 수 없습니다: $grpId")
         }
@@ -79,7 +108,7 @@ class GateDetailService(
                 dtlLaneNo = form.dtlLaneNo,
                 dtlType = dtlType,
                 connectType = form.connectType,
-                dtlName = form.dtlName?.ifBlank { null },
+                dtlName = form.dtlName?.trim().orEmpty(),
                 useYn = form.useYn,
                 analysisYn = form.analysisYn,
             ),
@@ -90,6 +119,8 @@ class GateDetailService(
     fun update(dtlId: Long, form: GateDetailForm) {
         val grpId = requireNotNull(form.grpId) { "그룹을 선택하세요" }
         val dtlType = requireNotNull(form.dtlType) { "게이트 타입을 선택하세요" }
+        requireDetail(dtlId)
+        requireGroup(grpId)
         val detail = detailRepository.findById(dtlId).orElseThrow {
             NoSuchElementException("게이트 상세를 찾을 수 없습니다: $dtlId")
         }
@@ -104,13 +135,14 @@ class GateDetailService(
         detail.dtlLaneNo = form.dtlLaneNo
         detail.dtlType = dtlType
         detail.connectType = form.connectType
-        detail.dtlName = form.dtlName?.ifBlank { null }
+        detail.dtlName = form.dtlName?.trim().orEmpty()
         detail.useYn = form.useYn
         detail.analysisYn = form.analysisYn
     }
 
     @Transactional
     fun delete(dtlId: Long) {
+        requireDetail(dtlId)
         detailRepository.deleteById(dtlId)
     }
 }
@@ -119,12 +151,19 @@ data class GateDetailForm(
     @field:NotNull(message = "그룹을 선택하세요")
     var grpId: Long? = null,
     @field:NotBlank(message = "IP는 필수입니다")
+    @field:Pattern(
+        regexp = "^$|^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)$",
+        message = "IPv4 주소 형식이어야 합니다",
+    )
     var dtlIp: String = "",
-    @field:Min(value = 0, message = "레인 번호는 0 이상이어야 합니다")
-    var dtlLaneNo: Int = 0,
+    // 프로토콜은 레인을 1바이트(1~255)로 보낸다 — 범위 밖이면 제어·예약 전송이 통째로 실패한다.
+    @field:Min(value = 1, message = "레인 번호는 1 이상이어야 합니다")
+    @field:Max(value = 255, message = "레인 번호는 255 이하여야 합니다")
+    var dtlLaneNo: Int = 1,
     @field:NotNull(message = "게이트 타입을 선택하세요")
     var dtlType: Int? = null,
     var connectType: Int = 1,
+    @field:Size(max = 200, message = "이름은 200자 이하여야 합니다")
     var dtlName: String? = null,
     var useYn: Boolean = true,
     var analysisYn: Boolean = true,

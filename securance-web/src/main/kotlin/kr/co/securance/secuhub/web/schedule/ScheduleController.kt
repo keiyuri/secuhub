@@ -1,9 +1,12 @@
 package kr.co.securance.secuhub.web.schedule
 
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.validation.Valid
+import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.Size
 import jakarta.validation.constraints.Pattern
 import kr.co.securance.secuhub.common.util.HexCodec
 import kr.co.securance.secuhub.domain.entity.DataSend
@@ -28,6 +31,7 @@ import org.springframework.validation.BindingResult
 import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.ModelAttribute
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -50,6 +54,7 @@ class TimeZoneService(
     private val timeZoneRepository: GateTimeZoneRepository,
     private val detailRepository: GateDetailRepository,
     private val dataSendRepository: DataSendRepository,
+    private val scopeProvider: AccessScopeProvider,
 ) {
     fun findAllActive(): List<GateTimeZone> = timeZoneRepository.findByUseYnTrueOrderByTimezoneIdDesc()
 
@@ -60,6 +65,7 @@ class TimeZoneService(
      */
     @Transactional
     fun create(form: TimeZoneForm, requestedBy: String): GateTimeZone {
+        scopeProvider.requireUnrestricted()
         // 레거시는 저장 전에 SelectTimeZoneID(MAX+1)로 ID를 미리 얻어 hex 페이로드에 반영하지만,
         // 여기서는 JPA IDENTITY 채번을 그대로 쓴다 — 우선 빈 hexData로 저장해 PK를 발급받은 뒤
         // 그 PK로 hexData를 계산해 다시 채운다(같은 트랜잭션 내 update, 최종 커밋 결과는 레거시와 동일).
@@ -71,21 +77,60 @@ class TimeZoneService(
                 regUser = requestedBy,
             ),
         )
-        val timezoneId = requireNotNull(entity.timezoneId)
+        // 발급된 ID가 장비 범위를 넘으면 트랜잭션을 되돌려 행을 남기지 않는다.
+        check(requireNotNull(entity.timezoneId) <= TimeZoneCommandBuilder.MAX_TIMEZONE_ID) {
+            "타임존 ID(1~${TimeZoneCommandBuilder.MAX_TIMEZONE_ID})를 모두 써서 더 등록할 수 없습니다."
+        }
+        broadcastToAllGates(applyForm(entity, form), requestedBy)
+        return entity
+    }
 
+    /** 수정은 같은 ID의 페이로드를 다시 보내는 것으로 장비에 반영된다. */
+    @Transactional
+    fun update(timezoneId: Long, form: TimeZoneForm, requestedBy: String) {
+        scopeProvider.requireUnrestricted()
+        val entity = requireActive(timezoneId)
+        entity.timezoneName = form.timezoneName
+        entity.timezoneDesc = form.timezoneDesc
+        broadcastToAllGates(applyForm(entity, form), requestedBy)
+    }
+
+    /** 장비에서 타임존을 지우는 명령은 프로토콜에 없어, 목록과 동기화 대상에서만 뺀다. */
+    @Transactional
+    fun delete(timezoneId: Long) {
+        scopeProvider.requireUnrestricted()
+        requireActive(timezoneId).useYn = false
+    }
+
+    fun formOf(timezoneId: Long): TimeZoneForm? {
+        val tz = timeZoneRepository.findById(timezoneId).orElse(null)?.takeIf { it.useYn } ?: return null
+        return TimeZoneForm(
+            timezoneName = tz.timezoneName,
+            timezoneDesc = tz.timezoneDesc.orEmpty(),
+            slot1 = TimeZoneSlotForm.of(tz.timezoneFr1, tz.timezoneTo1, tz.timezoneDay1),
+            slot2 = TimeZoneSlotForm.of(tz.timezoneFr2, tz.timezoneTo2, tz.timezoneDay2),
+            slot3 = TimeZoneSlotForm.of(tz.timezoneFr3, tz.timezoneTo3, tz.timezoneDay3),
+            slot4 = TimeZoneSlotForm.of(tz.timezoneFr4, tz.timezoneTo4, tz.timezoneDay4),
+        )
+    }
+
+    private fun requireActive(timezoneId: Long): GateTimeZone =
+        timeZoneRepository.findById(timezoneId).orElse(null)?.takeIf { it.useYn }
+            ?: throw NoSuchElementException("타임존을 찾을 수 없습니다: $timezoneId")
+
+    /** 화면 값을 컬럼에 옮기고 장비 전송용 26바이트를 만든다. */
+    private fun applyForm(entity: GateTimeZone, form: TimeZoneForm): ByteArray {
         val slotForms = listOf(form.slot1, form.slot2, form.slot3, form.slot4)
-        val slots = slotForms.map { it.toBuilderSlot() }
-        val hexBytes = TimeZoneCommandBuilder.buildTimezoneHexData(timezoneId.toInt(), slots)
-
+        val hexBytes = TimeZoneCommandBuilder.buildTimezoneHexData(
+            requireNotNull(entity.timezoneId).toInt(),
+            slotForms.map { it.toBuilderSlot() },
+        )
         entity.timezoneHexData = HexCodec.toHex(hexBytes)
         slotForms.forEachIndexed { index, slot ->
-            // Opus 전체 리뷰 지적: "HH:mm ~ HH:mm" 형태로 합쳐서 timezone_fr*(VARCHAR(10)) 하나에
-            // 몰아넣으면 13자가 되어 strict 모드 MariaDB에서 저장 자체가 실패한다. 스키마에는
-            // 애초에 fr/to가 별도 컬럼(timezone_fr*/timezone_to*, 각 VARCHAR(10))으로 설계돼 있으므로
-            // "HH:mm"(5자)씩 나눠 그대로 사용한다 — 컬럼 폭도 지키고 엔티티 설계 의도에도 맞는다.
+            // fr/to는 컬럼이 따로라 "HH:mm"씩 나눠 저장한다.
             val from = if (slot.isBlank()) "" else "%02d:%02d".format(slot.fromHour, slot.fromMinute)
             val to = if (slot.isBlank()) "" else "%02d:%02d".format(slot.toHour, slot.toMinute)
-            val days = slot.dayLabels().joinToString(",")
+            val days = slot.dayKeys().joinToString(",")
             when (index) {
                 0 -> { entity.timezoneFr1 = from; entity.timezoneTo1 = to; entity.timezoneDay1 = days }
                 1 -> { entity.timezoneFr2 = from; entity.timezoneTo2 = to; entity.timezoneDay2 = days }
@@ -93,14 +138,13 @@ class TimeZoneService(
                 3 -> { entity.timezoneFr4 = from; entity.timezoneTo4 = to; entity.timezoneDay4 = days }
             }
         }
-
-        broadcastToAllGates(hexBytes, requestedBy)
-        return entity
+        return hexBytes
     }
 
     /** #7 "동기화" 버튼 — 등록된 모든 활성 타임존을 다시 전체 게이트에 전송한다(레거시 `pbSync`). */
     @Transactional
     fun syncAll(requestedBy: String): Int {
+        scopeProvider.requireUnrestricted()
         val list = findAllActive()
         for (tz in list) {
             broadcastToAllGates(HexCodec.fromHex(tz.timezoneHexData), requestedBy)
@@ -138,7 +182,9 @@ class TimeZoneService(
 
 data class TimeZoneForm(
     @field:NotBlank(message = "명칭을 입력하세요")
+    @field:Size(max = 100, message = "명칭은 100자 이하여야 합니다")
     var timezoneName: String = "",
+    @field:Size(max = 200, message = "설명은 200자 이하여야 합니다")
     var timezoneDesc: String = "",
     // @field:Valid — 중첩 폼(슬롯)의 제약을 실제로 검증하려면 캐스케이드 애너테이션이 필요하다.
     // 이게 없으면 TimeZoneSlotForm의 @Min/@Max는 바인딩 단계에서 전혀 평가되지 않고, 범위를
@@ -153,7 +199,14 @@ data class TimeZoneForm(
     var slot3: TimeZoneSlotForm = TimeZoneSlotForm(),
     @field:Valid
     var slot4: TimeZoneSlotForm = TimeZoneSlotForm(),
-)
+) {
+    @get:AssertTrue(message = "사용하는 구간은 요일을 고르고 시작 시각이 종료 시각보다 빨라야 하며, 1개 이상 필요합니다")
+    val validSlots: Boolean
+        get() {
+            val slots = listOf(slot1, slot2, slot3, slot4)
+            return slots.any { !it.isBlank() } && slots.all { it.isUnusedOrComplete() }
+        }
+}
 
 /**
  * 타임존 슬롯 1개 입력 — 값을 전혀 입력하지 않으면(모두 0/미체크) "미사용 슬롯"으로 취급한다.
@@ -179,17 +232,29 @@ data class TimeZoneSlotForm(
     var thursday: Boolean = false,
     var friday: Boolean = false,
     var saturday: Boolean = false,
+    var holiday1: Boolean = false,
+    var holiday2: Boolean = false,
 ) {
-    fun isBlank(): Boolean = dayLabels().isEmpty()
+    fun isBlank(): Boolean = dayKeys().isEmpty()
 
-    fun dayLabels(): List<String> = buildList {
-        if (sunday) add("일")
-        if (monday) add("월")
-        if (tuesday) add("화")
-        if (wednesday) add("수")
-        if (thursday) add("목")
-        if (friday) add("금")
-        if (saturday) add("토")
+    fun isUnusedOrComplete(): Boolean =
+        if (isBlank()) {
+            fromHour == 0 && fromMinute == 0 && toHour == 0 && toMinute == 0
+        } else {
+            fromHour * 60 + fromMinute < toHour * 60 + toMinute
+        }
+
+    /** `timezone_day*`에 저장하는 키. 원본 클라이언트가 같은 DB를 읽으므로 그 표기를 따른다. */
+    fun dayKeys(): List<String> = buildList {
+        if (sunday) add("sunday")
+        if (monday) add("monday")
+        if (tuesday) add("tuesday")
+        if (wednesday) add("wednesday")
+        if (thursday) add("thursday")
+        if (friday) add("friday")
+        if (saturday) add("saturday")
+        if (holiday1) add("user1")
+        if (holiday2) add("user2")
     }
 
     fun toBuilderSlot(): TimeZoneCommandBuilder.Slot = TimeZoneCommandBuilder.Slot(
@@ -200,8 +265,33 @@ data class TimeZoneSlotForm(
         days = TimeZoneCommandBuilder.DaySelection(
             sunday = sunday, monday = monday, tuesday = tuesday, wednesday = wednesday,
             thursday = thursday, friday = friday, saturday = saturday,
+            user1 = holiday1, user2 = holiday2,
         ),
     )
+
+    companion object {
+        /** 저장된 컬럼에서 화면 값을 되살린다. 이전에 한글 요일로 저장된 행도 읽는다. */
+        fun of(from: String?, to: String?, days: String?): TimeZoneSlotForm {
+            val keys = days.orEmpty().split(',').map { it.trim().lowercase() }.toSet()
+            fun has(english: String, korean: String) = english in keys || korean in keys
+            fun part(time: String?, index: Int) = time?.split(':')?.getOrNull(index)?.toIntOrNull() ?: 0
+            return TimeZoneSlotForm(
+                fromHour = part(from, 0),
+                fromMinute = part(from, 1),
+                toHour = part(to, 0),
+                toMinute = part(to, 1),
+                sunday = has("sunday", "일"),
+                monday = has("monday", "월"),
+                tuesday = has("tuesday", "화"),
+                wednesday = has("wednesday", "수"),
+                thursday = has("thursday", "목"),
+                friday = has("friday", "금"),
+                saturday = has("saturday", "토"),
+                holiday1 = "user1" in keys,
+                holiday2 = "user2" in keys,
+            )
+        }
+    }
 }
 
 /**
@@ -221,6 +311,7 @@ data class TimeZoneSlotForm(
 class ScheduleApplyService(
     private val detailRepository: GateDetailRepository,
     private val dataSendRepository: DataSendRepository,
+    private val scopeProvider: AccessScopeProvider,
 ) {
     /**
      * 예약 모드 명령은 `analysisYn`(분석/제어 대상) 여부와 무관하게 적용 대상이다 — 레거시
@@ -235,7 +326,15 @@ class ScheduleApplyService(
      * 명령이 나갈 수 있었다(2026-08-20 Codex 적대적 리뷰 지적 — 상위 계층 비활성화 우회 경로,
      * GateResetController.filterByGroupMembership과 동일한 문제).
      */
+    @Transactional(readOnly = true)
     fun targets(locId: Long?, grpId: Long?, dtlId: Long?): List<GateDetail> {
+        val scope = scopeProvider.current()
+        val found = findTargets(locId, grpId, dtlId)
+        if (!scope.restricted) return found
+        return found.filter { scope.allows(it.location.locId, it.group.grpId) }
+    }
+
+    private fun findTargets(locId: Long?, grpId: Long?, dtlId: Long?): List<GateDetail> {
         if (dtlId != null) {
             val detail = detailRepository.findByIdAndUseYnTrueWithActiveParents(dtlId) ?: return emptyList()
             return listOf(detail)
@@ -341,6 +440,7 @@ class ScheduleController(
     private val groupService: GateGroupService,
     private val detailService: GateDetailService,
     private val menuProvider: MenuProvider,
+    private val fireGuard: kr.co.securance.secuhub.web.gate.FireCommandGuard,
 ) {
     @GetMapping
     fun index(
@@ -348,26 +448,36 @@ class ScheduleController(
         @RequestParam(required = false) grpId: Long?,
         @RequestParam(required = false) dtlId: Long?,
         model: Model,
+        @RequestParam(required = false) editId: Long? = null,
     ): String {
         model.addAttribute("menu", menuProvider.menu())
         model.addAttribute("pageTitle", "스케줄/타임존 관리")
         model.addAttribute("timezones", timeZoneService.findAllActive())
-        model.addAttribute("timezoneForm", TimeZoneForm())
+        val editing = editId?.let { timeZoneService.formOf(it) }
+        model.addAttribute("editingId", editId.takeIf { editing != null })
+        model.addAttribute("timezoneForm", editing ?: TimeZoneForm())
 
         // 관리(CRUD) 목록 화면이 아니므로 '사용=Y' 대상만 노출한다(2026-08-20 "예외 없이 전체 목록
         // 조회에 적용" 지시). 단, 레인 콤보(detailsForGrp)는 예약 명령이 analysisYn과 무관하게
         // 적용되므로 '분석' 컬럼은 확인하지 않는다(2026-08-20 사용자 확인: "분석=N도 포함, 사용=Y만
         // 필터" — GateDetailService.findByGroupForSchedule 참고).
         model.addAttribute("allLocations", locationService.findAllActive())
-        model.addAttribute("groupsForLoc", locId?.let { groupService.findAllActiveByLocation(it) } ?: emptyList<Any>())
-        model.addAttribute("detailsForGrp", grpId?.let { detailService.findByGroupForSchedule(it) } ?: emptyList<Any>())
+        // 위치를 바꿔도 GET에는 이전 그룹/게이트 값이 남는다 — 화면은 "전체"인데 옛 대상으로 전송되지 않도록 버린다.
+        val groups = locId?.let { groupService.findAllActiveByLocation(it) } ?: emptyList()
+        val selectedGrpId = grpId?.takeIf { id -> groups.any { it.grpId == id } }
+        val details = selectedGrpId?.let { detailService.findByGroupForSchedule(it) } ?: emptyList()
+        val selectedDtlId = dtlId?.takeIf { id -> details.any { it.dtlId == id } }
+
+        model.addAttribute("groupsForLoc", groups)
+        model.addAttribute("detailsForGrp", details)
         model.addAttribute("selectedLocId", locId)
-        model.addAttribute("selectedGrpId", grpId)
-        model.addAttribute("selectedDtlId", dtlId)
-        model.addAttribute(
-            "applyForm",
-            ScheduleApplyForm(locId = locId, grpId = grpId, dtlId = dtlId),
-        )
+        model.addAttribute("selectedGrpId", selectedGrpId)
+        model.addAttribute("selectedDtlId", selectedDtlId)
+        // 화재 확인으로 되돌아온 경우에는 선택했던 모드가 flash로 넘어온다 — 덮어쓰면 확인 후
+        // 재전송 때 기본 모드가 전송된다.
+        if (!model.containsAttribute("applyForm")) {
+            model.addAttribute("applyForm", ScheduleApplyForm(locId = locId, grpId = selectedGrpId, dtlId = selectedDtlId))
+        }
         return "schedule/index"
     }
 
@@ -378,13 +488,44 @@ class ScheduleController(
         redirectAttributes: RedirectAttributes,
     ): String {
         if (binding.hasErrors()) {
-            redirectAttributes.addFlashAttribute("errorMessage", "타임존 명칭을 입력하세요.")
+            redirectAttributes.addFlashAttribute("errorMessage", firstError(binding))
             return "redirect:/schedule"
         }
-        timeZoneService.create(form, currentUsername())
+        try {
+            timeZoneService.create(form, currentUsername())
+        } catch (ex: IllegalStateException) {
+            redirectAttributes.addFlashAttribute("errorMessage", ex.message)
+            return "redirect:/schedule"
+        }
         redirectAttributes.addFlashAttribute("message", "타임존이 등록되었고, 전체 게이트에 시간 동기화 명령을 전송했습니다.")
         return "redirect:/schedule"
     }
+
+    @PostMapping("/timezones/{timezoneId}")
+    fun updateTimezone(
+        @PathVariable timezoneId: Long,
+        @Validated @ModelAttribute("timezoneForm") form: TimeZoneForm,
+        binding: BindingResult,
+        redirectAttributes: RedirectAttributes,
+    ): String {
+        if (binding.hasErrors()) {
+            redirectAttributes.addFlashAttribute("errorMessage", firstError(binding))
+            return "redirect:/schedule?editId=$timezoneId"
+        }
+        timeZoneService.update(timezoneId, form, currentUsername())
+        redirectAttributes.addFlashAttribute("message", "타임존을 수정하고 전체 게이트에 다시 전송했습니다.")
+        return "redirect:/schedule"
+    }
+
+    @PostMapping("/timezones/{timezoneId}/delete")
+    fun deleteTimezone(@PathVariable timezoneId: Long, redirectAttributes: RedirectAttributes): String {
+        timeZoneService.delete(timezoneId)
+        redirectAttributes.addFlashAttribute("message", "타임존을 삭제했습니다. 장비에 이미 저장된 값은 바뀌지 않습니다.")
+        return "redirect:/schedule"
+    }
+
+    private fun firstError(binding: BindingResult): String =
+        binding.allErrors.firstOrNull()?.defaultMessage ?: "입력값을 확인하세요."
 
     @PostMapping("/timezones/sync")
     fun syncTimezones(redirectAttributes: RedirectAttributes): String {
@@ -398,9 +539,14 @@ class ScheduleController(
         @Validated @ModelAttribute("applyForm") form: ScheduleApplyForm,
         binding: BindingResult,
         redirectAttributes: RedirectAttributes,
+        @RequestParam(defaultValue = "false") confirmFire: Boolean = false,
     ): String {
         if (binding.hasErrors()) {
             redirectAttributes.addFlashAttribute("errorMessage", "허용되지 않은 모드 값입니다.")
+            return redirectTo(form.locId, form.grpId, form.dtlId)
+        }
+        if (!confirmFire && blockedByFire(form.userMode + form.secuMode, form, redirectAttributes)) {
+            redirectAttributes.addFlashAttribute("applyForm", form)
             return redirectTo(form.locId, form.grpId, form.dtlId)
         }
         val count = scheduleApplyService.applyMode(form, currentUsername())
@@ -415,13 +561,24 @@ class ScheduleController(
     fun reset(
         @ModelAttribute("applyForm") form: ScheduleApplyForm,
         redirectAttributes: RedirectAttributes,
+        @RequestParam(defaultValue = "false") confirmFire: Boolean = false,
     ): String {
+        if (!confirmFire && blockedByFire("NANA", form, redirectAttributes)) {
+            return redirectTo(form.locId, form.grpId, form.dtlId)
+        }
         val count = scheduleApplyService.resetMode(form.locId, form.grpId, form.dtlId, currentUsername())
         redirectAttributes.addFlashAttribute(
             "message",
             if (count > 0) "게이트 ${count}대의 예약 모드를 해제했습니다." else "대상 게이트가 없습니다(위치를 선택하세요).",
         )
         return redirectTo(form.locId, form.grpId, form.dtlId)
+    }
+
+    private fun blockedByFire(code: String, form: ScheduleApplyForm, redirectAttributes: RedirectAttributes): Boolean {
+        val targets = scheduleApplyService.targets(form.locId, form.grpId, form.dtlId).map { it.dtlIp to it.dtlLaneNo }
+        val warning = fireGuard.warning(code, targets) ?: return false
+        redirectAttributes.addFlashAttribute("fireWarning", warning)
+        return true
     }
 
     private fun redirectTo(locId: Long?, grpId: Long?, dtlId: Long?): String {

@@ -1,5 +1,8 @@
 package kr.co.securance.secuhub.web.admin
 
+import org.springframework.security.access.AccessDeniedException
+import kr.co.securance.secuhub.web.security.AccessScope
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
@@ -9,6 +12,8 @@ import kr.co.securance.secuhub.web.menu.MenuProvider
 import org.slf4j.LoggerFactory
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.security.core.session.SessionRegistry
+import org.springframework.security.core.userdetails.UserDetails
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Controller
 import org.springframework.stereotype.Service
@@ -34,20 +39,37 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes
 class UserManagementService(
     private val userRepository: AppUserRepository,
     private val passwordEncoder: PasswordEncoder,
+    private val scopeProvider: AccessScopeProvider,
+    private val sessionRegistry: SessionRegistry,
+    private val scopeOptions: ScopeOptionProvider,
 ) {
+    private companion object {
+        /** `tb_users.auth_loc`/`auth_grp`의 길이. */
+        const val AUTH_COLUMN_LENGTH = 50
+    }
+
     /**
      * 사용자 관리(CRUD) 목록 — 기본은 '사용=Y'인 계정만 노출하고, [showInactive]가 true일 때만
      * 비활성 계정까지 전부 보여준다(2026-08-20 지시: 관리 화면도 기본은 사용=Y만, 비활성 항목은
      * 별도 보기 기능으로). 비활성 계정을 재활성화하려면 먼저 이 토글로 찾아야 한다.
      */
     fun findAll(showInactive: Boolean = false): List<AppUser> =
-        if (showInactive) {
-            userRepository.findAll(org.springframework.data.domain.Sort.by("userId"))
-        } else {
-            userRepository.findByUseYnTrueOrderByUserId()
-        }
+        visible(
+            if (showInactive) {
+                userRepository.findAll(org.springframework.data.domain.Sort.by("userId"))
+            } else {
+                userRepository.findByUseYnTrueOrderByUserId()
+            },
+        )
 
-    fun findByIdOrNull(userId: String): AppUser? = userRepository.findById(userId).orElse(null)
+    fun findByIdOrNull(userId: String): AppUser? =
+        userRepository.findById(userId).orElse(null)?.takeIf { visible(listOf(it)).isNotEmpty() }
+
+    /** 범위가 제한된 관리자에게는 변경할 수 있는(자기 범위 안의) 계정만 보여준다. */
+    private fun visible(users: List<AppUser>): List<AppUser> {
+        val editor = scopeProvider.current()
+        return users.filter { editor.covers(AccessScope.of(it.authLoc, it.authGrp)) }
+    }
 
     /**
      * 레거시 평문 비밀번호가 아직 BCrypt로 승격되지 않은 계정 수(2026-09-03 코드 리뷰 지적).
@@ -56,11 +78,58 @@ class UserManagementService(
      * 않는(휴면) 계정은 평문 상태로 무기한 남을 수 있다. 관리 화면에 노출해 운영자가 인지하고
      * 필요 시 비밀번호를 직접 재설정하도록 안내한다(강제 재설정 배치는 별도 결정 필요라 범위 밖).
      */
-    fun legacyPlaintextCount(): Long = userRepository.findAll().count { passwordEncoder.upgradeEncoding(it.passwordHash) }.toLong()
+    fun legacyPlaintextCount(): Long = visible(userRepository.findAll()).count { passwordEncoder.upgradeEncoding(it.passwordHash) }.toLong()
+
+    /**
+     * 화면에서 고른 위치·그룹. 고르지 않은 축은 편집자의 범위를 따른다(제한 없는 편집자면 `ALL`).
+     * 편집자 범위를 넘는 선택은 거부한다.
+     */
+    private fun requestedScope(form: UserForm): Pair<String, String> {
+        val editor = scopeProvider.current()
+        val scope = AccessScope(
+            form.authLocIds.toSet().ifEmpty { editor.locIds },
+            form.authGrpIds.toSet().ifEmpty { editor.grpIds },
+        )
+        if (!editor.covers(scope)) {
+            throw AccessDeniedException("본인의 위치·그룹 권한 범위를 벗어나는 권한은 줄 수 없습니다.")
+        }
+        return toColumn(scope.locIds) to toColumn(scope.grpIds)
+    }
+
+    /**
+     * 삭제된 위치·그룹만 가진 계정은 선택지에 아무것도 없어 빈 선택이 제출된다 — 그대로 저장하면
+     * `ALL`로 넓어지므로 기존 값을 유지한다.
+     */
+    private fun keepDeletedScope(user: AppUser, form: UserForm): UserForm {
+        val current = AccessScope.of(user.authLoc, user.authGrp)
+        val options = scopeOptions.options()
+        fun kept(selected: List<Long>, existing: Set<Long>?, available: List<ScopeOption>): List<Long> =
+            if (selected.isEmpty() && existing != null && available.none { it.id in existing }) existing.toList() else selected
+        return form.copy(
+            authLocIds = kept(form.authLocIds, current.locIds, options.locations),
+            authGrpIds = kept(form.authGrpIds, current.grpIds, options.groups),
+        )
+    }
+
+    private fun toColumn(ids: Set<Long>?): String {
+        val value = ids?.sorted()?.joinToString(",") ?: "ALL"
+        require(value.length <= AUTH_COLUMN_LENGTH) {
+            "선택한 위치·그룹이 너무 많아 저장할 수 없습니다. 수를 줄이거나 선택을 모두 해제(전체)해 주세요."
+        }
+        return value
+    }
+
+    // 상위 범위 계정의 비밀번호를 바꿔 탈취하는 것을 막는다.
+    private fun requireCovered(target: AppUser) {
+        if (!scopeProvider.current().covers(AccessScope.of(target.authLoc, target.authGrp))) {
+            throw AccessDeniedException("본인의 위치·그룹 권한 범위를 벗어나는 계정은 변경할 수 없습니다.")
+        }
+    }
 
     @Transactional
     fun create(form: UserForm) {
         require(!userRepository.existsById(form.userId)) { "이미 존재하는 아이디입니다: ${form.userId}" }
+        val (authLoc, authGrp) = requestedScope(form)
         userRepository.save(
             AppUser(
                 userId = form.userId,
@@ -70,15 +139,35 @@ class UserManagementService(
                 authView = form.authView,
                 authControl = form.authControl,
                 authAdmin = form.authAdmin,
+                authLoc = authLoc,
+                authGrp = authGrp,
             ),
         )
     }
 
     @Transactional
-    fun update(userId: String, form: UserForm) {
+    fun update(userId: String, form: UserForm, currentUserId: String? = null) {
+        // 자기 계정을 끄거나 관리 권한을 빼면 화면으로는 복구할 수 없다.
+        require(!userId.equals(currentUserId, ignoreCase = true) || (form.useYn && form.authAdmin)) {
+            "로그인 중인 계정의 사용 여부와 관리 권한은 해제할 수 없습니다."
+        }
         val user = userRepository.findById(userId).orElseThrow {
             NoSuchElementException("사용자를 찾을 수 없습니다: $userId")
         }
+        requireCovered(user)
+        val (authLoc, authGrp) = requestedScope(keepDeletedScope(user, form))
+        // 권한은 로그인 때 세션에 고정되므로, 바뀌면 기존 세션을 끊어야 반영된다. 본인 세션은 남긴다.
+        val revoked = !userId.equals(currentUserId, ignoreCase = true) && (
+            user.useYn != form.useYn || user.authView != form.authView || user.authControl != form.authControl ||
+                user.authAdmin != form.authAdmin || form.password.isNotBlank()
+            )
+        // 자기 범위를 좁히면 되돌릴 수 없다.
+        require(
+            !userId.equals(currentUserId, ignoreCase = true) ||
+                AccessScope.of(authLoc, authGrp) == AccessScope.of(user.authLoc, user.authGrp),
+        ) { "로그인 중인 계정의 위치·그룹 권한은 바꿀 수 없습니다." }
+        user.authLoc = authLoc
+        user.authGrp = authGrp
         user.userName = form.userName
         user.useYn = form.useYn
         user.authView = form.authView
@@ -89,12 +178,22 @@ class UserManagementService(
         if (form.password.isNotBlank()) {
             user.passwordHash = requireNotNull(passwordEncoder.encode(form.password))
         }
+        if (revoked) expireSessions(userId)
     }
 
     @Transactional
     fun delete(userId: String, currentUserId: String?) {
-        require(userId != currentUserId) { "로그인 중인 계정은 삭제할 수 없습니다." }
+        userRepository.findById(userId).ifPresent(::requireCovered)
+        require(!userId.equals(currentUserId, ignoreCase = true)) { "로그인 중인 계정은 삭제할 수 없습니다." }
         userRepository.deleteById(userId)
+        expireSessions(userId)
+    }
+
+    private fun expireSessions(userId: String) {
+        sessionRegistry.allPrincipals
+            .filter { (it as? UserDetails)?.username.equals(userId, ignoreCase = true) }
+            .flatMap { sessionRegistry.getAllSessions(it, false) }
+            .forEach { it.expireNow() }
     }
 }
 
@@ -123,6 +222,9 @@ data class UserForm(
     var authView: Boolean = true,
     var authControl: Boolean = false,
     var authAdmin: Boolean = false,
+    /** 비우면 제한 없음(`ALL`). */
+    var authLocIds: List<Long> = emptyList(),
+    var authGrpIds: List<Long> = emptyList(),
 )
 
 @Controller
@@ -130,6 +232,7 @@ data class UserForm(
 class UserController(
     private val userManagementService: UserManagementService,
     private val menuProvider: MenuProvider,
+    private val scopeOptionProvider: ScopeOptionProvider,
 ) {
     private val logger = LoggerFactory.getLogger(UserController::class.java)
 
@@ -158,6 +261,8 @@ class UserController(
                 authView = user.authView,
                 authControl = user.authControl,
                 authAdmin = user.authAdmin,
+                authLocIds = AccessScope.of(user.authLoc, user.authGrp).locIds?.sorted().orEmpty(),
+                authGrpIds = AccessScope.of(user.authLoc, user.authGrp).grpIds?.sorted().orEmpty(),
             ),
         )
         return "admin/users"
@@ -208,8 +313,12 @@ class UserController(
             model.addAttribute("editingId", userId)
             return "admin/users"
         }
-        userManagementService.update(userId, form)
-        redirectAttributes.addFlashAttribute("message", "사용자 정보가 수정되었습니다.")
+        try {
+            userManagementService.update(userId, form, SecurityContextHolder.getContext().authentication?.name)
+            redirectAttributes.addFlashAttribute("message", "사용자 정보가 수정되었습니다.")
+        } catch (ex: IllegalArgumentException) {
+            redirectAttributes.addFlashAttribute("error", ex.message)
+        }
         return "redirect:/admin/users?showInactive=$showInactive"
     }
 
@@ -241,6 +350,7 @@ class UserController(
         model.addAttribute("pageTitle", "사용자 관리")
         model.addAttribute("users", userManagementService.findAll(showInactive))
         model.addAttribute("showInactive", showInactive)
+        model.addAttribute("scopeOptions", scopeOptionProvider.options())
         model.addAttribute("legacyPlaintextCount", userManagementService.legacyPlaintextCount())
     }
 }

@@ -29,6 +29,30 @@ import java.time.LocalDateTime
 interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Long>, JpaSpecificationExecutor<DataReceiveAnalysis> {
 
     /**
+     * 실장비는 정상 상태에도 `err_type = 3`을 보내므로 장애 설명이 있는 행만 센다.
+     * 화재는 `has_error_event` 생성 컬럼에 포함되지 않아 따로 조건을 둔다.
+     */
+    @Query(
+        """
+        SELECT a.grpId, COUNT(a) FROM DataReceiveAnalysis a
+         WHERE a.grpId IN :grpIds AND a.errType = 3 AND a.resolveYn = 'N'
+           AND a.analDate >= :fromDate
+           AND (a.hasErrorEvent = true OR TRIM(a.descGateStatus07) <> '')
+         GROUP BY a.grpId
+        """,
+    )
+    fun countOpenFaultsByGroup(@Param("grpIds") grpIds: Collection<Long>, @Param("fromDate") fromDate: String): List<Array<Any>>
+
+    /** 같은 장애의 행을 다시 만들지 않으려고 그 레인의 오늘 미해결 장애를 최신순으로 읽는다. */
+    fun findTop20ByDtlIpAndDtlLaneNoAndErrTypeAndResolveYnAndAnalDateStartingWithOrderByAnalIdDesc(
+        dtlIp: String,
+        dtlLaneNo: Int,
+        errType: Int,
+        resolveYn: String,
+        analDatePrefix: String,
+    ): List<DataReceiveAnalysis>
+
+    /**
      * `resolveYn = 'N'`(미해결) 조건 포함(적대적 리뷰 지적) — 이 조건이 없으면 운영자가 오류를
      * 해결 처리(`resolve_yn='Y'`)해도 대시보드의 "미해결 오류" 위젯에서 사라지지 않고 5일 윈도우 내내
      * 계속 누적되어 표시된다. 인덱스는 [V2__fix_dashboard_query_indexes.sql]도 함께 확인할 것.
@@ -141,6 +165,17 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         @Param("resolvedBy") resolvedBy: String,
         @Param("resolvedAt") resolvedAt: LocalDateTime,
     ): Int
+
+    /** 해제되지 않은 화재가 있는 레인. 각 원소는 `[dtl_ip, dtl_lane_no]`다. */
+    @Query(
+        """
+        SELECT DISTINCT a.dtlIp, a.dtlLaneNo FROM DataReceiveAnalysis a
+         WHERE a.errType = 3 AND a.resolveYn = 'N'
+           AND a.analDate >= :fromDate
+           AND TRIM(a.descGateStatus07) <> ''
+        """,
+    )
+    fun findBurningLanes(@Param("fromDate") fromDate: String): List<Array<Any>>
 
     /** 화재 경보 해제(레거시 트리거의 "화재 경보 복구" 분기 — `desc_gate_status07`). */
     @Modifying(clearAutomatically = true, flushAutomatically = true)

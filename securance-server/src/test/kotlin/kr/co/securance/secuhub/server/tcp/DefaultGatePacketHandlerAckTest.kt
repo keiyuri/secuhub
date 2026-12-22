@@ -275,4 +275,150 @@ class DefaultGatePacketHandlerAckTest {
         assertTrue(registry.sentPackets.isEmpty(), "ACK에 다시 ACK를 보내면 무한 왕복이 된다")
         state.actor.close()
     }
+
+    private fun resultAck(objectCode: Byte, result: Byte): ByteArray = SpeedGatePacketCodec.buildPacket(
+        address = SpeedGatePacketCodec.ZERO_ADDRESS,
+        command1 = SpeedGateProtocolConstants.Command1.SEND_ACK,
+        command2 = SpeedGateProtocolConstants.Command2.WRITE,
+        objectCode = objectCode,
+        dataInfoLength = 0,
+        dataCount = 1,
+        dataLength = 1,
+        payload = byteArrayOf(result),
+    )
+
+    @Test
+    fun `실패와 재전송 ACK는 명령을 확정하지 않는다`() = runBlocking {
+        val dispatcher = RecordingDispatcher()
+        val handler = DefaultGatePacketHandler(RecordingRegistry(), CountingPersister(), dispatcher, mock(GateLogService::class.java), mock(OprStatusPersister::class.java))
+        val state = newState()
+        val setting = SpeedGateProtocolConstants.ObjectCode.GATE_SETTING
+
+        handler.handle(state, decoded(resultAck(setting, SpeedGateProtocolConstants.AckResult.FAIL)))
+        handler.handle(state, decoded(resultAck(setting, SpeedGateProtocolConstants.AckResult.RESEND)))
+        assertTrue(dispatcher.ackedLanes.isEmpty())
+
+        handler.handle(state, decoded(resultAck(setting, SpeedGateProtocolConstants.AckResult.SUCCESS)))
+        assertEquals(listOf("192.168.0.10" to 1), dispatcher.ackedLanes)
+        state.actor.close()
+    }
+
+    @Test
+    fun `모터 명령 ACK는 보낸 레인으로 확정하고 다른 레인의 0x4C 기록은 남긴다`() = runBlocking {
+        val dispatcher = RecordingDispatcher()
+        val handler = DefaultGatePacketHandler(RecordingRegistry(), CountingPersister(), dispatcher, mock(GateLogService::class.java), mock(OprStatusPersister::class.java))
+        val state = newState()
+        state.recordSentLane(1, SpeedGateProtocolConstants.ObjectCode.GATE_MOTOR)
+        state.recordSentLane(2)
+
+        handler.handle(state, decoded(resultAck(SpeedGateProtocolConstants.ObjectCode.GATE_SETTING, SpeedGateProtocolConstants.AckResult.SUCCESS)))
+        handler.handle(state, decoded(resultAck(SpeedGateProtocolConstants.ObjectCode.GATE_MOTOR, SpeedGateProtocolConstants.AckResult.SUCCESS)))
+
+        assertEquals(listOf("192.168.0.10" to 2, "192.168.0.10" to 1), dispatcher.ackedLanes)
+        state.actor.close()
+    }
+
+    @Test
+    fun `로그가 실린 패킷은 로그가 저장된 뒤에 ACK를 보낸다`() = runBlocking {
+        val stored = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val registry = RecordingRegistry()
+        val handler = DefaultGatePacketHandler(registry, CountingPersister(), RecordingDispatcher(), mock(GateLogService::class.java) { stored }, mock(OprStatusPersister::class.java))
+        val state = newState()
+
+        handler.handle(state, decoded(logPacket()))
+        assertTrue(registry.sentPackets.isEmpty(), "저장 전에는 ACK를 보내지 않는다")
+
+        stored.complete(Unit)
+        assertEquals(1, registry.sentPackets.size)
+        state.actor.close()
+    }
+
+    @Test
+    fun `로그를 어디에도 남기지 못하면 ACK를 보내지 않는다`() = runBlocking {
+        val stored = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val registry = RecordingRegistry()
+        val handler = DefaultGatePacketHandler(registry, CountingPersister(), RecordingDispatcher(), mock(GateLogService::class.java) { stored }, mock(OprStatusPersister::class.java))
+        val state = newState()
+
+        handler.handle(state, decoded(logPacket()))
+        stored.completeExceptionally(java.io.IOException("disk full"))
+
+        assertTrue(registry.sentPackets.isEmpty())
+        state.actor.close()
+    }
+
+    private fun logPacket(): ByteArray = SpeedGatePacketCodec.buildPacket(
+        address = SpeedGatePacketCodec.ZERO_ADDRESS,
+        command1 = SpeedGateProtocolConstants.Command1.SEND_DATA,
+        command2 = SpeedGateProtocolConstants.Command2.READ,
+        objectCode = SpeedGateProtocolConstants.ObjectCode.GATE_LOG,
+        dataInfoLength = 0,
+        dataCount = 1,
+        dataLength = SpeedGateProtocolConstants.LOG_ENTRY_LENGTH,
+        payload = ByteArray(SpeedGateProtocolConstants.LOG_ENTRY_LENGTH),
+    )
+
+    @Test
+    fun `ACK 대기 시간을 넘긴 전송 기록은 버린다`() {
+        val state = newState()
+        state.recordSentLane(1, nowNanos = 0L)
+
+        assertEquals(null, state.pollSentLane(nowNanos = 11_000_000_000L))
+        state.actor.close()
+    }
+
+    @Test
+    fun `두 레인에 보낸 명령은 ACK가 모두 모여야 확정한다`() {
+        val state = ackState()
+        state.recordSentLane(1, nowNanos = 0L)
+        state.recordSentLane(2, nowNanos = 0L)
+        val code = SpeedGateProtocolConstants.ObjectCode.GATE_SETTING
+
+        val first = requireNotNull(state.pollSentLane(nowNanos = 1L))
+        assertEquals(emptyList<Int>(), state.settleAck(code, first, rejected = false, nowNanos = 1L))
+        val second = requireNotNull(state.pollSentLane(nowNanos = 2L))
+        assertEquals(listOf(1, 2), state.settleAck(code, second, rejected = false, nowNanos = 2L))
+    }
+
+    @Test
+    fun `ACK 하나가 유실되면 어느 레인인지 알 수 없으므로 아무것도 확정하지 않는다`() {
+        val state = ackState()
+        val code = SpeedGateProtocolConstants.ObjectCode.GATE_SETTING
+        state.recordSentLane(1, nowNanos = 0L)
+        state.recordSentLane(2, nowNanos = 0L)
+        // 레인 2의 ACK만 도착했지만 순서상 레인 1로 보인다.
+        val only = requireNotNull(state.pollSentLane(nowNanos = 1L))
+        assertEquals(emptyList<Int>(), state.settleAck(code, only, rejected = false, nowNanos = 1L))
+
+        // 대기 시간이 지난 뒤의 재전송은 보류분과 섞이지 않는다.
+        state.recordSentLane(1, nowNanos = 11_000_000_000L)
+        val retried = requireNotNull(state.pollSentLane(nowNanos = 11_000_000_001L))
+        assertEquals(1, retried)
+        assertEquals(listOf(1), state.settleAck(code, retried, rejected = false, nowNanos = 11_000_000_001L))
+    }
+
+    @Test
+    fun `거부한 ACK의 레인은 빼고 확정한다`() {
+        val state = ackState()
+        val code = SpeedGateProtocolConstants.ObjectCode.GATE_SETTING
+        state.recordSentLane(1, nowNanos = 0L)
+        state.recordSentLane(2, nowNanos = 0L)
+
+        val first = requireNotNull(state.pollSentLane(nowNanos = 1L))
+        state.settleAck(code, first, rejected = true, nowNanos = 1L)
+        val second = requireNotNull(state.pollSentLane(nowNanos = 2L))
+
+        assertEquals(listOf(2), state.settleAck(code, second, rejected = false, nowNanos = 2L))
+    }
+
+    private fun ackState() = GateConnectionState(
+        dtlIp = "192.168.0.10",
+        gateTypeCode = 1,
+        codec = kr.co.securance.secuhub.protocol.SpeedFlapGateProtocolCodec(),
+        connection = org.mockito.Mockito.mock(reactor.netty.Connection::class.java),
+        outbound = org.mockito.Mockito.mock(reactor.netty.NettyOutbound::class.java),
+        actor = kr.co.securance.secuhub.server.connection.GateConnectionActor(
+            "192.168.0.10", kotlinx.coroutines.Dispatchers.Default, queueCapacity = 10,
+        ),
+    )
 }

@@ -1,12 +1,14 @@
 package kr.co.securance.secuhub.web.realtime
 
 import org.slf4j.LoggerFactory
+import org.springframework.security.core.session.SessionRegistry
 import org.springframework.stereotype.Component
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.TextMessage
 import org.springframework.web.socket.WebSocketSession
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator
 import org.springframework.web.socket.handler.TextWebSocketHandler
+import org.springframework.web.socket.server.support.HttpSessionHandshakeInterceptor
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -28,7 +30,9 @@ import java.util.concurrent.ConcurrentHashMap
  * 클라이언트 하나가 브로드캐스트 스레드를 무한정 붙잡는 것도 함께 막는다).
  */
 @Component
-class DashboardWebSocketHandler : TextWebSocketHandler() {
+class DashboardWebSocketHandler(
+    private val sessionRegistry: SessionRegistry,
+) : TextWebSocketHandler() {
     private val log = LoggerFactory.getLogger(javaClass)
     private val sessions = ConcurrentHashMap.newKeySet<WebSocketSession>()
 
@@ -45,16 +49,48 @@ class DashboardWebSocketHandler : TextWebSocketHandler() {
     }
 
     /** 현재 연결된 세션이 하나도 없는지 — [DashboardPushService]가 구독자 없을 때 DB 폴링을 건너뛰는 데 쓴다. */
-    fun hasSessions(): Boolean = sessions.isNotEmpty()
+    fun hasSessions(): Boolean {
+        closeRevoked()
+        return sessions.isNotEmpty()
+    }
 
-    /** 세션이 끊겼는데도 남아있던 경우를 대비해, 전송 실패 시 그 세션은 제거한다. */
-    fun broadcast(json: String) {
+    /** 연결된 세션의 사용자 ID 목록. 로그인 없이 붙은 세션은 null. */
+    fun connectedUsers(): Set<String?> = sessions.mapTo(HashSet()) { it.principal?.name }
+
+    /** [userId]의 세션에만 보낸다 — 권한 범위가 사용자마다 다를 때 쓴다. */
+    fun sendToUser(userId: String?, json: String) = send(json) { it.principal?.name == userId }
+
+    /**
+     * 권한을 확인한 [userIds]의 세션에만 보낸다. 확인 뒤에 접속한 사용자가 범위를 거치지 않은 내용을 받지 않도록
+     * "전체 전송"은 두지 않는다.
+     */
+    fun sendToUsers(userIds: Set<String?>, json: String) = send(json) { it.principal?.name in userIds }
+
+    private fun send(json: String, target: (WebSocketSession) -> Boolean) {
+        closeRevoked()
         val message = TextMessage(json)
         sessions.removeIf { session ->
             if (!session.isOpen) return@removeIf true
+            if (!target(session)) return@removeIf false
             runCatching { session.sendMessage(message) }
                 .onFailure { log.warn("WebSocket 전송 실패, 세션 제거: {}", session.id, it) }
                 .isFailure
+        }
+    }
+
+    /**
+     * 계정 비활성화·권한 변경·다른 곳에서의 로그인으로 만료된 HTTP 세션은 다음 요청 때까지 살아 있어,
+     * 이미 열린 WebSocket은 여기서 끊어야 게이트 상태가 계속 전달되지 않는다.
+     */
+    private fun closeRevoked() {
+        sessions.removeIf { session ->
+            val httpSessionId = session.attributes[HttpSessionHandshakeInterceptor.HTTP_SESSION_ID_ATTR_NAME] as? String
+            if (httpSessionId == null || sessionRegistry.getSessionInformation(httpSessionId)?.isExpired != true) {
+                return@removeIf false
+            }
+            runCatching { session.close(CloseStatus.POLICY_VIOLATION) }
+                .onFailure { log.warn("만료된 세션의 WebSocket 종료 실패: {}", session.id, it) }
+            true
         }
     }
 

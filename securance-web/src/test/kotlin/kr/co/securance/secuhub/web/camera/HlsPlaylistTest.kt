@@ -111,6 +111,35 @@ class HlsPlaylistTest {
         assertFailsWith<CameraStreamException> { HlsPlaylist.resolve("http://camera.test/m.m3u8") { true } }
     }
 
+    // 검사한 뒤 DNS 답이 바뀔 수 있다(재바인딩). 재생목록도 접속하는 순간에 검사하는 프록시로 읽는다.
+    @Test
+    fun `재생목록은 프록시를 거쳐 읽는다`() {
+        var hits = 0
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/m.m3u8") { exchange ->
+            hits++
+            val body = master.toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            // 검사는 통과했는데(isInternal = false) 접속할 때는 내부인 상황.
+            CameraProxy("http://camera.test/", blocked = { true }).use { proxy ->
+                assertEquals("$base/m.m3u8", HlsPlaylist.resolve("$base/m.m3u8", proxy.url) { false })
+            }
+            assertEquals(0, hits)
+
+            CameraProxy("http://camera.test/", blocked = { false }).use { proxy ->
+                assertEquals("$base/low.m3u8", HlsPlaylist.resolve("$base/m.m3u8", proxy.url) { false })
+            }
+            assertEquals(1, hits)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test
     fun `마스터가 내부 주소로 넘기면 요청하지 않고 거부한다`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

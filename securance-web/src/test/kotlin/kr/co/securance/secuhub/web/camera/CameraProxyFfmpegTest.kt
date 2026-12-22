@@ -88,6 +88,26 @@ class CameraProxyFfmpegTest {
         assertTrue(camera.hits.get() >= 2)
     }
 
+    // ffconcat처럼 ffmpeg가 안에서 다시 여는 형식에는 `-http_proxy` 옵션이 전달되지 않는다.
+    @Test
+    fun `카메라가 준 ffconcat 목록으로도 서버 내부에 접속하지 못한다`() {
+        val video = clip()
+        val secret = FakeHttp("127.0.0.2") { it.reply(video) }.closing()
+        val camera = FakeHttp("127.0.0.1") {
+            if (it.requestURI.path == "/next.ts") {
+                it.responseHeaders.add("Location", "${secret.base}/seg.ts")
+                it.sendResponseHeaders(302, -1)
+            } else {
+                it.reply("ffconcat version 1.0\nfile next.ts\n".toByteArray())
+            }
+        }.closing()
+
+        assertFailsWith<CameraStreamException> { watch("${camera.base}/stream") }
+
+        assertTrue(camera.hits.get() >= 2)
+        assertEquals(0, secret.hits.get())
+    }
+
     // IP 카메라는 Digest 인증을 쓴다. 프록시를 거쳐도 서명 대상이 카메라가 받는 경로와 같아야 한다.
     @Test
     fun `Digest 인증 카메라도 프록시를 거쳐 재생한다`() {

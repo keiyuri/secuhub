@@ -139,7 +139,7 @@ class CameraRelayTest {
     @Test
     fun `재생목록에서 고른 주소를 ffmpeg에 넘긴다`() {
         var command = emptyList<String>()
-        val relay = CameraRelay(settings, { "http://10.0.0.1/low.m3u8" }) {
+        val relay = CameraRelay(settings, { _, _ -> "http://10.0.0.1/low.m3u8" }) {
             command = it
             FakeProcess(byteArrayOf(1))
         }

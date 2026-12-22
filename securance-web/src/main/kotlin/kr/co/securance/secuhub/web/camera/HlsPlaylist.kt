@@ -3,6 +3,8 @@ package kr.co.securance.secuhub.web.camera
 import org.springframework.http.HttpStatus
 import java.io.InputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ProxySelector
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -22,15 +24,25 @@ object HlsPlaylist {
     private val TIMEOUT: Duration = Duration.ofSeconds(10)
     private val VIDEO_CODECS = listOf("avc", "hvc", "hev", "dvh", "vp0", "vp9", "av01", "mp4v")
 
-    // 리다이렉트는 목적지를 검사하고 따라가야 해서 클라이언트에 맡기지 않는다.
-    private val client = HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER).build()
     private const val MAX_REDIRECTS = 5
+
+    // 리다이렉트는 목적지를 검사하고 따라가야 해서 클라이언트에 맡기지 않는다.
+    private fun client(proxy: String?): HttpClient {
+        val builder = HttpClient.newBuilder().connectTimeout(TIMEOUT).followRedirects(HttpClient.Redirect.NEVER)
+        if (proxy != null) {
+            val uri = URI(proxy)
+            // HTTP/1.1로 고정하지 않으면 h2c 업그레이드 헤더가 프록시를 지나 카메라까지 간다.
+            builder.proxy(ProxySelector.of(InetSocketAddress(uri.host, uri.port))).version(HttpClient.Version.HTTP_1_1)
+        }
+        return builder.build()
+    }
 
     /**
      * 마스터면 영상 주소, 그 밖의 경우(읽기 실패 포함)는 [address] 그대로.
      * 재생목록이나 리다이렉트가 허용되지 않는 서버 내부 주소를 가리키면 [CameraStreamException]이 난다.
+     * [proxy]를 주면 재생목록을 그 프록시([CameraProxy])로 읽는다.
      */
-    fun resolve(address: String, isInternal: (String) -> Boolean = ::isInternalHost): String {
+    fun resolve(address: String, proxy: String? = null, isInternal: (String) -> Boolean = ::isInternalHost): String {
         val uri = runCatching { URI(address) }.getOrNull() ?: return address
         if (!isHttp(uri) || uri.path?.endsWith(".m3u8", ignoreCase = true) != true) return address
         // 시청자가 기다리는 시간은 정해져 있어 리다이렉트를 여러 번 거쳐도 전체 시간은 늘리지 않는다.
@@ -38,8 +50,9 @@ object HlsPlaylist {
         // 이름이 서버 내부로 풀리면 읽으러 가지도 않는다.
         if (!allowed(uri, uri, isInternal)) reject()
         var current: URI = uri
+        val client = client(proxy)
         repeat(MAX_REDIRECTS + 1) {
-            val reply = runCatching { fetch(current, deadline) }.getOrNull() ?: return address
+            val reply = runCatching { fetch(client, current, deadline) }.getOrNull() ?: return address
             val location = reply.location ?: return reply.body?.let { pickVariant(it, current, uri, isInternal) } ?: address
             // 계정을 실은 요청은 리다이렉트를 따르지 않는다 — 다른 서버로 계정이 새지 않게.
             if (uri.rawUserInfo != null) return address
@@ -53,7 +66,7 @@ object HlsPlaylist {
 
     private class Reply(val location: String?, val body: String?)
 
-    private fun fetch(uri: URI, deadline: Long): Reply? {
+    private fun fetch(client: HttpClient, uri: URI, deadline: Long): Reply? {
         val userInfo = uri.rawUserInfo
         val builder = HttpRequest.newBuilder(if (userInfo == null) uri else URI(uri.toString().replaceFirst("$userInfo@", "")))
             .timeout(TIMEOUT)

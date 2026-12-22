@@ -48,10 +48,16 @@ private const val HTTP_PROTOCOLS = "tcp,tls,http,https,httpproxy,crypto"
 private fun isHttpAddress(address: String) =
     address.startsWith("http://", ignoreCase = true) || address.startsWith("https://", ignoreCase = true)
 
-/** `no_proxy`가 있으면 ffmpeg가 그 대상은 프록시를 건너뛰므로 지우고 띄운다. */
+/**
+ * `-http_proxy` 옵션은 ffmpeg가 안에서 다시 여는 입력(ffconcat 목록 등)에 전달되지 않아, 같은 값을
+ * 환경변수 `http_proxy`로도 준다. `no_proxy`가 있으면 그 대상은 프록시를 건너뛰므로 지우고 띄운다.
+ */
 fun startFfmpeg(command: List<String>): Process {
     val builder = ProcessBuilder(command)
-    builder.environment().keys.removeIf { it.equals("no_proxy", ignoreCase = true) }
+    val environment = builder.environment()
+    environment.keys.removeIf { it.equals("no_proxy", ignoreCase = true) }
+    val option = command.indexOf("-http_proxy")
+    if (option >= 0) environment["http_proxy"] = command[option + 1]
     // stderr를 읽지 않으면 버퍼가 차서 ffmpeg가 멈춘다. 주소가 찍힐 수 있어 로그로도 옮기지 않는다.
     return builder.redirectError(ProcessBuilder.Redirect.DISCARD).start()
 }
@@ -81,8 +87,8 @@ fun ffmpegCommand(settings: CameraRelaySettings, address: String, proxy: String?
 
 class CameraRelay(
     private val settings: CameraRelaySettings,
-    /** HLS 마스터 주소를 영상 주소로 바꾼다. */
-    private val resolve: (String) -> String = { it },
+    /** HLS 마스터 주소를 영상 주소로 바꾼다. 둘째 인자는 재생목록을 읽을 때 거칠 프록시. */
+    private val resolve: (String, String?) -> String = { address, _ -> address },
     /** HTTP(S) 영상 하나가 거쳐 갈 프록시를 등록한 주소로 만든다. */
     private val proxyFor: (String) -> CameraProxy = { CameraProxy(it) },
     private val launcher: CameraProcessLauncher,
@@ -120,7 +126,7 @@ class CameraRelay(
         try {
             // 내부 주소 허용 여부는 재생목록에서 고른 주소가 아니라 관리자가 등록한 주소로 정한다.
             if (isHttpAddress(valid)) proxy = proxyFor(valid)
-            val started = launch(resolve(valid), proxy?.url)
+            val started = launch(resolve(valid, proxy?.url), proxy?.url)
             process = started
             active.add(started)
             val timeout = watchdog.schedule({ started.destroyForcibly() }, settings.startTimeoutSeconds, TimeUnit.SECONDS)
@@ -250,5 +256,5 @@ class CameraRelay(
 class CameraRelayConfig {
     @Bean
     fun cameraRelay(settings: CameraRelaySettings) =
-        CameraRelay(settings, HlsPlaylist::resolve, launcher = ::startFfmpeg)
+        CameraRelay(settings, { address, proxy -> HlsPlaylist.resolve(address, proxy) }, launcher = ::startFfmpeg)
 }

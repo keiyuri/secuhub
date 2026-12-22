@@ -11,7 +11,7 @@
 -->
 <service>
   <id>securance-app</id>
-  <name>securance-app (secuhub)</name>
+  <name>securance-app (securehub)</name>
   <description>Securance 게이트 관리 백엔드 — TCP 연동/스케줄러/웹 대시보드 통합 서비스</description>
 
   <executable>java</executable>

@@ -35,4 +35,4 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-Write-Host "완료. services.msc 에서 'securance-app (secuhub)' 서비스를 확인하세요." -ForegroundColor Green
+Write-Host "완료. services.msc 에서 'securance-app (securehub)' 서비스를 확인하세요." -ForegroundColor Green

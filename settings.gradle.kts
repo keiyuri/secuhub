@@ -1,4 +1,4 @@
-rootProject.name = "secuhub"
+rootProject.name = "securehub"
 
 pluginManagement {
     repositories {

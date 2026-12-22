@@ -3,7 +3,7 @@
 
 spring:
   application:
-    name: secuhub
+    name: securehub
 
   main:
     # securance-web(spring-boot-starter-web/MVC)과 securance-server(spring-boot-starter-webflux)가

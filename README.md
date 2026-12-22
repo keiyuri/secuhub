@@ -1,4 +1,4 @@
-# secuhub (securance)
+# securehub (securance)
 
 레거시 SpeedGate 생태계(`SR_Speed_Server` Windows 서비스 + `SR_Speed_Client` WinForms 모니터 +
 MariaDB 저장 프로시저 파이프라인)를 대체하는 Kotlin/Spring Boot 웹 애플리케이션.
@@ -10,7 +10,7 @@ MariaDB 저장 프로시저 파이프라인)를 대체하는 Kotlin/Spring Boot 
 ## 모듈 구조
 
 ```
-secuhub/                          (rootProject.name — 원 요청 아티팩트명 유지)
+securehub/                        (rootProject.name — 원 요청 아티팩트명 유지)
 ├── securance-common/              게이트 타입 코드/공용 예외/16진 유틸 — Spring 비의존
 ├── securance-protocol/            SpeedGate 바이너리 프로토콜 코덱 — Spring 비의존
 ├── securance-domain/              JPA 엔티티/리포지토리 + 기동 시 DB 객체 점검(조회 전용, 스키마 변경 없음)

@@ -140,7 +140,7 @@ class GateControlDispatcherTest {
 
     /**
      * [DataSendRepository.expireStalePending]을 실제 벌크 UPDATE와 동등하게 흉내낸다 —
-     * `snd_yn='N' AND chk_yn='N' AND snd_date < cutoff`인 행만 `chk_yn='F'`로 바꾼다(R-1 회귀 테스트용).
+     * `snd_yn='N' AND chk_yn='N' AND snd_date < cutoff`인 행만 `chk_yn='X'`로 바꾼다(R-1 회귀 테스트용).
      */
     private fun stubExpireStalePending(repository: DataSendRepository, store: List<DataSend>) {
         org.mockito.Mockito.`when`(repository.expireStalePending(anyString()))

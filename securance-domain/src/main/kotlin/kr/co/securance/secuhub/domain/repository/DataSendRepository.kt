@@ -102,7 +102,7 @@ interface DataSendRepository : JpaRepository<DataSend, Long>, JpaSpecificationEx
      *
      * `sndDate`는 `yyyyMMddHHmmss` 고정 폭 숫자 문자열이라 사전식 비교가 시각 비교와 동일하다
      * ([kr.co.securance.secuhub.web.control.ControlHistoryController]가 이미 같은 방식으로 범위
-     * 조회에 쓰고 있다). [cutoff]보다 오래된 미전송 대기 행만 `chk_yn='F'`로 실패 확정해 폴링
+     * 조회에 쓰고 있다). [cutoff]보다 오래된 미전송 대기 행만 `chk_yn='X'`로 실패 확정해 폴링
      * 대상에서 제거한다 — 게이트가 이후 재접속하더라도 이미 유효기간이 지난 명령을 뒤늦게
      * 실행하지 않는 편이 안전하다(예: 오래전 요청한 개방 명령이 지금 갑자기 실행되는 사고 방지).
      *
@@ -115,7 +115,7 @@ interface DataSendRepository : JpaRepository<DataSend, Long>, JpaSpecificationEx
     @Transactional
     @Query(
         """
-        UPDATE DataSend s SET s.chkYn = 'F', s.version = s.version + 1
+        UPDATE DataSend s SET s.chkYn = 'X', s.version = s.version + 1
         WHERE s.sndYn = 'N' AND s.chkYn = 'N' AND s.sndDate < :cutoff
         """,
     )
@@ -123,7 +123,7 @@ interface DataSendRepository : JpaRepository<DataSend, Long>, JpaSpecificationEx
 
     /**
      * 코드 리뷰 지적 D-3 대응: `tb_data_snd`는 제어 명령을 발행할 때마다 1행씩 쌓이는데도 D5 보관
-     * 정책(2026-08-12) 대상에서 빠져 있었다. `chk_yn IN ('Y','F')`(확인 완료 또는 실패 확정 —
+     * 정책(2026-08-12) 대상에서 빠져 있었다. `chk_yn IN ('Y','X')`(확인 완료 또는 실패 확정 —
      * [DataSend]의 상태 전이표 참고)로 **종결된 행만** 대상으로 한다 — 아직 대기 중(N,N)이거나
      * 전송 후 ACK 대기 중(Y,N)인 행은 오래됐더라도 지우면 안 된다(전송 이력/재시도 근거가 사라짐).
      * `snd_date`는 `yyyyMMddHHmmss` 문자열이라 사전식 비교가 시간 비교와 일치한다.
@@ -131,7 +131,7 @@ interface DataSendRepository : JpaRepository<DataSend, Long>, JpaSpecificationEx
     @Modifying
     @Transactional
     @Query(
-        value = "DELETE FROM tb_data_snd WHERE chk_yn IN ('Y', 'F') AND snd_date < :cutoff LIMIT :batchSize",
+        value = "DELETE FROM tb_data_snd WHERE chk_yn IN ('Y', 'X') AND snd_date < :cutoff LIMIT :batchSize",
         nativeQuery = true,
     )
     fun deleteBatchOlderThan(@Param("cutoff") cutoff: String, @Param("batchSize") batchSize: Int): Int

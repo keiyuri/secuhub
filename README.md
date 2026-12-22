@@ -122,7 +122,7 @@ Vitest 환경에서만 내부 함수를 노출한다.
 
 - **`SendControlJob` + QUEUED 디스패치** — `GateControlDispatcher`가 `tb_data_snd`를 폴링해
   전송하고, 장비 ACK(Object Code 0x4C)를 확인해 `chk_yn`을 확정한다. ACK 미수신 시
-  `ack-timeout-seconds` 후 재전송하고 `max-send-attempts` 초과 시 실패(`chk_yn='F'`)로 확정한다.
+  `ack-timeout-seconds` 후 재전송하고 `max-send-attempts` 초과 시 실패(`chk_yn='X'`)로 확정한다.
 - **`tb_data_rcv_anal` 적재** — `GateStatusAnalyzer`가 레인 상태 블록(74바이트)을 분석해
   장애/이벤트로 분류하고 `GatePacketPersister`가 적재한다. 레거시 DB 트리거
   `utrg_data_rcv_anlz`를 애플리케이션으로 끌어올린 것이며, 트리거가 1번 레인만 분석하던

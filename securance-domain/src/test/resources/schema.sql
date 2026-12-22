@@ -302,3 +302,10 @@ CREATE TABLE tb_gate_dtl (
     analysis_yn     VARCHAR(1) NOT NULL DEFAULT 'Y',
     CONSTRAINT uq_gate_dtl_ip_lane UNIQUE (dtl_ip, dtl_lane_no)
 );
+
+CREATE TABLE tb_app_setting (
+    setting_key   VARCHAR(100) PRIMARY KEY,
+    setting_value VARCHAR(255) NOT NULL,
+    mod_user      VARCHAR(50)  NOT NULL,
+    mod_date      TIMESTAMP    NOT NULL
+);

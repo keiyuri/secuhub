@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.scheduler.job
 
+import kr.co.securance.secuhub.domain.config.RetentionSwitch
 import kr.co.securance.secuhub.domain.repository.DataReceiveAckRepository
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
 import kr.co.securance.secuhub.domain.repository.DataReceiveFailRepository
@@ -40,6 +41,8 @@ import java.time.format.DateTimeFormatter
  * 나눠 반복 삭제하고, [SchedulerProperties.retentionMaxBatchesPerRun]으로 한 번의 잡 실행이 지우는
  * 총량에 상한을 둔다 — 상한을 넘는 잔여분은 다음날 실행에서 이어서 지운다.
  *
+ * **관리자가 켠 경우에만 실행**: 화면(`/admin/maintenance`)에서 켜기 전에는 아무것도 지우지 않는다([RetentionSwitch]).
+ *
  * **되돌릴 수 없는 삭제임에 주의**: 이 잡이 지우는 행은 백업이 아니면 복구할 수 없다. 보존 기간을
  * 바꾸려면 `securance.scheduler.retention-days`만 조정하면 되고, 잡 자체를 끄려면
  * `securance.scheduler.retention-enabled=false`로 설정한다.
@@ -74,11 +77,18 @@ class RetentionCleanupJob : QuartzJobBean() {
     @Autowired
     private lateinit var properties: SchedulerProperties
 
+    @Autowired
+    private lateinit var retentionSwitch: RetentionSwitch
+
     private val logger = LoggerFactory.getLogger(RetentionCleanupJob::class.java)
 
     override fun executeInternal(context: JobExecutionContext) {
         if (!properties.retentionEnabled) {
             logger.debug("[Retention] retention-enabled=false, 이번 실행은 건너뜁니다.")
+            return
+        }
+        if (!retentionSwitch.isEnabled()) {
+            logger.info("[Retention] 관리자가 자동 삭제를 켜지 않아 이번 실행은 건너뜁니다(화면: /admin/maintenance).")
             return
         }
 
@@ -138,6 +148,8 @@ class RetentionCleanupJob : QuartzJobBean() {
     private fun deleteInBatches(tableName: String, deleteBatch: () -> Int): Long {
         var totalDeleted = 0L
         repeat(properties.retentionMaxBatchesPerRun) {
+            // 오래 걸리는 첫 정리 중에도 끄는 즉시 멈출 수 있게 배치마다 확인한다.
+            if (!retentionSwitch.isEnabled()) return totalDeleted
             // 한 테이블의 실패(타임아웃 등)로 뒤 테이블이 매일 정리되지 않는 일을 막는다.
             val deleted = try {
                 deleteBatch()

@@ -85,6 +85,12 @@ Vitest 환경에서만 내부 함수를 노출한다.
 | `securance.messaging.rabbitmq.enabled` | RabbitMQ 활성화 여부 |
 | `securance.cache.redis.enabled` | Redis 활성화 여부 |
 
+## DB 정리(보존 기간이 지난 기록 삭제)
+
+- 기본은 **꺼짐**이다. ADMIN(권한 범위 제한 없음)이 「운영 > DB 정리」(`/admin/maintenance`)에서 켜고 끈다. 재기동은 필요 없고, 끄면 진행 중인 삭제도 다음 배치 전에 멈춘다.
+- 사전 조건: `docs/sql/V10__create_app_setting.sql` 적용.
+- `securance.scheduler.retention-enabled=false`는 화면의 선택과 무관하게 잠근다. 보존 기간은 `securance.scheduler.retention-days`(기본 365).
+
 ## 검증한 것 / 검증하지 않은 것
 
 - `./gradlew.bat build` — 전 모듈 컴파일 및 단위테스트 통과 확인 완료(체크섬/BCD 인코딩,

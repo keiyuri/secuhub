@@ -36,7 +36,10 @@ data class SchedulerProperties(
      */
     val retentionDays: Long = 365,
 
-    /** 보관 정책 잡 자체를 끌 수 있는 스위치(운영 중 긴급 비활성화용). */
+    /**
+     * false면 보관 정책 잡을 등록하지 않는다(화면의 선택보다 우선하는 잠금). true여도 실제 삭제는
+     * 관리자가 `/admin/maintenance`에서 켠 경우에만 한다.
+     */
     val retentionEnabled: Boolean = true,
 
     /**

@@ -50,9 +50,10 @@ class MenuProvider {
         MenuNode.Header("운영"),
         MenuNode.Item("제어 명령 이력", "/control/history", icon = "bi-terminal"),
         MenuNode.Item("사용자 관리", "/admin/users", icon = "bi-people"),
+        MenuNode.Item("DB 정리", "/admin/maintenance", icon = "bi-database-gear"),
     )
 
     private companion object {
-        val REQUIRED_ROLE = mapOf("/control/history" to "ROLE_CONTROL", "/admin/users" to "ROLE_ADMIN", "/gates/cameras" to "ROLE_ADMIN",)
+        val REQUIRED_ROLE = mapOf("/control/history" to "ROLE_CONTROL", "/admin/users" to "ROLE_ADMIN", "/admin/maintenance" to "ROLE_ADMIN", "/gates/cameras" to "ROLE_ADMIN",)
     }
 }

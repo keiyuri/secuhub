@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.scheduler.job
 
+import kr.co.securance.secuhub.domain.config.RetentionSwitch
 import kr.co.securance.secuhub.domain.repository.DataReceiveAckRepository
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
 import kr.co.securance.secuhub.domain.repository.DataReceiveFailRepository
@@ -50,6 +51,7 @@ class RetentionCleanupJobTest {
         oprStatusOutboxRepository: OprStatusOutboxRepository = mock(OprStatusOutboxRepository::class.java),
         dataSendRepository: DataSendRepository = mock(DataSendRepository::class.java),
         properties: SchedulerProperties = SchedulerProperties(),
+        retentionSwitch: RetentionSwitch = switchReturning(true),
     ): RetentionCleanupJob {
         val job = RetentionCleanupJob()
         injectField(job, "dataReceiveRepository", dataReceiveRepository)
@@ -61,10 +63,43 @@ class RetentionCleanupJobTest {
         injectField(job, "oprStatusOutboxRepository", oprStatusOutboxRepository)
         injectField(job, "dataSendRepository", dataSendRepository)
         injectField(job, "properties", properties)
+        injectField(job, "retentionSwitch", retentionSwitch)
         return job
     }
 
+    private fun switchReturning(first: Boolean, vararg next: Boolean): RetentionSwitch =
+        mock(RetentionSwitch::class.java).also { `when`(it.isEnabled()).thenReturn(first, *next.toTypedArray()) }
+
     private val context = fakeJobExecutionContext()
+
+    @Test
+    fun `관리자가 켜지 않았으면 아무 삭제도 하지 않는다`() {
+        val dataSendRepository = mock(DataSendRepository::class.java)
+        val job = buildJob(dataSendRepository = dataSendRepository, retentionSwitch = switchReturning(false))
+
+        job.execute(context)
+
+        verify(dataSendRepository, never()).deleteBatchOlderThan(anyString(), anyInt())
+    }
+
+    @Test
+    fun `실행 중에 끄면 다음 배치부터 지우지 않는다`() {
+        val dataReceiveRepository = mock(DataReceiveRepository::class.java)
+        `when`(dataReceiveRepository.deleteBatchOlderThan(anyString(), anyInt())).thenReturn(50)
+        val dataSendRepository = mock(DataSendRepository::class.java)
+        // 시작 확인과 첫 배치 확인까지만 켜져 있다.
+        val job = buildJob(
+            dataReceiveRepository = dataReceiveRepository,
+            dataSendRepository = dataSendRepository,
+            properties = SchedulerProperties(retentionBatchSize = 50),
+            retentionSwitch = switchReturning(true, true, false),
+        )
+
+        job.execute(context)
+
+        verify(dataReceiveRepository, times(1)).deleteBatchOlderThan(anyString(), anyInt())
+        verify(dataSendRepository, never()).deleteBatchOlderThan(anyString(), anyInt())
+    }
 
     @Test
     fun `retention-enabled가 false면 아무 삭제도 하지 않는다`() {

@@ -11,7 +11,9 @@ import org.junit.jupiter.api.assertThrows
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.springframework.security.access.AccessDeniedException
+import org.springframework.security.authentication.AnonymousAuthenticationToken
 import org.springframework.security.authentication.TestingAuthenticationToken
+import org.springframework.security.core.authority.AuthorityUtils
 import org.springframework.security.core.context.SecurityContextHolder
 import java.util.Optional
 
@@ -38,6 +40,14 @@ class AccessScopeTest {
         `when`(users.findById("gone")).thenReturn(Optional.empty())
 
         assertFalse(provider.scopeOf("gone").allows(1, 1))
+    }
+
+    @Test
+    fun `로그인을 끈 화면의 익명 요청은 범위 제한이 없다`() {
+        SecurityContextHolder.getContext().authentication =
+            AnonymousAuthenticationToken("key", "anonymousUser", AuthorityUtils.createAuthorityList("ROLE_ANONYMOUS"))
+
+        assertFalse(provider.current().restricted)
     }
 
     @Test

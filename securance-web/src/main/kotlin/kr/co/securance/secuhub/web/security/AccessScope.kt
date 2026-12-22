@@ -5,6 +5,7 @@ import kr.co.securance.secuhub.domain.repository.AppUserRepository
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import org.springframework.data.jpa.domain.Specification
 import org.springframework.security.access.AccessDeniedException
+import org.springframework.security.authentication.AnonymousAuthenticationToken
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
@@ -50,8 +51,10 @@ class AccessScopeProvider(
     private val detailRepository: GateDetailRepository,
 ) {
     fun current(): AccessScope {
-        val name = SecurityContextHolder.getContext().authentication?.name ?: return AccessScope.UNRESTRICTED
-        return scopeOf(name)
+        val authentication = SecurityContextHolder.getContext().authentication
+        // 로그인을 끈 설정의 익명 요청은 계정이 없을 뿐이며, 지워진 계정의 세션과 달리 전체가 열려야 한다.
+        if (authentication == null || authentication is AnonymousAuthenticationToken) return AccessScope.UNRESTRICTED
+        return scopeOf(authentication.name)
     }
 
     /** 요청 스레드 밖(실시간 push)에서 사용자 ID로 범위를 구한다. */

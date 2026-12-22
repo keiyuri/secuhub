@@ -35,6 +35,8 @@
             <option value="Y" th:selected="${chkYn == 'Y'}">확인됨</option>
             <option value="N" th:selected="${chkYn == 'N'}">대기</option>
             <option value="F" th:selected="${chkYn == 'F'}">실패</option>
+            <!-- 같은 DB를 쓰는 GateControl 서버가 전송을 차단했거나 결과를 모를 때 남기는 값 -->
+            <option value="X" th:selected="${chkYn == 'X'}">차단·미확인</option>
           </select>
         </div>
         <div class="col-auto">
@@ -77,7 +79,13 @@
             <td th:text="${row.dtlLaneNo}">0</td>
             <td th:text="${row.sndTypeCd}">명령</td>
             <td th:text="${row.sndYn}">N</td>
-            <td th:text="${row.chkYn}">N</td>
+            <td th:switch="${row.chkYn}">
+              <span th:case="'Y'">확인됨</span>
+              <span th:case="'N'">대기</span>
+              <span th:case="'F'">실패</span>
+              <span th:case="'X'">차단·미확인</span>
+              <span th:case="*" th:text="${row.chkYn}">-</span>
+            </td>
             <td th:text="${row.sndUser}">-</td>
             <td th:text="${row.sndServer}">-</td>
           </tr>
@@ -87,7 +95,7 @@
     <div class="card-footer" th:if="${result.totalPages > 1}">
       <nav>
         <ul class="pagination pagination-sm mb-0">
-          <li class="page-item" th:each="p : ${#numbers.sequence(0, result.totalPages - 1)}"
+          <li class="page-item" th:each="p : ${@pager.pages(result.number, result.totalPages)}"
               th:classappend="${p == result.number} ? 'active'">
             <a class="page-link"
                th:href="@{/control/history(dtlIp=${dtlIp},sndTypeCd=${sndTypeCd},sndYn=${sndYn},chkYn=${chkYn},fromDate=${fromDate},toDate=${toDate},page=${p})}"

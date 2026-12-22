@@ -101,6 +101,9 @@ class GateControlDispatcher(
     /** `snd_id` → 지금까지의 전송 시도 횟수. 재기동 시 초기화된다(최초 1회로 다시 센다). */
     private val attempts = ConcurrentHashMap<Long, Int>()
 
+    /** 이 서버가 재기동 전에 보낸 `snd_id`. 장비가 이미 실행했는지 알 수 없는 명령이다. */
+    private val sentBeforeRestart = ConcurrentHashMap.newKeySet<Long>()
+
     /**
      * 장비 ACK가 도착한 (디바이스 IP, 레인 번호) → 수신 시각.
      *
@@ -302,19 +305,23 @@ class GateControlDispatcher(
                 // 애플리케이션 재기동 등으로 전송 시각을 잃었다. 재전송하면 비멱등 명령(리셋/개폐)이
                 // 중복 수행될 수 있으므로, 지금 시각을 기준으로 다시 세어 한 번 더 기다린다.
                 lastSentAt[sndId] = now
+                // 다른 인스턴스가 보낸 행은 그쪽이 전송 이력을 갖고 있으므로 제외한다.
+                if (command.sndServer == localServerId) sentBeforeRestart += sndId
                 continue
             }
             if (Duration.between(sentAt, now) < timeout) continue
 
             val attemptCount = attempts[sndId] ?: 1
-            if (attemptCount >= properties.maxSendAttempts) {
+            // 개폐·모드·리셋은 두 번 실행되는 것보다 실패로 남겨 사용자가 다시 지시하게 하는 편이 안전하다.
+            val unknownHistory = sndId in sentBeforeRestart && isGateSetting(command.sndRaw)
+            if (unknownHistory || attemptCount >= properties.maxSendAttempts) {
                 command.chkYn = DataSend.FAILED
                 if (!trySave(command, "실패확정")) continue
                 clearTracking(sndId)
                 failed++
                 logger.warn(
-                    "게이트[{}] 레인 {} 제어 명령 실패 확정 — ACK 미수신 {}회: snd_id={}, cmd={}",
-                    command.dtlIp, command.dtlLaneNo, attemptCount, sndId, command.sndTypeCd,
+                    "게이트[{}] 레인 {} 제어 명령 실패 확정 — ACK 미수신 {}회, 재기동 전 전송={}: snd_id={}, cmd={}",
+                    command.dtlIp, command.dtlLaneNo, attemptCount, unknownHistory, sndId, command.sndTypeCd,
                 )
             } else {
                 // 전송 대기 상태로 되돌려 다음 단계(sendPendingCommands)가 다시 집어가게 한다.
@@ -491,6 +498,7 @@ class GateControlDispatcher(
     private fun clearTracking(sndId: Long) {
         lastSentAt.remove(sndId)
         attempts.remove(sndId)
+        sentBeforeRestart.remove(sndId)
     }
 
     /**

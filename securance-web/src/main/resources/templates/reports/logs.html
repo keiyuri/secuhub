@@ -90,7 +90,7 @@
     <div class="card-footer" th:if="${result.totalPages > 1}">
       <nav>
         <ul class="pagination pagination-sm mb-0">
-          <li class="page-item" th:each="p : ${#numbers.sequence(0, result.totalPages - 1)}"
+          <li class="page-item" th:each="p : ${@pager.pages(result.number, result.totalPages)}"
               th:classappend="${p == result.number} ? 'active'">
             <a class="page-link"
                th:href="@{/reports/logs(locId=${selectedLocId},grpId=${selectedGrpId},dtlIp=${dtlIp},analType=${analType},fromDate=${fromDate},toDate=${toDate},page=${p})}"

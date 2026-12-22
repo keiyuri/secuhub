@@ -292,6 +292,44 @@ class GateControlDispatcherTest {
     }
 
     @Test
+    fun `재기동 전에 보낸 제어 명령은 ACK가 없어도 다시 보내지 않는다`() {
+        val registry = RecordingRegistry()
+        connect(registry, "192.168.0.10")
+        val row = pendingCommand()
+        val repository = repositoryOf(row)
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        dispatcherOf(registry, repository, clock).dispatchPending()
+        val restarted = dispatcherOf(registry, repository, clock)
+
+        restarted.dispatchPending()
+        clock.advance(Duration.ofSeconds(11))
+        val summary = restarted.dispatchPending()
+
+        assertEquals(1, summary.failed)
+        assertEquals(DataSend.FAILED, row.chkYn)
+        assertEquals(1, registry.sentPackets.size, "이미 실행됐을 수 있는 명령은 다시 보내면 안 된다")
+    }
+
+    @Test
+    fun `재기동 전에 보낸 설정 명령은 ACK가 없으면 다시 보낸다`() {
+        val registry = RecordingRegistry()
+        connect(registry, "192.168.0.10")
+        val row = pendingCommand()
+        val offset = SpeedGateProtocolConstants.HeaderOffset.OBJECT_CODE * 2
+        row.sndRaw = row.sndRaw.replaceRange(offset, offset + 2, "54")
+        val repository = repositoryOf(row)
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        dispatcherOf(registry, repository, clock).dispatchPending()
+        val restarted = dispatcherOf(registry, repository, clock)
+
+        restarted.dispatchPending()
+        clock.advance(Duration.ofSeconds(11))
+        restarted.dispatchPending()
+
+        assertEquals(2, registry.sentPackets.size)
+    }
+
+    @Test
     fun `안전 창은 설정 명령에 적용하지 않는다`() {
         val registry = RecordingRegistry()
         connect(registry, "192.168.0.10")

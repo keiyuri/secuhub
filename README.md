@@ -3,8 +3,8 @@
 레거시 SpeedGate 생태계(`SR_Speed_Server` Windows 서비스 + `SR_Speed_Client` WinForms 모니터 +
 MariaDB 저장 프로시저 파이프라인)를 대체하는 Kotlin/Spring Boot 웹 애플리케이션.
 
-설계 배경과 근거는 [`.claude/plans/functional-forging-tulip.md`](.claude/plans/functional-forging-tulip.md)에
-자세히 정리되어 있다(승인된 아키텍처 계획서). 이 문서는 "지금 이 저장소가 실제로 어떻게 생겼고,
+설계 배경과 근거는 승인된 아키텍처 계획서(`functional-forging-tulip.md`)에 정리했으나, 그 파일은 현재 이 저장소에 없다.
+문서와 코드 주석의 "계획서 N절"은 그 계획서의 절 번호다. 이 문서는 "지금 이 저장소가 실제로 어떻게 생겼고,
 어떻게 실행하는지"를 다룬다.
 
 ## 모듈 구조

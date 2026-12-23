@@ -170,7 +170,7 @@ management:
       show-details: when-authorized
 
 server:
-  port: 8080
+  port: 28045
   servlet:
     session:
       # 세션 쿠키 보안 속성(적대적 리뷰 지적) — 전부 미설정이었다. `secure`는 여기서 강제하지 않는다:

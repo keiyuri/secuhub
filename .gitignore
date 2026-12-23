@@ -32,18 +32,18 @@ application-local.yaml
 .claude/settings.local.json
 .claude/launch.json
 .claude/worktrees/
+AGENTS.md
+CLAUDE.md
 
 # User Add ignore files and directories
 /*20??????/
 /*Tests/
 *복사본*
 *[Zz]ip*
-*err*.[Tt]xt
-*log*.[Tt]xt
+*[Tt]xt
 *20??????*.[Tt]xt
-*chunk*.[Tt]xt
 *.[Zz]ip
-*.*[Tt]xt
+*[Tt][Xx][Tt]*
 
 # 저장 실패 게이트 로그 보존 파일
 data/gate-log-spool/

@@ -301,11 +301,8 @@ data class TimeZoneSlotForm(
  * 1:1 대응이라(선택한 라디오 = 곧 슬롯 번호) 화면에서 별도로 슬롯 번호를 입력받지 않고
  * [USER_MODE_SLOTS]/[SECU_MODE_SLOTS] 매핑으로 계산한다.
  *
- * [주의 — 레거시 결함까지 재현] 운영모드 "CD"/"DC"/"FD"/"DF"는 레거시 `GenerateCmdBody`의
- * switch문에 해당 코드가 없어(그 switch는 CX/XC/FX/XF만 인식) 전부 `default`(Normal=0x01)로
- * 빠진다 — 즉 이 4개 옵션은 실제로는 "일반(Normal)"과 동일하게 동작하는 레거시 버그다.
- * [GateControlCommandBuilder.buildModeChangeCommand]가 동일한 switch를 그대로 포팅했기 때문에
- * 이 서비스는 특별한 처리 없이도 자동으로 같은 결함을 재현한다.
+ * 폐쇄 조합 "CD"/"DC"/"FD"/"DF"는 [GateControlCommandBuilder.buildModeChangeCommand]가 문서의 운영 모드
+ * 0x07~0x0A로 바꾼다(레거시는 Normal로 보냈다).
  */
 @Service
 class ScheduleApplyService(

@@ -3,6 +3,8 @@ package kr.co.securance.secuhub.web.report
 import kr.co.securance.secuhub.TestJpaApplication
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import org.mockito.Mockito.mock
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -112,5 +114,17 @@ class LogSearchFilterTest {
         val result = search(defaultFilter())
 
         assertEquals(0, result.totalElements)
+    }
+
+    @Test
+    fun `AC 전원 장애만 기록된 행도 조회되고 설명에 나온다`() {
+        val row = entityManager.persistAndFlush(sample().apply { descGateStatus08 = "AC POWER FAIL" })
+        entityManager.clear()
+
+        val result = search(defaultFilter())
+
+        assertEquals(row.analId, result.content.single().analId)
+        val service = LogReportService(repository, mock(AccessScopeProvider::class.java))
+        assertEquals("AC POWER FAIL", service.buildDescription(result.content.single()))
     }
 }

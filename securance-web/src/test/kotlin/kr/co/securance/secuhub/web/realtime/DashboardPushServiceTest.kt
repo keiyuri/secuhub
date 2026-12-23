@@ -201,6 +201,31 @@ class DashboardPushServiceTest {
         assertTrue(payload.contains("\"alertType\":\"FAULT\""), "화재 경고가 비어 있으면 FAULT로 분류돼야 한다: $payload")
     }
 
+    @Test
+    fun `알림에 모터 장애 여부를 함께 보낸다`() {
+        // 팝업의 모터 리셋은 모터를 실제로 움직이므로, 화면이 모터 장애인지 알아야 버튼을 가릴 수 있다.
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
+        `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(0L)
+        val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
+        val broadcasts = mutableListOf<String>()
+        recordBroadcasts(webSocketHandler, broadcasts)
+        val service = DashboardPushService(
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+        )
+        service.pushNewAlerts() // 기준선 초기화.
+
+        `when`(analysisRepository.findNewUnresolvedErrors(anyLong(), anyKt())).thenReturn(
+            listOf(
+                analysis(analId = 1L).apply { descGateStatus10 = "MAIN MOTOR ERROR" },
+                analysis(analId = 2L).apply { descGateStatus11 = "SUB MOTOR ERROR" },
+                analysis(analId = 3L).apply { descOperation01 = "S00" },
+            ),
+        )
+        service.pushNewAlerts()
+
+        assertEquals(listOf(true, true, false), broadcasts.map { it.contains("\"motorFault\":true") })
+    }
+
     // ── NEW_ALERTS_BATCH_LIMIT 상한 (밀린 알림 폭주 방지) ───────────────
 
     @Test

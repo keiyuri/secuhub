@@ -79,7 +79,8 @@ data class LogSearchFilter(
                 "descGateStatus07", "descOperation01", "descOperation02", "descOperation03", "descOperation04",
                 "descOperation05", "descOperation06", "descOperation07", "descOperation08",
                 "descSafety01", "descSafety02", "descSafety03", "descSafety04",
-                "descGateStatus09", "descGateStatus10", "descGateStatus11",
+                // 전원 항목 — AC POWER FAIL만 있는 행도 화면에 보여야 한다.
+                "descGateStatus08", "descGateStatus09", "descGateStatus10", "descGateStatus11",
             )
             add(cb.or(*descColumns.map { cb.notEqual(cb.trim(root.get<String>(it)), "") }.toTypedArray()))
         }
@@ -122,7 +123,7 @@ class LogReportService(private val analysisRepository: DataReceiveAnalysisReposi
             row.descFireAlarm, row.descOperation01, row.descOperation02, row.descOperation03, row.descOperation04,
             row.descOperation05, row.descOperation06, row.descOperation07, row.descOperation08,
             row.descSafety01, row.descSafety02, row.descSafety03, row.descSafety04,
-            row.descGateStatus09, row.descMainMotorError, row.descSlaveMotorError,
+            row.descGateStatus08, row.descGateStatus09, row.descMainMotorError, row.descSlaveMotorError,
         ).filter { it.isNotBlank() }.joinToString(", ")
 
     private fun toRow(row: DataReceiveAnalysis) = LogRow(

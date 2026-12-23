@@ -173,4 +173,28 @@ class GateControlCommandBuilderTest {
 
         assertEquals(0x02.toByte(), packet[SpeedGateProtocolConstants.HEADER_LENGTH + 2])
     }
+
+    @Test
+    fun `모드변경 빌더의 리셋 코드도 문서의 항목 바이트를 채운다`() {
+        val expected = mapOf(
+            "AC" to mapOf(20 to 0x01),
+            "MB" to mapOf(21 to 0x01),
+            "MT" to mapOf(22 to 0x01, 23 to 0x01),
+        )
+
+        for ((code, bytes) in expected) {
+            val packet = GateControlCommandBuilder.buildModeChangeCommand(1, code)
+            val actual = (20..27).filter { packet[27 + it] != 0.toByte() }
+                .associateWith { packet[27 + it].toInt() and 0xFF }
+            assertEquals(bytes, actual, "$code 리셋 바이트")
+        }
+    }
+
+    @Test
+    fun `스케줄 화면의 폐쇄 조합 코드는 Normal이 아니라 문서의 운영 모드로 보낸다`() {
+        for ((code, mode) in mapOf("CD" to 0x07, "DC" to 0x08, "FD" to 0x09, "DF" to 0x0A)) {
+            val packet = GateControlCommandBuilder.buildModeChangeCommand(1, code + "LM")
+            assertEquals(mode, packet[28].toInt() and 0xFF, code)
+        }
+    }
 }

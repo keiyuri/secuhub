@@ -259,7 +259,7 @@ object SpeedGatePacketCodec {
         val body = ByteArray(SpeedGateProtocolConstants.CONTROL_BODY_LENGTH)
         body[offsets.LANE_NUMBER] = laneNo.toByte()
         body[offsets.CONTROL_MODE] = payload.command.modeByte
-        body[offsets.RESET_CODE] = payload.command.resetByte
+        payload.command.resetBytes.forEach { (offset, value) -> body[offset] = value }
 
         // 보안 등급/시간 데이터는 "지정하지 않으면 0"이 곧 "변경 없음"이다 — 레거시도 해당
         // 인자가 비어 있으면 배열 초기값(0)을 그대로 보냈다(GenerateCmdBody).

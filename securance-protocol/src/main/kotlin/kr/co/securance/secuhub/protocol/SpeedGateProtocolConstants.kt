@@ -96,8 +96,14 @@ object SpeedGateProtocolConstants {
         /** 보안 시간 데이터(3바이트) — 스케줄 화면 전용, 1차 스프린트 범위 밖. */
         const val TIME_DATA_SECURITY = 6
 
-        /** 리셋/장애해제 코드(시스템/운영센서/안전센서/모터/메인보드). */
+        /**
+         * 문서 `GATE RESET CONTROL`(20~27)의 첫 바이트 — AC 전원 리셋. 항목마다 한 바이트이고 0x01만
+         * 동작한다. 문서에 없는 센서 장애 해제는 레거시대로 이 자리에 0x02/0x03을 싣는다.
+         */
         const val RESET_CODE = 20
+        const val RESET_MAIN_BOARD = 21
+        const val RESET_MAIN_MOTOR = 22
+        const val RESET_SUB_MOTOR = 23
     }
 
     // ── CMD1: 명령 대분류 ────────────────────────────────────────────

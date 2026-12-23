@@ -82,6 +82,8 @@ class DashboardPushService(
                     "dtlIp" to error.dtlIp,
                     // 리셋 버튼(#1/#17 팝업)이 /api/gate-control/reset 호출에 필요로 한다(2026-08-11 B3).
                     "dtlLaneNo" to error.dtlLaneNo,
+                    // 팝업의 모터 리셋은 모터를 실제로 움직인다 — 모터 장애일 때만 버튼을 내놓게 한다.
+                    "motorFault" to (error.descMainMotorError.isNotBlank() || error.descSlaveMotorError.isNotBlank()),
                     "description" to alertDescription(error),
                     "analDate" to error.analDate,
                 )

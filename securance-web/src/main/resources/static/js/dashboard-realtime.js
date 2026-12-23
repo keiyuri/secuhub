@@ -60,8 +60,9 @@
   // #1 SR_F_GateControl(장애 알림 팝업) / #17 SR_F_Warning(화재 경고 팝업) — 리셋 실행은
   // GateControlApiController(/api/gate-control/reset, gate-control.html과 동일한 엔드포인트)를
   // 그대로 호출한다(2026-08-11 B3, 계획서 3절 C4). 화재 경보는 시스템 리셋(RESET_SYSTEM),
-  // 그 외(모터 장애 등)는 모터 리셋(RESET_MOTOR)으로 매핑한다 — 레거시 SR_F_Warning/GateControl의
-  // 화재↔시스템 리셋, 모터 장애↔모터 리셋 대응과 동일하다.
+  // 모터 장애는 모터 리셋(RESET_MOTOR)으로 매핑한다 — 레거시 SR_F_Warning/GateControl의
+  // 화재↔시스템 리셋, 모터 장애↔모터 리셋 대응과 동일하다. 그 외 장애(센서·서브보드)는 모터 리셋으로
+  // 풀리지 않는데 모터만 움직이므로 버튼을 내놓지 않는다.
   // 팝업이 열려 있을 때 온 알림은 대기시킨다 — 덮어쓰면 화재 경고가 뒤의 장애 알림에 가려진다.
   var pendingAlerts = [];
   var currentAlert = null;
@@ -73,6 +74,9 @@
   function showAlertModal(payload) {
     var modal = document.getElementById('rt-alert-modal');
     if (!modal) return;
+    // 같은 레인의 다른 장애 알림이 모터 장애 알림을 덮으면 리셋 버튼이 사라진다.
+    var previous = [currentAlert].concat(pendingAlerts).filter(function (p) { return p && alertKey(p) === alertKey(payload); })[0];
+    if (previous && previous.motorFault && !payload.motorFault) return;
     if (currentAlert && alertKey(currentAlert) !== alertKey(payload)) {
       pendingAlerts = pendingAlerts.filter(function (p) { return alertKey(p) !== alertKey(payload); });
       // 화재는 장애보다 먼저 보여준다.
@@ -98,9 +102,15 @@
 
     var resetBtn = modalEl.querySelector('.rt-alert-reset');
     if (resetBtn) {
+      resetBtn.classList.toggle('d-none', !isFire && !payload.motorFault);
       resetBtn.disabled = false;
       resetBtn.textContent = '리셋 실행';
-      resetBtn.onclick = function () { sendResetCommand(payload, resetBtn, resultEl); };
+      // 리셋은 장비가 실제로 움직인다 — 한 번의 오클릭으로 나가지 않게 확인한다.
+      resetBtn.onclick = function () {
+        var message = isFire ? '시스템 리셋을 보냅니다.' : '모터 리셋을 보냅니다. 게이트가 움직일 수 있습니다.';
+        if (!window.confirm(message + ' 계속하시겠습니까?')) return;
+        sendResetCommand(payload, resetBtn, resultEl);
+      };
     }
 
     if (window.bootstrap && window.bootstrap.Modal) {

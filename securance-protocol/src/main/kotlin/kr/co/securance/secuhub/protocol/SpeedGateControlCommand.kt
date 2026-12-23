@@ -14,13 +14,12 @@ package kr.co.securance.secuhub.protocol
  * @property legacyCode 레거시 `sControlType` 문자열 코드(2자) — DB `tb_data_snd.snd_type_cd`
  *   호환 및 로그 추적을 위해 보존한다.
  * @property modeByte 본문 오프셋 [SpeedGateProtocolConstants.ControlBodyOffset.CONTROL_MODE]에 채울 값.
- * @property resetByte 본문 오프셋 [SpeedGateProtocolConstants.ControlBodyOffset.RESET_CODE]에 채울 값.
- *   0이면 리셋 명령이 아니다.
+ * @property resetBytes 본문의 리셋 구간에 채울 (오프셋 → 값). 비어 있으면 리셋 명령이 아니다.
  */
 enum class SpeedGateControlCommand(
     val legacyCode: String,
     val modeByte: Byte,
-    val resetByte: Byte = 0x00,
+    val resetBytes: Map<Int, Byte> = emptyMap(),
 ) {
     // ── 운영 모드 변경 ───────────────────────────────────────────────
     /** 기본(정상) 모드로 복귀. */
@@ -58,23 +57,23 @@ enum class SpeedGateControlCommand(
 
     // ── 리셋/장애 해제 ───────────────────────────────────────────────
     //
-    // 레거시에서 리셋 계열은 mode 분기(`sCtrlTp1`)에 해당 코드가 없어 항상 기본값 Normal(0x01)이
-    // 채워지고, 리셋 코드만 오프셋 20에 따로 들어갔다. 그 동작을 그대로 재현한다.
+    // 모드 바이트는 레거시대로 Normal(0x01)이다. 리셋 바이트는 문서의 항목별 오프셋에 0x01을 싣는다 —
+    // 레거시의 종류별 번호(MT=0x04, MB=0x05)는 문서상 "변화 없음"이라 장비가 리셋하지 않는다.
 
     /** 게이트 시스템 전체 리셋(레거시 `AC` — SR_F_GateReset/btnSystemReset). */
-    RESET_SYSTEM("AC", 0x01, 0x01),
+    RESET_SYSTEM("AC", 0x01, mapOf(20 to 0x01)),
 
     /** 운영 센서 장애 해제(레거시 `OS`). */
-    RESET_OPERATION_SENSOR("OS", 0x01, 0x02),
+    RESET_OPERATION_SENSOR("OS", 0x01, mapOf(20 to 0x02)),
 
     /** 안전 센서 장애 해제(레거시 `SS`). */
-    RESET_SAFETY_SENSOR("SS", 0x01, 0x03),
+    RESET_SAFETY_SENSOR("SS", 0x01, mapOf(20 to 0x03)),
 
     /** 모터 장애 해제(레거시 `MT`). */
-    RESET_MOTOR("MT", 0x01, 0x04),
+    RESET_MOTOR("MT", 0x01, mapOf(22 to 0x01, 23 to 0x01)),
 
     /** 메인보드 리셋(레거시 `MB`). */
-    RESET_BOARD("MB", 0x01, 0x05),
+    RESET_BOARD("MB", 0x01, mapOf(21 to 0x01)),
 
     // ── Fast Gate 전용 (3차 스프린트, `FastGate Protocol Ver1_2020102601_01.md` 기준) ──────
     //
@@ -94,11 +93,9 @@ enum class SpeedGateControlCommand(
 
     /** 리셋/장애 해제 계열 명령인지 여부. */
     val isReset: Boolean
-        get() = resetByte != ZERO
+        get() = resetBytes.isNotEmpty()
 
     companion object {
-        private const val ZERO: Byte = 0x00
-
         /** 레거시 문자열 코드(대소문자 무시)로 명령을 찾는다. 알 수 없으면 null. */
         fun ofLegacyCode(code: String?): SpeedGateControlCommand? {
             val normalized = code?.trim()?.uppercase() ?: return null

@@ -66,6 +66,7 @@ object GateStatusAnalyzer {
         const val MAIN_MOTOR_ERROR = 67
         const val SUB_MOTOR_ERROR = 68
         const val EMERGENCY = 69
+        const val AC_POWER_FAIL = 72
     }
 
     /** ERROR CHECK 바이트 값의 의미(트리거 주석: "3이면 Error, 1이면 Active, 2면 inactive, 9는 event"). */
@@ -77,8 +78,13 @@ object GateStatusAnalyzer {
         const val EVENT = 9
     }
 
-    /** 센서/모터 계열 필드는 값 3이 "장애"를 뜻한다. */
+    /** 모터/서브보드 필드는 값 3이 "장애"를 뜻한다. */
     private const val FAULT = 3
+
+    /**
+     * 센서는 문서상 "0x03~"이 비정상이다. 따로 정의된 0x11(연속 동작)·0x32(센서 건너뛰기 복구)는 장애가 아니다.
+     */
+    private val SENSOR_FAULTS = FAULT until 0x11
 
     /** 이벤트 계열 필드는 값 1이 "발생"을 뜻한다. */
     private const val OCCURRED = 1
@@ -217,7 +223,11 @@ object GateStatusAnalyzer {
             NONE,
             remoconLabel(userMode, u8(StatusOffset.REMOCON)),
             flag(u8(StatusOffset.FIRE_ALARM) == OCCURRED, "FIRE ALARM"),
-            flag(u8(StatusOffset.AC_POWER_RESET) == OCCURRED, "AC POWER RESET"),
+            // desc 컬럼에 남는 자리가 없어 전원 항목(status08) 하나에 함께 적는다.
+            listOfNotNull(
+                "AC POWER RESET".takeIf { u8(StatusOffset.AC_POWER_RESET) == OCCURRED },
+                "AC POWER FAIL".takeIf { u8(StatusOffset.AC_POWER_FAIL) == OCCURRED },
+            ).joinToString().ifEmpty { NONE },
             flag(u8(StatusOffset.SUB_BOARD_ERROR) == FAULT, "SUB BOARD COMMUNICATION ERROR"),
             flag(u8(StatusOffset.MAIN_MOTOR_ERROR) == FAULT, "MAIN MOTOR ERROR"),
             flag(u8(StatusOffset.SUB_MOTOR_ERROR) == FAULT, "SUB MOTOR ERROR"),
@@ -290,7 +300,7 @@ object GateStatusAnalyzer {
 
         // 1순위: 센서 12채널 중 하나라도 장애(3) → PLM
         for (i in StatusOffset.OPERATION_SENSOR1 until StatusOffset.OPTICAL_SENSOR) {
-            if (u8(i) == FAULT) return AnalysisType.PLM
+            if (u8(i) in SENSOR_FAULTS) return AnalysisType.PLM
         }
         // 2순위: 통행 이벤트 4종
         if (u8(StatusOffset.BACK_RUSH) == OCCURRED) return AnalysisType.EVT
@@ -303,6 +313,7 @@ object GateStatusAnalyzer {
         // 4순위: 화재/전원/비상 이벤트와 보드·모터 장애
         if (u8(StatusOffset.FIRE_ALARM) == OCCURRED) return AnalysisType.EVT
         if (u8(StatusOffset.AC_POWER_RESET) == OCCURRED) return AnalysisType.EVT
+        if (u8(StatusOffset.AC_POWER_FAIL) == OCCURRED) return AnalysisType.EVT
         if (u8(StatusOffset.SUB_BOARD_ERROR) == FAULT) return AnalysisType.PLM
         if (u8(StatusOffset.MAIN_MOTOR_ERROR) == FAULT) return AnalysisType.PLM
         if (u8(StatusOffset.SUB_MOTOR_ERROR) == FAULT) return AnalysisType.PLM
@@ -331,6 +342,8 @@ object GateStatusAnalyzer {
         8 -> "IN(CLOSED)/OUT(CARD)"
         9 -> "IN(FREE)/OUT(CLOSED)"
         10 -> "IN(CLOSED)/OUT(FREE)"
+        // 트리거에는 없던 문서의 FLAP 게이트 전용 값.
+        0x15 -> "REVERSE OPEN"
         else -> code.toString()
     }
 
@@ -340,7 +353,7 @@ object GateStatusAnalyzer {
 
     /** 센서 채널 장애 라벨 — 트리거와 동일하게 `S00`~`S11` 형식. */
     private fun sensorLabel(value: Int, channelIndex: Int): String =
-        if (value == FAULT) "S%02d".format(channelIndex) else NONE
+        if (value in SENSOR_FAULTS) "S%02d".format(channelIndex) else NONE
 
     /**
      * 리모컨 조작 라벨(`desc_gate_status06`).

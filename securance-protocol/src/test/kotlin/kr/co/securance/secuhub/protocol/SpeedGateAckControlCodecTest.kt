@@ -128,22 +128,23 @@ class SpeedGateAckControlCodecTest {
     }
 
     @Test
-    fun `리셋 명령은 오프셋 20에 리셋 코드를, 모드에는 기본값 Normal을 채운다`() {
-        // 레거시 GenerateCmdBody: 리셋 코드("AC"/"OS"/"SS"/"MT"/"MB")는 mode switch의 default로 빠져
-        // 항상 Normal(0x01)이 들어가고, 리셋 코드만 bCmdData[20]에 별도로 채워진다.
-        val expectedResets = mapOf(
-            SpeedGateControlCommand.RESET_SYSTEM to 0x01,
-            SpeedGateControlCommand.RESET_OPERATION_SENSOR to 0x02,
-            SpeedGateControlCommand.RESET_SAFETY_SENSOR to 0x03,
-            SpeedGateControlCommand.RESET_MOTOR to 0x04,
-            SpeedGateControlCommand.RESET_BOARD to 0x05,
+    fun `리셋 명령은 문서의 항목 바이트(20~23)에 1을 채우고 모드에는 Normal을 채운다`() {
+        // 문서 GATE RESET CONTROL: [20]=AC 전원, [21]=메인보드, [22]=메인 모터, [23]=서브 모터. 0x01만 동작한다.
+        // 센서 리셋은 문서에 항목이 없어 레거시 값(오프셋 20에 0x02/0x03)을 유지한다.
+        val expected = mapOf(
+            SpeedGateControlCommand.RESET_SYSTEM to mapOf(20 to 0x01),
+            SpeedGateControlCommand.RESET_BOARD to mapOf(21 to 0x01),
+            SpeedGateControlCommand.RESET_MOTOR to mapOf(22 to 0x01, 23 to 0x01),
+            SpeedGateControlCommand.RESET_OPERATION_SENSOR to mapOf(20 to 0x02),
+            SpeedGateControlCommand.RESET_SAFETY_SENSOR to mapOf(20 to 0x03),
         )
 
-        for ((command, expectedReset) in expectedResets) {
+        for ((command, bytes) in expected) {
             val body = controlBodyOf(SpeedGatePacketCodec.buildControlCommand(3, command))
             assertTrue(command.isReset, "$command 은(는) 리셋 명령이어야 한다")
             assertEquals(0x01, body[SpeedGateProtocolConstants.ControlBodyOffset.CONTROL_MODE].toInt() and 0xFF)
-            assertEquals(expectedReset, body[SpeedGateProtocolConstants.ControlBodyOffset.RESET_CODE].toInt() and 0xFF)
+            val actual = (20..27).filter { body[it] != 0.toByte() }.associateWith { body[it].toInt() and 0xFF }
+            assertEquals(bytes, actual, "$command 리셋 바이트")
         }
     }
 

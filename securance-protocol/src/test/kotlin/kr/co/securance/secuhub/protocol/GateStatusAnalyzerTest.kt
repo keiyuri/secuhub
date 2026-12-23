@@ -214,8 +214,33 @@ class GateStatusAnalyzerTest {
         assertEquals("Flap", GateStatusAnalyzer.describeGateType(2))
         assertEquals("IN(CARD)/OUT(FREE)", GateStatusAnalyzer.describeUserMode(2))
         assertEquals("OPEN", GateStatusAnalyzer.describeUserMode(5))
+        // 문서의 USER MODE 0x15(FLAP 게이트 역방향 개방) — 앱이 RP 명령으로 보내는 값이다.
+        assertEquals("REVERSE OPEN", GateStatusAnalyzer.describeUserMode(0x15))
         assertEquals("HIGH MODE", GateStatusAnalyzer.describeSecurityMode(3))
         // 정의되지 않은 코드는 숫자를 그대로 문자열화한다(트리거의 ELSE 분기).
         assertEquals("99", GateStatusAnalyzer.describeGateType(99))
+    }
+
+    @Test
+    fun `AC POWER FAIL(오프셋 72)은 EVT로 분류되고 전원 항목에 기록된다`() {
+        val result = GateStatusAnalyzer.analyze(statusPacket(laneBlock(1) { this[72] = 1 })).single()
+
+        assertEquals(GateStatusAnalyzer.AnalysisType.EVT, result.analysisType)
+        assertEquals("AC POWER FAIL", result.descGateStatus[7])
+    }
+
+    @Test
+    fun `센서 값은 0x03부터 0x10까지 장애이고 0x11과 0x32는 장애가 아니다`() {
+        fun analyzed(value: Int) = GateStatusAnalyzer
+            .analyze(statusPacket(laneBlock(1) { this[offsets.SAFETY_SENSOR] = value.toByte() })).single()
+
+        for (value in listOf(0x03, 0x04, 0x10)) {
+            assertEquals(GateStatusAnalyzer.AnalysisType.PLM, analyzed(value).analysisType, "값 $value")
+            assertEquals("S04", analyzed(value).descSafety[0], "값 $value")
+        }
+        for (value in listOf(0x02, 0x11, 0x32)) {
+            assertEquals(GateStatusAnalyzer.AnalysisType.NOR, analyzed(value).analysisType, "값 $value")
+            assertTrue(analyzed(value).descSafety[0].isBlank(), "값 $value")
+        }
     }
 }

@@ -647,6 +647,9 @@
 
       if (RESET_COMMANDS[action]) {
         // 리셋은 여전히 DTL 전용이라 selected는 항상 단일 게이트다(메뉴 필터가 이미 보장).
+        // 리셋은 장비가 실제로 움직인다 — 위 운영 명령과 같이 확인 후에만 보낸다.
+        var resetMessage = action === 'reset-motor' ? '모터 리셋을 보냅니다. 게이트가 움직일 수 있습니다.' : '시스템 리셋을 보냅니다.';
+        if (!window.confirm(selected.dtlIp + ' / 레인 ' + selected.dtlLaneNo + '\n\n' + resetMessage + '\n\n계속하시겠습니까?')) return;
         reportCommandResult(
           sendResetWithReauth(selected.dtlIp, selected.dtlLaneNo, RESET_COMMANDS[action]),
           selected.dtlIp, selected.dtlLaneNo,

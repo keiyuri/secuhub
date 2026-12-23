@@ -505,11 +505,12 @@ describe('setupContextMenu', () => {
     };
   }
 
-  function triggerAction(action) {
-    global.window = { location: { href: '' }, addEventListener: () => {} };
+  function triggerAction(action, { confirm, post } = {}) {
+    global.window = { location: { href: '' }, addEventListener: () => {}, confirm };
     const menu = makeMenu();
     global.document = { getElementById: () => menu, addEventListener: () => {} };
     const gateTree = loadGateTree();
+    if (post) gateTree.__setPostGateControl(post);
 
     const containerHandlers = {};
     const container = { addEventListener: (type, handler) => { containerHandlers[type] = handler; } };
@@ -537,5 +538,20 @@ describe('setupContextMenu', () => {
 
   test('DTL 노드에서 모터 설정을 클릭하면 selected.type을 기준으로 판단해 상세 페이지로 이동한다', () => {
     expect(triggerAction('motor-setup')).toBe('/gates/details/42/motor');
+  });
+
+  // 리셋 패킷이 장비에서 실제로 동작하므로, 메뉴 클릭 한 번으로 나가면 안 된다.
+  test.each(['reset-motor', 'reset-system'])('%s은 확인창에서 취소하면 전송하지 않는다', (action) => {
+    const confirm = vi.fn(() => false);
+    const post = vi.fn(() => new Promise(() => {}));
+    triggerAction(action, { confirm, post });
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('10.0.0.5 / 레인 1'));
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  test('모터 리셋을 확인하면 RESET_MOTOR를 전송한다', () => {
+    const post = vi.fn(() => new Promise(() => {}));
+    triggerAction('reset-motor', { confirm: () => true, post });
+    expect(post.mock.calls[0][3]).toBe('RESET_MOTOR');
   });
 });

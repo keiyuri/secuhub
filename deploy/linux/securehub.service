@@ -1,0 +1,37 @@
+# /etc/systemd/system/securehub.service — deploy/linux/install.sh가 설치한다.
+[Unit]
+Description=SecureHub (웹 화면 + 게이트 서버)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=securehub
+Group=securehub
+# DB 접속 정보는 이 파일에만 둔다(0640 root:securehub).
+EnvironmentFile=/etc/securehub/securehub.env
+Environment=TZ=Asia/Seoul
+WorkingDirectory=/var/lib/securehub
+# 서버별 설정은 /etc/securehub/application.yml로 덮어쓴다(jar 안의 설정보다 우선한다).
+ExecStart=/usr/bin/java -Xms256m -Xmx768m -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 -jar /opt/securehub/current/securance-app.jar --spring.profiles.active=prod --spring.config.additional-location=file:/etc/securehub/
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+# JVM은 SIGTERM으로 정상 종료해도 143을 돌려준다.
+SuccessExitStatus=143
+LimitNOFILE=65536
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+UMask=0027
+ReadWritePaths=/var/lib/securehub /var/log/securehub
+
+[Install]
+WantedBy=multi-user.target

@@ -68,6 +68,10 @@ Vitest 환경에서만 내부 함수를 노출한다.
 2. `./scripts/build.ps1` 로 `securance-app.jar`을 빌드하고 `scripts/winsw/`로 복사.
 3. 관리자 권한 PowerShell에서 `./scripts/install-service.ps1 -Action install` 후 `-Action start`.
 
+### 리눅스 서비스로 등록 (systemd)
+
+`deploy/linux/install.sh`를 쓴다. 절차는 [리눅스 서버 배포](docs/2026122401-001_리눅스-서버-배포.md)를 본다.
+
 ## 필수 사전 준비물
 
 - **JDK 21**

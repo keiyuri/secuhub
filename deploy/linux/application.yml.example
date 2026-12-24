@@ -1,0 +1,24 @@
+# /etc/securehub/application.yml — 이 서버에서만 다른 값. 비밀값은 securehub.env에 둔다.
+server:
+  port: 28045
+
+securance:
+  server:
+    # 같은 서버의 SecurePro가 28010을 쓰므로 겹치지 않는 포트를 쓴다.
+    # SecurePro를 내리고 교체할 때 28010으로 바꾼다.
+    port: 28011
+  scheduler:
+    # SecurePro와 DB를 함께 쓰는 동안에는 오래된 수신 기록을 지우지 않는다(기본값은 켜짐, 365일).
+    retention-enabled: false
+
+# RabbitMQ·Redis를 쓰지 않으므로 점검에서 뺀다. 켜 두면 /actuator/health가 항상 DOWN이 된다.
+management:
+  health:
+    rabbit:
+      enabled: false
+    redis:
+      enabled: false
+
+logging:
+  file:
+    name: /var/log/securehub/securance-app.log

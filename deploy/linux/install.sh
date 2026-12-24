@@ -27,12 +27,27 @@ install -d -m 0750 -o securehub -g securehub /var/lib/securehub /var/lib/secureh
 chown root:securehub "$ETC/securehub.env"
 chmod 0640 "$ETC/securehub.env"
 
+# HTTPS를 쓰는 설정이면 인증서를 먼저 확인한다. 없으면 서비스가 뜨지 않는다.
+CERT=$(awk '/^server:/{s=1;next} /^[^ #]/{s=0} s&&$1=="certificate:"{sub(/^file:/,"",$2);print $2;exit}' "$ETC/application.yml")
+KEY=$(awk '/^server:/{s=1;next} /^[^ #]/{s=0} s&&$1=="certificate-private-key:"{sub(/^file:/,"",$2);print $2;exit}' "$ETC/application.yml")
+if [ -n "$CERT" ]; then
+  for f in "$CERT" "$KEY"; do
+    runuser -u securehub -- test -r "$f" || { echo "securehub 계정이 인증서 파일을 읽을 수 없습니다: $f"; rmdir "$ROOT/$VERSION"; exit 1; }
+  done
+fi
+
 install -m 0644 "$JAR" "$ROOT/$VERSION/securance-app.jar"
 install -m 0644 "$HERE/securehub.service" /etc/systemd/system/securehub.service
 systemctl daemon-reload
 
 PORT=$(awk '/^server:/{s=1;next} /^[^ #]/{s=0} s&&$1=="port:"{print $2;exit}' "$ETC/application.yml")
 PORT=${PORT:-28045}
+# 인증서 검증을 끄지 않고, 설정한 인증서로 뜬 서버인지 확인한다(인증서에 127.0.0.1이 있어야 한다).
+if [ -n "$CERT" ]; then
+  LOGIN_URL="https://127.0.0.1:$PORT/login"; CURL_TLS=(--cacert "$CERT")
+else
+  LOGIN_URL="http://127.0.0.1:$PORT/login"; CURL_TLS=()
+fi
 PREVIOUS=$(readlink "$ROOT/current" || true)
 
 start_and_wait() {
@@ -41,7 +56,7 @@ start_and_wait() {
     sleep 2
     systemctl is-active --quiet securehub || return 1
     # 로그인 화면이 열리면 웹과 DB 연결이 준비된 것이다.
-    curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$PORT/login" 2>/dev/null && return 0
+    curl -fsS "${CURL_TLS[@]}" -o /dev/null --max-time 5 "$LOGIN_URL" 2>/dev/null && return 0
   done
   return 1
 }

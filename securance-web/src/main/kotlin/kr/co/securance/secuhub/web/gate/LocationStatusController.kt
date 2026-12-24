@@ -38,8 +38,12 @@ class LocationStatusService(
         val faults = analysisRepository.countOpenFaultsByGroup(gates.keys, from)
             .associate { (it[0] as Number).toLong() to (it[1] as Number).toLong() }
 
-        return gates.map { (grpId, details) ->
-            GroupStatus(grpId, details.size, details.count { (it.dtlIp to it.dtlLaneNo) !in online }, faults[grpId] ?: 0)
+        return gates.mapNotNull { (grpId, details) ->
+            // 분석을 끈 장치는 대시보드 배너도 세지 않는다. 남는 장치가 없으면 "정상"으로 보이지 않게 뺀다.
+            val lanes = details.filter { it.analysisYn }
+            val open = faults[grpId] ?: 0
+            if (lanes.isEmpty() && open == 0L) return@mapNotNull null
+            GroupStatus(grpId, lanes.size, lanes.count { (it.dtlIp to it.dtlLaneNo) !in online }, open)
         }
     }
 }

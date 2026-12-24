@@ -69,6 +69,8 @@ fun legacyDataTypeOf(request: GateControlRequest): String {
         GateFaultCategory.SENSOR -> "RESET_OPER"
         GateFaultCategory.MOTOR -> "RESET_MOTOR"
         GateFaultCategory.FIRE -> "RESET_FIRE"
+        // 전원 장애만 푸는 리셋 명령은 없다(GateFaultCategory.of 참고).
+        GateFaultCategory.POWER -> "CONTROL"
     }
 }
 

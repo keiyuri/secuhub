@@ -11,9 +11,62 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDateTime
 
 /**
+ * 표시할 장애가 있는 분석 행의 JPQL 조건(별칭 `a`). GateControl의 `AnalFaultPresentCond`와 같은 기준이다.
+ *
+ * 실장비는 정상 상태에도 `err_type = 3`을 보내므로 장애 설명이 있는 행만 장애로 본다. 화재(`desc_gate_status07`)와
+ * 전원 장애(오브젝트 코드 `4E`)는 `has_error_event` 생성 컬럼에 포함되지 않아 따로 조건을 둔다.
+ */
+private const val FAULT_PRESENT =
+    "a.errType = 3 AND (a.analDataObjectCode = '4E' OR a.hasErrorEvent = true OR TRIM(a.descGateStatus07) <> '')"
+
+/**
+ * 사용 중인 장치의 행만 남긴다. JOIN이 아니라 EXISTS라서 행이 불어나지 않는다.
+ *
+ * 위치·그룹의 사용을 꺼도 소속 장치의 `use_yn`은 그대로 `Y`다. 게이트 트리와 지도에는 그런 장치가 나오지
+ * 않으므로 장애도 세지 않는다([GateDetailRepository.findDashboardLanes]와 같은 기준).
+ */
+private const val ACTIVE_DEVICE =
+    "EXISTS (SELECT d.dtlId FROM GateDetail d JOIN d.group g JOIN d.location l " +
+        "WHERE d.dtlIp = a.dtlIp AND d.dtlLaneNo = a.dtlLaneNo " +
+        "AND d.useYn = true AND g.useYn = true AND l.useYn = true)"
+
+/** 화면에 이벤트로 보여 줄 표시가 있는 행. 일반 OPEN/CLOSE(05)만 있는 행은 뺀다. */
+private const val EVENT_PRESENT =
+    "a.hasStatusEvent = true AND (TRIM(a.descGateStatus01) <> '' OR TRIM(a.descGateStatus02) <> '' " +
+        "OR TRIM(a.descGateStatus03) <> '' OR TRIM(a.descGateStatus04) <> '' OR TRIM(a.descGateStatus06) <> '' " +
+        "OR TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus08) <> '' OR TRIM(a.descGateStatus12) <> '')"
+
+/** 권한 범위 조건. `laneKeys`의 원소는 `dtl_ip/dtl_lane_no`이며 `restricted`가 false면 무시한다. */
+private const val IN_SCOPE =
+    "(:restricted = false OR CONCAT(a.dtlIp, '/', CAST(a.dtlLaneNo AS string)) IN :laneKeys)"
+
+/** 레인·장애 유형별 건수. [faultType]은 `power`/`fire`/`motor`/`comm`/`sensor`다. */
+interface LaneFaultCount {
+    val dtlIp: String
+    val dtlLaneNo: Int
+    val faultType: String
+    val total: Long
+    val resolved: Long
+}
+
+/** 레인별 이벤트 건수. `cNN`은 `desc_gate_statusNN`에 값이 있는 행 수다. */
+interface LaneEventCount {
+    val dtlIp: String
+    val dtlLaneNo: Int
+    val c01: Long
+    val c02: Long
+    val c03: Long
+    val c04: Long
+    val c06: Long
+    val c07: Long
+    val c08: Long
+    val c12: Long
+}
+
+/**
  * `tb_data_rcv_anal` 리포지토리.
  *
- * [findRecentUnresolvedErrors]는 레거시 뷰 `uvw_anlz_error`를 리포지토리 쿼리로 이식한 것이다
+ * [findOpenFaults]는 레거시 뷰 `uvw_anlz_error`를 리포지토리 쿼리로 이식한 것이다
  * (계획서 4.4절: DB 뷰 대신 서비스 계층).
  *
  * `resolve*` 계열은 레거시 `ClsMariaDB.UpdateResetFlag`/`UpdateResetFlagSensor`/
@@ -29,16 +82,19 @@ import java.time.LocalDateTime
 interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Long>, JpaSpecificationExecutor<DataReceiveAnalysis> {
 
     /**
-     * 실장비는 정상 상태에도 `err_type = 3`을 보내므로 장애 설명이 있는 행만 센다.
-     * 화재는 `has_error_event` 생성 컬럼에 포함되지 않아 따로 조건을 둔다.
+     * 그룹별 미해결 장애 수. 대시보드 배너와 어긋나지 않게 같은 기준([FAULT_PRESENT], [ACTIVE_DEVICE])을 쓴다.
+     *
+     * 행에 남은 그룹이 아니라 게이트의 현재 그룹으로 센다 — 게이트를 옮기면 현재 그룹이 "정상"으로 보인다.
+     * `(dtl_ip, dtl_lane_no)`는 장치마다 하나라 JOIN으로 행이 불어나지 않는다.
      */
     @Query(
         """
-        SELECT a.grpId, COUNT(a) FROM DataReceiveAnalysis a
-         WHERE a.grpId IN :grpIds AND a.errType = 3 AND a.resolveYn = 'N'
+        SELECT d.group.grpId, COUNT(a) FROM DataReceiveAnalysis a
+          JOIN GateDetail d ON d.dtlIp = a.dtlIp AND d.dtlLaneNo = a.dtlLaneNo AND d.useYn = true
+         WHERE d.group.grpId IN :grpIds AND a.resolveYn = 'N'
            AND a.analDate >= :fromDate
-           AND (a.hasErrorEvent = true OR TRIM(a.descGateStatus07) <> '')
-         GROUP BY a.grpId
+           AND $FAULT_PRESENT AND $ACTIVE_DEVICE
+         GROUP BY d.group.grpId
         """,
     )
     fun countOpenFaultsByGroup(@Param("grpIds") grpIds: Collection<Long>, @Param("fromDate") fromDate: String): List<Array<Any>>
@@ -53,39 +109,92 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
     ): List<DataReceiveAnalysis>
 
     /**
-     * `resolveYn = 'N'`(미해결) 조건 포함(적대적 리뷰 지적) — 이 조건이 없으면 운영자가 오류를
-     * 해결 처리(`resolve_yn='Y'`)해도 대시보드의 "미해결 오류" 위젯에서 사라지지 않고 5일 윈도우 내내
-     * 계속 누적되어 표시된다. 인덱스는 [V2__fix_dashboard_query_indexes.sql]도 함께 확인할 것.
+     * 미해결 장애를 최신순으로 읽는다. 화재는 `anal_tp = 'EVT'`로 분류되므로 `anal_tp`로 거르지 않는다.
+     *
+     * `anal_id`만으로 정렬하면 조건에 맞는 행이 적을 때 기본 키를 끝까지 거꾸로 훑을 수 있어,
+     * 날짜 인덱스 구간 안에서 끝나도록 `anal_date`를 앞에 둔다([findActivities]도 같다).
      */
     @Query(
         """
         SELECT a FROM DataReceiveAnalysis a
-        WHERE a.errType = 3
-          AND a.hasErrorEvent = true
-          AND a.resolveYn = 'N'
-          AND a.analTp IN ('PLM', 'STA')
-          AND a.analDate >= :sinceDate
-        ORDER BY a.analId DESC
+        WHERE a.analDate >= :sinceDate AND a.resolveYn = 'N'
+          AND $FAULT_PRESENT AND $ACTIVE_DEVICE AND $IN_SCOPE
+        ORDER BY a.analDate DESC, a.analId DESC
         """,
     )
-    fun findRecentUnresolvedErrors(sinceDate: String, pageable: Pageable): List<DataReceiveAnalysis>
-
-    /** 대시보드 SmallBox에 표시할 실제 미해결 오류 총 건수 — [findRecentUnresolvedErrors]는 상위 N건만
-     * 조회하므로 개수 표시에는 쓸 수 없다(페이지 크기로 카운트가 잘리는 버그 방지). */
-    @Query(
-        """
-        SELECT COUNT(a) FROM DataReceiveAnalysis a
-        WHERE a.errType = 3
-          AND a.hasErrorEvent = true
-          AND a.resolveYn = 'N'
-          AND a.analTp IN ('PLM', 'STA')
-          AND a.analDate >= :sinceDate
-        """,
-    )
-    fun countRecentUnresolvedErrors(sinceDate: String): Long
+    fun findOpenFaults(
+        @Param("sinceDate") sinceDate: String,
+        @Param("restricted") restricted: Boolean,
+        @Param("laneKeys") laneKeys: Collection<String>,
+        pageable: Pageable,
+    ): List<DataReceiveAnalysis>
 
     /**
-     * 게이트 전체 장애 해제(레거시 `UpdateResetFlag` — 조건 `has_error_event = 1`).
+     * 장애와 이벤트를 섞어 최신순으로 읽는다. 해결된 장애도 포함한다.
+     *
+     * 화재는 장애이면서 이벤트라, 사용하지 않는 장치의 화재가 이벤트 조건으로 들어와 "미해결 장애"로 보이지
+     * 않게 한다. `NOT (...)`은 설명 컬럼이 NULL이면 결과도 NULL이 되어 정상 이벤트까지 빠지므로 CASE를 쓴다.
+     */
+    @Query(
+        """
+        SELECT a FROM DataReceiveAnalysis a
+        WHERE a.analDate >= :sinceDate
+          AND (($FAULT_PRESENT AND $ACTIVE_DEVICE)
+               OR ($EVENT_PRESENT AND CASE WHEN $FAULT_PRESENT THEN 1 ELSE 0 END = 0))
+          AND $IN_SCOPE
+        ORDER BY a.analDate DESC, a.analId DESC
+        """,
+    )
+    fun findActivities(
+        @Param("sinceDate") sinceDate: String,
+        @Param("restricted") restricted: Boolean,
+        @Param("laneKeys") laneKeys: Collection<String>,
+        pageable: Pageable,
+    ): List<DataReceiveAnalysis>
+
+    /**
+     * 장애 유형별 발생·해결 건수. 한 행에 표시가 여럿이면 위에 적은 유형 하나로만 센다(GateControl과 같은 우선순위).
+     * 권한 범위는 부르는 쪽에서 레인으로 거른다 — 사용자 수와 관계없이 한 번만 읽기 위해서다.
+     */
+    @Query(
+        """
+        SELECT a.dtlIp AS dtlIp, a.dtlLaneNo AS dtlLaneNo,
+               CASE WHEN a.analDataObjectCode = '4E' THEN 'power'
+                    WHEN TRIM(a.descGateStatus07) <> '' THEN 'fire'
+                    WHEN UPPER(a.descGateStatus10) LIKE '%MOTOR%' OR UPPER(a.descGateStatus11) LIKE '%MOTOR%' THEN 'motor'
+                    WHEN UPPER(a.descGateStatus09) LIKE '%COMMUNICATION%' THEN 'comm'
+                    ELSE 'sensor' END AS faultType,
+               COUNT(a) AS total,
+               SUM(CASE WHEN a.resolveYn = 'Y' THEN 1 ELSE 0 END) AS resolved
+          FROM DataReceiveAnalysis a
+         WHERE a.analDate >= :sinceDate AND $FAULT_PRESENT AND $ACTIVE_DEVICE
+         GROUP BY dtlIp, dtlLaneNo, faultType
+        """,
+    )
+    fun countFaultsByLane(@Param("sinceDate") sinceDate: String): List<LaneFaultCount>
+
+    /** 이벤트 유형별 건수. 한 행에 표시가 여럿이면 유형마다 센다. */
+    @Query(
+        """
+        SELECT a.dtlIp AS dtlIp, a.dtlLaneNo AS dtlLaneNo,
+               SUM(CASE WHEN TRIM(a.descGateStatus01) <> '' THEN 1 ELSE 0 END) AS c01,
+               SUM(CASE WHEN TRIM(a.descGateStatus02) <> '' THEN 1 ELSE 0 END) AS c02,
+               SUM(CASE WHEN TRIM(a.descGateStatus03) <> '' THEN 1 ELSE 0 END) AS c03,
+               SUM(CASE WHEN TRIM(a.descGateStatus04) <> '' THEN 1 ELSE 0 END) AS c04,
+               SUM(CASE WHEN TRIM(a.descGateStatus06) <> '' THEN 1 ELSE 0 END) AS c06,
+               SUM(CASE WHEN TRIM(a.descGateStatus07) <> '' THEN 1 ELSE 0 END) AS c07,
+               SUM(CASE WHEN TRIM(a.descGateStatus08) <> '' THEN 1 ELSE 0 END) AS c08,
+               SUM(CASE WHEN TRIM(a.descGateStatus12) <> '' THEN 1 ELSE 0 END) AS c12
+          FROM DataReceiveAnalysis a
+         WHERE a.analDate >= :sinceDate AND $EVENT_PRESENT
+         GROUP BY a.dtlIp, a.dtlLaneNo
+        """,
+    )
+    fun countEventsByLane(@Param("sinceDate") sinceDate: String): List<LaneEventCount>
+
+    /**
+     * 게이트 전체 장애 해제(레거시 `UpdateResetFlag` — 조건 `has_error_event = 1`). 전원 장애(`4E`)는 생성
+     * 컬럼에 들어가지 않아 따로 더한다. 화재만 있는 행은 리셋으로 풀지 않는다(장비가 신호를 내려야 한다).
      * 생성 컬럼을 그대로 조건에 써서 인덱스를 탄다(문서 정정, 2026-09-01 DB 점검 — 원래 이름
      * `IDX_ANAL_ERR3_SCAN(err_type, has_error_event, anal_id)`은 [V2__fix_dashboard_query_indexes.sql]이
      * `idx_anal_err3_tp_date(err_type, has_error_event, resolve_yn, anal_tp, anal_date)`로 대체한 뒤로
@@ -98,7 +207,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         UPDATE DataReceiveAnalysis a
            SET a.resolveYn = 'Y', a.resolveDate = :resolvedAt, a.resolveUser = :resolvedBy
          WHERE a.errType = 3 AND a.resolveYn = 'N'
-           AND a.hasErrorEvent = true
+           AND (a.hasErrorEvent = true OR a.analDataObjectCode = '4E')
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
            AND a.analDate >= :fromDate AND a.analDate <= :toDate
         """,
@@ -158,6 +267,27 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         """,
     )
     fun resolveMotorErrors(
+        @Param("dtlIp") dtlIp: String,
+        @Param("dtlLaneNo") dtlLaneNo: Int,
+        @Param("fromDate") fromDate: String,
+        @Param("toDate") toDate: String,
+        @Param("resolvedBy") resolvedBy: String,
+        @Param("resolvedAt") resolvedAt: LocalDateTime,
+    ): Int
+
+    /** 전원 장애 해제(오브젝트 코드 `4E`). 레거시에는 대응하는 해제가 없어 행이 계속 남았다. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+        """
+        UPDATE DataReceiveAnalysis a
+           SET a.resolveYn = 'Y', a.resolveDate = :resolvedAt, a.resolveUser = :resolvedBy
+         WHERE a.errType = 3 AND a.resolveYn = 'N'
+           AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
+           AND a.analDate >= :fromDate AND a.analDate <= :toDate
+           AND a.analDataObjectCode = '4E'
+        """,
+    )
+    fun resolvePowerErrors(
         @Param("dtlIp") dtlIp: String,
         @Param("dtlLaneNo") dtlLaneNo: Int,
         @Param("fromDate") fromDate: String,
@@ -245,17 +375,16 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         """
         SELECT a FROM DataReceiveAnalysis a
         WHERE a.analId > :sinceExclusive
-          AND a.errType = 3
-          AND a.hasErrorEvent = true
+          AND $FAULT_PRESENT AND $ACTIVE_DEVICE
           AND a.resolveYn = 'N'
-          AND a.analTp IN ('PLM', 'STA')
         ORDER BY a.analId ASC
         """,
     )
     fun findNewUnresolvedErrors(@Param("sinceExclusive") sinceExclusive: Long, limit: Pageable): List<DataReceiveAnalysis>
 
     /**
-     * 앱 기동 시 `lastSeenAnalId` 기준선을 잡는 데 쓰는 "PLM/STA 스트림 전체의 최신 anal_id".
+     * 앱 기동 시 `lastSeenAnalId` 기준선을 잡는 데 쓰는 최신 anal_id. 2026-12-24부터 유형과 관계없이
+     * 테이블 전체에서 구한다 — 화재(EVT)까지 포함해야 하고, 조건을 붙이면 인덱스를 타지 못한다.
      *
      * 버그 수정(2026-08-14, `/codex:adversarial-review` [high] 지적): 이전에는 [findNewUnresolvedErrors]와
      * 동일하게 `resolve_yn = 'N'` 조건을 걸었다 — 운영 DB처럼 오류 대부분이 이미 해결 처리된
@@ -274,9 +403,6 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
     @Query(
         """
         SELECT MAX(a.analId) FROM DataReceiveAnalysis a
-        WHERE a.errType = 3
-          AND a.hasErrorEvent = true
-          AND a.analTp IN ('PLM', 'STA')
         """,
     )
     fun findMaxErrorAnalId(): Long?

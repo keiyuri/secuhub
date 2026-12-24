@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--/*
   계획서 5.2절: 위젯 추가/수정 가능한 관리자 대시보드.
-  Phase 3(계획서 4절 확정 결정: "WebSocket + 폴링")부터 SmallBox 4종 + 오류 테이블이
+  Phase 3(계획서 4절 확정 결정: "WebSocket + 폴링")부터 배너·지표·통계·목록이
   dashboard-realtime.js를 통해 실시간 갱신된다 — id="rt-*"는 그 스크립트가 갱신 대상을
   찾는 훅이다(서버 최초 렌더값은 페이지 로드 직후 값, 이후 WebSocket push로 대체됨).
 */-->
@@ -11,6 +11,29 @@
 <head><title>대시보드</title></head>
 <body>
 <div layout:fragment="content">
+  <style>
+    /* 새 값을 받지 못하는 동안 화면의 값이 현재 값으로 읽히지 않게 흐리게 한다. */
+    .rt-stale .rt-values { opacity: .5; }
+    .connectedSortable > .card { margin-bottom: 1rem; }
+    .connectedSortable th { white-space: nowrap; }
+    .rt-feed { max-height: 420px; overflow: auto; }
+    .rt-map { position: relative; }
+    .rt-map img { width: 100%; height: auto; display: block; }
+    .rt-map .rt-map-group { position: absolute; transform: translate(-50%, -50%); }
+    .rt-map-group { white-space: nowrap; }
+  </style>
+
+  <!--/* 상태 배너. 갱신 시각은 매초 바뀌므로 화면 낭독기가 읽는 영역(role=status) 밖에 둔다. */-->
+  <div id="rt-banner" class="d-flex flex-wrap align-items-center gap-3 rounded p-3 mb-3"
+       th:with="level=${view.banner.level.name()}"
+       th:attr="data-level=${level}"
+       th:classappend="${level == 'OK' ? 'text-bg-success' : level == 'WARN' ? 'text-bg-warning' : level == 'CRIT' ? 'text-bg-danger' : 'text-bg-secondary'}">
+    <div role="status" class="d-flex flex-wrap align-items-center gap-3">
+      <strong id="rt-banner-label" class="fs-4" th:text="${view.banner.label}">◌ 확인 불가</strong>
+      <span id="rt-banner-detail" th:text="${view.banner.detail}">상태</span>
+    </div>
+    <span id="rt-banner-updated" class="ms-auto small"></span>
+  </div>
 
   <!-- 1행: 게이트 트리뷰(왼쪽) + 요약 지표(SmallBox, 오른쪽 가로 배치) — 2026-08-21 레이아웃 개편.
        Phase 10: #18 대시보드 게이트 트리뷰 — LOC/GRP/DTL 3계층 + 연결상태 아이콘 + 우클릭 제어 메뉴.
@@ -80,7 +103,7 @@
       </div>
     </div>
 
-    <div class="col-lg-4">
+    <div class="col-lg-4 rt-values">
       <!-- 2026-08-21(3차 수정): small-box.html의 th:fragment 루트 div는 자기 자신의
            class="small-box text-bg-*"를 갖고 있다 — 바로 이 div에 th:replace를 걸면 호스트 div의
            class="col-6"는 통째로 버려지고 프래그먼트 자신의 class로 완전히 대체된다(Thymeleaf
@@ -92,39 +115,115 @@
            적용되게 한다. -->
       <div class="row">
         <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-online-count', ${summary.onlineGateCount}, '온라인 게이트', 'bi-hdd-network', 'success', '/gates/reset', '자세히')}"></div></div>
+               'rt-online-count', ${view.summary.onlineGateCount ?: '—'}, '온라인 게이트', 'bi-hdd-network', 'success', '/gates/reset', '자세히')}"></div></div>
         <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-offline-count', ${summary.offlineGateCount}, '오프라인 게이트', 'bi-hdd-network-fill', 'danger', '/gates/reset', '자세히')}"></div></div>
+               'rt-offline-count', ${view.summary.offlineGateCount ?: '—'}, '오프라인 게이트', 'bi-hdd-network-fill', 'danger', '/gates/reset', '자세히')}"></div></div>
         <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-unresolved-count', ${summary.unresolvedErrorCount}, '미해결 오류', 'bi-exclamation-triangle', 'warning', '/reports/events?resolveYn=N', '자세히')}"></div></div>
+               'rt-unresolved-count', ${view.summary.unresolvedErrorCount ?: '—'}, '미해결 장애(7일)', 'bi-exclamation-triangle', 'warning', '/reports/events?resolveYn=N&amp;faultOnly=true', '자세히')}"></div></div>
         <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-traffic-count', ${summary.todayTrafficCount}, '오늘 통행량', 'bi-people', 'info', '/control/history', '자세히')}"></div></div>
+               'rt-traffic-count', ${view.summary.todayTrafficCount ?: '—'}, '오늘 통행량', 'bi-people', 'info', '/control/history', '자세히')}"></div></div>
       </div>
     </div>
   </div>
 
   <!-- 2행: 나머지 위젯 카드 컬럼 — SortableJS 드래그 재배치(계획서 5.2절), 위젯 추가/삭제는 후속 작업 -->
-  <div class="row">
+  <div class="row mt-3">
     <div class="col-lg-7 connectedSortable">
 
+      <div id="widget-map-src" th:replace="~{fragments/widgets/card :: card(
+             'widget-map', '위치 지도', 'primary', 'outline',
+             true, true, true, ~{::#mapBody})}">
+        <th:block id="mapBody" th:remove="tag">
+          <div id="rt-map-widget">
+            <p th:if="${#lists.isEmpty(mapLocations)}" class="text-muted mb-0">표시할 위치가 없습니다.</p>
+            <select th:if="${#lists.size(mapLocations) > 1}" id="rt-map-select"
+                    class="form-select form-select-sm mb-2" aria-label="지도에 표시할 위치">
+              <option th:each="loc : ${mapLocations}" th:value="${loc.locId}" th:text="${loc.name}">위치</option>
+            </select>
+            <section th:each="loc, iter : ${mapLocations}" class="rt-map-location"
+                     th:classappend="${iter.first ? '' : 'd-none'}" th:attr="data-loc-id=${loc.locId}">
+              <h4 class="fs-6" th:if="${#lists.size(mapLocations) == 1}" th:text="${loc.name}">위치</h4>
+              <p th:if="${loc.notice != null}" class="text-muted small mb-2">
+                <span th:text="${loc.notice}">안내</span>
+                <a th:href="@{/gates/locations/{id}/map(id=${loc.locId})}">위치 배치도 열기</a>
+              </p>
+              <div th:if="${loc.imageName != null}" class="rt-map border">
+                <img th:src="@{/loc-images/{f}(f=${loc.imageName})}" th:alt="${loc.name + ' 배치도'}" loading="lazy">
+                <a th:each="grp : ${loc.placed}" class="rt-map-group badge text-bg-secondary text-decoration-none"
+                   th:href="@{/reports/events(locId=${loc.locId},grpId=${grp.grpId},resolveYn='N',faultOnly=true)}"
+                   th:style="|left:${grp.left}%;top:${grp.top}%;|"
+                   th:attr="data-grp-id=${grp.grpId},data-grp-name=${grp.name}"
+                   th:text="|◌ ${grp.name}|">그룹</a>
+              </div>
+              <div th:unless="${#lists.isEmpty(loc.unplaced)}" class="mt-2">
+                <span class="small text-muted" th:text="|지도에 놓이지 않은 그룹 ${#lists.size(loc.unplaced)}개|">미배치</span>
+                <div class="d-flex flex-wrap gap-1 mt-1">
+                  <a th:each="grp : ${loc.unplaced}" class="rt-map-group badge text-bg-secondary text-decoration-none"
+                     th:href="@{/reports/events(locId=${loc.locId},grpId=${grp.grpId},resolveYn='N',faultOnly=true)}"
+                     th:attr="data-grp-id=${grp.grpId},data-grp-name=${grp.name}"
+                     th:text="|◌ ${grp.name}|">그룹</a>
+                </div>
+              </div>
+            </section>
+            <p th:unless="${#lists.isEmpty(mapLocations)}" class="small text-muted mt-2 mb-0">
+              ■ 장애(7일 미해결) · ✕ 미연결 · ● 정상 · ◌ 확인 불가
+            </p>
+          </div>
+        </th:block>
+      </div>
+
       <div id="widget-gate-errors-src" th:replace="~{fragments/widgets/card :: card(
-             'widget-gate-errors', '게이트 상태 요약 (uvw_anlz_error 대응)', 'danger', 'outline',
+             'widget-gate-errors', '미해결 장애 (최근 7일, 최신 8건)', 'danger', 'outline',
              true, true, true, ~{::#gateErrorsBody})}">
         <th:block id="gateErrorsBody" th:remove="tag">
-          <div class="table-responsive">
+          <div class="table-responsive rt-values">
             <table class="table table-sm table-striped">
               <thead>
-                <tr><th>게이트</th><th>오류</th><th>발생일시</th><th>해결여부</th></tr>
+                <tr><th>발생일시</th><th>장치</th><th>레인</th><th>유형</th><th>내용</th></tr>
               </thead>
-              <tbody>
-                <tr th:if="${#lists.isEmpty(recentErrors)}">
-                  <td colspan="4" class="text-center text-muted">최근 미해결 오류가 없습니다.</td>
+              <tbody id="rt-recent-errors">
+                <tr th:if="${view.recentErrors == null}">
+                  <td colspan="5" class="text-center text-danger">목록을 읽지 못했습니다.</td>
                 </tr>
-                <tr th:each="err : ${recentErrors}">
-                  <td th:text="${@ipDisplay.mask(err.dtlIp)}">IP</td>
-                  <td th:text="${err.description}">오류 설명</td>
-                  <td th:text="${err.analDate}">일시</td>
-                  <td th:text="${err.resolveYn}">N</td>
+                <tr th:if="${view.recentErrors != null and view.recentErrors.isEmpty()}">
+                  <td colspan="5" class="text-center text-muted">최근 미해결 장애가 없습니다.</td>
+                </tr>
+                <tr th:each="row : ${view.recentErrors}">
+                  <td class="text-nowrap" th:text="${row.occurredAt}">일시</td>
+                  <td th:text="${row.deviceName.isEmpty() ? @ipDisplay.mask(row.dtlIp) : row.deviceName}">장치</td>
+                  <td th:text="${row.dtlLaneNo}">1</td>
+                  <td class="text-nowrap" th:text="${row.typeName}">유형</td>
+                  <td th:text="${row.description}">내용</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </th:block>
+      </div>
+
+      <div id="widget-activities-src" th:replace="~{fragments/widgets/card :: card(
+             'widget-activities', '최근 장애·이벤트 (최근 7일, 최신 50건)', 'secondary', 'outline',
+             true, true, true, ~{::#activitiesBody})}">
+        <th:block id="activitiesBody" th:remove="tag">
+          <div class="table-responsive rt-feed rt-values" tabindex="0" role="region" aria-label="최근 장애·이벤트">
+            <table class="table table-sm table-striped">
+              <thead>
+                <tr><th>발생일시</th><th>장치</th><th>레인</th><th>유형</th><th>상태</th></tr>
+              </thead>
+              <tbody id="rt-activities">
+                <tr th:if="${view.activities == null}">
+                  <td colspan="5" class="text-center text-danger">목록을 읽지 못했습니다.</td>
+                </tr>
+                <tr th:if="${view.activities != null and view.activities.isEmpty()}">
+                  <td colspan="5" class="text-center text-muted">최근 장애·이벤트가 없습니다.</td>
+                </tr>
+                <tr th:each="row : ${view.activities}">
+                  <td class="text-nowrap" th:text="${row.occurredAt}">일시</td>
+                  <td th:text="${row.deviceName.isEmpty() ? @ipDisplay.mask(row.dtlIp) : row.deviceName}">장치</td>
+                  <td th:text="${row.dtlLaneNo}">1</td>
+                  <td><span class="badge" th:classappend="${row.fault ? 'text-bg-danger' : 'text-bg-info'}"
+                            th:text="${row.fault ? '장애' : '이벤트'}">장애</span> <span th:text="${row.typeName}">유형</span></td>
+                  <td class="text-nowrap" th:text="${!row.fault ? '-' : (row.resolved ? '해결' : '미해결')}">미해결</td>
                 </tr>
               </tbody>
             </table>
@@ -137,11 +236,59 @@
     <div class="col-lg-5 connectedSortable">
 
       <div id="widget-traffic-src" th:replace="~{fragments/widgets/card :: card(
-             'widget-traffic', '통행량 (uvw_user_cnt 대응)', 'info', 'outline',
+             'widget-traffic', '오늘 인원', 'info', 'outline',
              true, true, false, ~{::#trafficBody})}">
         <th:block id="trafficBody" th:remove="tag">
-          <div th:replace="~{fragments/widgets/info-box :: infoBox(
-                 '오늘 총 통행량', ${summary.todayTrafficCount}, 'bi-graph-up', 'info', null, null)}"></div>
+          <div class="row text-center rt-values">
+            <div class="col-4"><div class="text-muted small">입장</div>
+              <div id="rt-people-in" class="fs-3" th:text="${view.summary.people?.inCount ?: '—'}">0</div></div>
+            <div class="col-4"><div class="text-muted small">퇴장</div>
+              <div id="rt-people-out" class="fs-3" th:text="${view.summary.people?.outCount ?: '—'}">0</div></div>
+            <div class="col-4"><div class="text-muted small">잔류</div>
+              <div id="rt-people-remaining" class="fs-3" th:text="${view.summary.people?.remaining ?: '—'}">0</div></div>
+          </div>
+        </th:block>
+      </div>
+
+      <div id="widget-fault-stats-src" th:replace="~{fragments/widgets/card :: card(
+             'widget-fault-stats', '장애 유형별 건수 (최근 7일)', 'danger', 'outline',
+             true, true, false, ~{::#faultStatsBody})}">
+        <th:block id="faultStatsBody" th:remove="tag">
+          <table class="table table-sm mb-0 rt-values">
+            <thead>
+              <tr><th>유형</th><th class="text-end">발생</th><th class="text-end">해결</th><th class="text-end">미해결</th></tr>
+            </thead>
+            <tbody id="rt-fault-stats">
+              <tr th:if="${view.faultStats == null}">
+                <td colspan="4" class="text-center text-danger">통계를 읽지 못했습니다.</td>
+              </tr>
+              <tr th:each="stat : ${view.faultStats}">
+                <td th:text="${stat.name}">유형</td>
+                <td class="text-end" th:text="${stat.total}">0</td>
+                <td class="text-end" th:text="${stat.resolved}">0</td>
+                <td class="text-end" th:classappend="${stat.unresolved > 0 ? 'fw-bold text-danger' : ''}" th:text="${stat.unresolved}">0</td>
+              </tr>
+            </tbody>
+          </table>
+        </th:block>
+      </div>
+
+      <div id="widget-event-stats-src" th:replace="~{fragments/widgets/card :: card(
+             'widget-event-stats', '이벤트 유형별 건수 (최근 7일)', 'info', 'outline',
+             true, true, false, ~{::#eventStatsBody})}">
+        <th:block id="eventStatsBody" th:remove="tag">
+          <table class="table table-sm mb-0 rt-values">
+            <thead><tr><th>유형</th><th class="text-end">발생</th></tr></thead>
+            <tbody id="rt-event-stats">
+              <tr th:if="${view.eventStats == null}">
+                <td colspan="2" class="text-center text-danger">통계를 읽지 못했습니다.</td>
+              </tr>
+              <tr th:each="stat : ${view.eventStats}">
+                <td th:text="${stat.name}">유형</td>
+                <td class="text-end" th:text="${stat.count}">0</td>
+              </tr>
+            </tbody>
+          </table>
         </th:block>
       </div>
 
@@ -160,6 +307,7 @@
         </div>
         <div class="modal-body">
           <dl class="row mb-0">
+            <dt class="col-4">장치</dt><dd class="col-8 rt-alert-device">-</dd>
             <dt class="col-4">게이트 IP</dt><dd class="col-8 rt-alert-ip">-</dd>
             <dt class="col-4">내용</dt><dd class="col-8 rt-alert-desc">-</dd>
             <dt class="col-4">발생일시</dt><dd class="col-8 rt-alert-date">-</dd>
@@ -182,6 +330,7 @@
 <th:block layout:fragment="scripts">
   <script th:src="@{/js/dashboard-widgets.js}"></script>
   <script th:src="@{/js/dashboard-realtime.js}"></script>
+  <script th:src="@{/js/dashboard-map.js}"></script>
   <script th:src="@{/js/gate-tree.js}"></script>
 </th:block>
 </body>

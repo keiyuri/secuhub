@@ -73,7 +73,7 @@ import java.time.format.DateTimeFormatter
  * 포기한다(둘 다 로그 + 카운터만 남긴다, [GateDbWriteQueue] KDoc 참고). 처음에는(0003 항목) 이
  * write가 실제로 빠져도 다음 성공한 write가 PREV 조회(`findLatestBefore`)로 **마지막으로 실제
  * 저장된 행**을 기준 삼아 델타를 다시 계산하므로(`usp_process_status` 원문 그대로), 드롭된 구간의
- * 통행량이 다음 성공 분 버킷에 합쳐져 들어갈 뿐 하루 합계(`sumUserCountToday`)에서 사라지지는
+ * 통행량이 다음 성공 분 버킷에 합쳐져 들어갈 뿐 하루 합계(`sumCountsByLane`)에서 사라지지는
  * 않는다는 self-healing 근거로 문서화만 하고 코드는 그대로 두었었다 — 다만 분 단위 시계열
  * 해상도(어느 분에 얼마나 통행했는지) 자체는 여전히 영구히 비어 남는 문제가 있었고, 사용자가
  * 이를 문서화만으로는 부족하다고 판단해 실제 durable 재작성을 요청했다.

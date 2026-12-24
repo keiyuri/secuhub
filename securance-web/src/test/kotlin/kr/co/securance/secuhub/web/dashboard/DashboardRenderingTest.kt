@@ -1,0 +1,126 @@
+package kr.co.securance.secuhub.web.dashboard
+
+import kr.co.securance.secuhub.domain.entity.GateGroup
+import kr.co.securance.secuhub.domain.entity.GateLocation
+import kr.co.securance.secuhub.web.common.IpDisplayUtil
+import kr.co.securance.secuhub.web.gate.GateGroupService
+import kr.co.securance.secuhub.web.gate.GateLocationService
+import kr.co.securance.secuhub.web.menu.MenuProvider
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.mockito.Mockito.`when`
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.SpringBootConfiguration
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Import
+import org.springframework.security.test.context.support.WithMockUser
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.get
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+
+// UserControllerTest와 같은 이유로 @WebMvcTest가 기준으로 삼을 최소 설정을 이 패키지에 둔다.
+@SpringBootConfiguration
+@EnableAutoConfiguration
+class DashboardWebTestConfiguration
+
+/** 대시보드 템플릿을 실제로 렌더링한다 — 값이 없을 때(null)와 있을 때, 지도 배치를 확인한다. */
+@WebMvcTest(DashboardController::class)
+@Import(DashboardController::class, DashboardMapService::class, IpDisplayUtil::class)
+class DashboardRenderingTest {
+
+    @Autowired private lateinit var mockMvc: MockMvc
+    @MockitoBean private lateinit var dashboardService: DashboardService
+    @MockitoBean private lateinit var menuProvider: MenuProvider
+    @MockitoBean private lateinit var scopeProvider: AccessScopeProvider
+    @MockitoBean private lateinit var locationService: GateLocationService
+    @MockitoBean private lateinit var groupService: GateGroupService
+
+    @BeforeEach
+    fun setUp() {
+        `when`(menuProvider.menu()).thenReturn(emptyList())
+        `when`(scopeProvider.allowedLanes()).thenReturn(null)
+    }
+
+    private fun render(view: DashboardView): String {
+        `when`(dashboardService.loadDashboard(null)).thenReturn(view)
+        return mockMvc.get("/dashboard") { with(csrf()) }.andExpect { status { isOk() } }.andReturn().response.contentAsString
+    }
+
+    private val failed = DashboardView(DashboardSummary(null, null, null, null), null)
+
+    @Test
+    @WithMockUser
+    fun `읽은 값을 배너와 표에 그린다`() {
+        val html = render(
+            DashboardView(
+                summary = DashboardSummary(3, 1, 2, 14, 4, 0, PeopleCount(9, 4)),
+                recentErrors = listOf(ActivityRow("192.0.2.1", 1, "", "2026-12-24 11:05", true, "모터 오류", "MAIN MOTOR", false)),
+                banner = DashboardBanner(BannerLevel.CRIT, "미해결 장애 2건"),
+                faultStats = listOf(FaultStat("fire", "화재 경보", 7, 5)),
+                eventStats = listOf(EventStat("02", "뒤따름", 6)),
+                activities = listOf(ActivityRow("192.0.2.1", 2, "정문 2", "2026-12-24 11:06", false, "뒤따름", "뒤따름", false)),
+            ),
+        )
+
+        assertContains(html, "■ 장애")
+        assertContains(html, "text-bg-danger")
+        assertContains(html, Regex("id=\"rt-people-remaining\"[^>]*>5<"))
+        assertContains(html, "*.0.2.1")
+        assertFalse(html.contains("192.0.2.1"), "장치명이 없을 때도 IP 원본을 화면에 내보내지 않는다")
+        assertContains(html, "정문 2")
+        assertContains(html, ">이벤트</span>")
+        // 카드 본문이 두 번 렌더링되면 실시간 갱신이 앞쪽 하나에만 반영된다.
+        listOf("rt-activities", "rt-recent-errors", "rt-fault-stats", "rt-event-stats", "rt-people-in", "rt-map-widget")
+            .forEach { assertEquals(2, html.split("id=\"$it\"").size, it) }
+    }
+
+    @Test
+    @WithMockUser
+    fun `읽지 못한 값은 0이 아니라 줄표와 안내로 보여 준다`() {
+        val html = render(failed)
+
+        assertContains(html, "◌ 확인 불가")
+        assertContains(html, Regex("id=\"rt-people-in\"[^>]*>—<"))
+        assertContains(html, Regex("id=\"rt-online-count\"[^>]*>—<"))
+        assertContains(html, "목록을 읽지 못했습니다.")
+        assertContains(html, "통계를 읽지 못했습니다.")
+        assertContains(html, "표시할 위치가 없습니다.")
+    }
+
+    @Test
+    @WithMockUser
+    fun `지도에 그룹을 백분율로 놓고 놓이지 않은 그룹과 이미지가 없는 위치를 따로 알린다`() {
+        val main = GateLocation(locId = 1L, locName = "본관", locMap = "map.png", locMapWidth = 800, locMapHeight = 400)
+        val annex = GateLocation(locId = 2L, locName = "별관")
+        `when`(locationService.findAllActive()).thenReturn(listOf(annex, main))
+        `when`(locationService.mapImageFileExists("map.png")).thenReturn(true)
+        `when`(groupService.findAllActiveByLocation(null)).thenReturn(
+            listOf(
+                GateGroup(grpId = 1L, location = main, grpName = "정문", grpX = 100, grpY = 50),
+                GateGroup(grpId = 2L, location = main, grpName = "후문"),
+                GateGroup(grpId = 3L, location = main, grpName = "범위 밖", grpX = 900, grpY = 50),
+                GateGroup(grpId = 4L, location = annex, grpName = "별관 그룹", grpX = 10, grpY = 10),
+            ),
+        )
+
+        val html = render(failed)
+
+        assertContains(html, "/loc-images/map.png")
+        assertContains(html, "left:12.5%;top:12.5%;")
+        assertContains(html, "left:100.0%;")
+        assertContains(html, "지도에 놓이지 않은 그룹 1개")
+        assertContains(html, "등록된 배치도 이미지가 없습니다.")
+        assertContains(html, "◌ 별관 그룹")
+        assertContains(html, "id=\"rt-map-select\"")
+        // 정상 상태 행도 미해결로 남으므로 장애만 보기를 켜야 마커의 건수와 이력이 맞는다.
+        assertContains(html, "/reports/events?locId=1&amp;grpId=1&amp;resolveYn=N&amp;faultOnly=true")
+        assertContains(html, "/reports/events?locId=2&amp;grpId=4&amp;resolveYn=N&amp;faultOnly=true")
+        assertContains(html, Regex("/reports/events\\?resolveYn=N&(amp;)?faultOnly=true"))
+    }
+}

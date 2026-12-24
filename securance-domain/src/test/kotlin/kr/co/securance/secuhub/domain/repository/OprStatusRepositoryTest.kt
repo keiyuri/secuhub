@@ -102,13 +102,17 @@ class OprStatusRepositoryTest {
     }
 
     @Test
-    fun `sumUserCountToday는 당일 분단위 증가분 합계를 반환한다`() {
-        entityManager.persistAndFlush(sample(oprDate = "202608260900", oprSeq = 1, userCount = 3))
-        entityManager.persistAndFlush(sample(oprDate = "202608261000", oprSeq = 1, userCount = 5))
+    fun `sumCountsByLane은 당일 통행과 입장 퇴장을 레인별로 더한다`() {
+        entityManager.persistAndFlush(sample(oprDate = "202608252359", userCount = 100))
+        entityManager.persistAndFlush(sample(oprDate = "202608260900", userCount = 3))
+        entityManager.persistAndFlush(sample(oprDate = "202608261000", userCount = 5))
+        entityManager.persistAndFlush(sample(oprDate = "202608261000", dtlLaneNo = 2).apply { inCount = null; outCount = null })
+        entityManager.persistAndFlush(sample(oprDate = "202608261100", dtlLaneNo = 2).apply { useYn = "N" })
         entityManager.clear()
 
-        val sum = repository.sumUserCountToday("202608260000", "202608262359")
+        val rows = repository.sumCountsByLane("202608260000", "202608262359").associateBy { it.dtlLaneNo }
 
-        assertEquals(8L, sum)
+        assertEquals(listOf(8L, 4L, 2L), rows.getValue(1).let { listOf(it.userCount, it.inCount, it.outCount) })
+        assertEquals(listOf(3L, 0L, 0L), rows.getValue(2).let { listOf(it.userCount, it.inCount, it.outCount) })
     }
 }

@@ -9,6 +9,7 @@ import kr.co.securance.secuhub.web.dashboard.DashboardView
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import kr.co.securance.secuhub.web.security.scopeProviderOf
 import org.mockito.ArgumentMatchers.anyLong
+import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -92,12 +93,38 @@ class DashboardPushServiceTest {
         val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
         val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
         `when`(webSocketHandler.hasSessions()).thenReturn(true)
+        `when`(webSocketHandler.connectedUsers()).thenReturn(setOf<String?>(null))
 
         val service = DashboardPushService(dashboardService, analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf())
         service.pushSummary()
 
         verify(dashboardService).loadDashboard()
         verify(webSocketHandler).sendToUsers(anyKt(), anyKt())
+    }
+
+    @Test
+    fun `권한 범위가 같은 사용자는 요약을 한 번만 계산해 함께 보낸다`() {
+        val lanes = setOf("192.168.0.10" to 1)
+        val dashboardService = mock(DashboardService::class.java)
+        val view = DashboardView(DashboardSummary(1, 0, 0, 0), emptyList())
+        `when`(dashboardService.loadDashboard(null)).thenReturn(view)
+        `when`(dashboardService.loadDashboard(lanes)).thenReturn(view)
+        val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
+        `when`(webSocketHandler.hasSessions()).thenReturn(true)
+        `when`(webSocketHandler.connectedUsers()).thenReturn(setOf("admin", "limited1", "limited2"))
+        val scopeProvider = mock(AccessScopeProvider::class.java)
+        `when`(scopeProvider.allowedLanesOf("admin")).thenReturn(null)
+        `when`(scopeProvider.allowedLanesOf("limited1")).thenReturn(lanes)
+        `when`(scopeProvider.allowedLanesOf("limited2")).thenReturn(lanes.toSet())
+        val sent = mutableListOf<Set<String?>>()
+        doAnswer { sent += it.getArgument<Set<String?>>(0); null }.`when`(webSocketHandler).sendToUsers(anyKt(), anyKt())
+
+        DashboardPushService(
+            dashboardService, mock(DataReceiveAnalysisRepository::class.java), webSocketHandler, ObjectMapper(), scopeProvider,
+        ).pushSummary()
+
+        assertEquals(setOf(setOf<String?>("admin"), setOf<String?>("limited1", "limited2")), sent.toSet())
+        verify(dashboardService, times(1)).loadDashboard(lanes)
     }
 
     @Test
@@ -118,7 +145,7 @@ class DashboardPushServiceTest {
     @Test
     fun `기준선 이후 신규 오류는 팝업으로 브로드캐스트되고 기준선이 전진한다`() {
         val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
-        `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(10L)
+        `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(10L, 11L)
         val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
         val service = DashboardPushService(
             mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
@@ -132,7 +159,9 @@ class DashboardPushServiceTest {
 
         verify(webSocketHandler).sendToUsers(anyKt(), anyKt())
 
-        // 세 번째 폴링에서는 이미 처리한 11번을 다시 조회하지 않는다 — 기준선이 11로 전진했는지 확인.
+        // 기준선은 네 폴링 늦게 11로 전진한다. 그사이 11번이 다시 읽혀도 두 번 알리지 않는다.
+        repeat(4) { service.pushNewAlerts() }
+        verify(webSocketHandler, times(1)).sendToUsers(anyKt(), anyKt())
         `when`(analysisRepository.findNewUnresolvedErrors(anyLong(), anyKt())).thenReturn(emptyList())
         service.pushNewAlerts()
         verify(analysisRepository).findNewUnresolvedErrors(org.mockito.ArgumentMatchers.eq(11L), anyKt())
@@ -231,7 +260,7 @@ class DashboardPushServiceTest {
     @Test
     fun `배치 한 번에 여러 건이 와도 각각 브로드캐스트하고 기준선은 그 중 최대 anal_id로 전진한다`() {
         val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
-        `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(0L)
+        `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(0L, 3L)
         val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
         val service = DashboardPushService(
             mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
@@ -248,10 +277,87 @@ class DashboardPushServiceTest {
 
         verify(webSocketHandler, times(3)).sendToUsers(anyKt(), anyKt())
 
-        // 다음 폴링은 기준선(=배치 내 최대값 3) 이후로만 조회해야 한다.
+        // 네 폴링 뒤에는 기준선(=배치 내 최대값 3) 이후로만 조회해야 한다.
         `when`(analysisRepository.findNewUnresolvedErrors(anyLong(), anyKt())).thenReturn(emptyList())
-        service.pushNewAlerts()
+        repeat(5) { service.pushNewAlerts() }
         verify(analysisRepository).findNewUnresolvedErrors(org.mockito.ArgumentMatchers.eq(3L), anyKt())
+    }
+
+    @Test
+    fun `새 장애가 없어도 기준선은 네 폴링 전의 최신 anal_id까지 전진한다`() {
+        // 기준선이 멈추면 정상 행이 쌓일수록 3초마다 훑는 범위가 끝없이 늘어난다.
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
+        `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(10L, 500L, 600L, 700L)
+        `when`(analysisRepository.findNewUnresolvedErrors(anyLong(), anyKt())).thenReturn(emptyList())
+        val service = DashboardPushService(
+            mock(DashboardService::class.java), analysisRepository, mock(DashboardWebSocketHandler::class.java),
+            ObjectMapper(), scopeProviderOf(),
+        )
+
+        repeat(7) { service.pushNewAlerts() }
+
+        // 방금 읽은 최신 값(500)으로 바로 건너뛰면, 그보다 작은 번호로 아직 커밋 중인 장애를 놓친다.
+        verify(analysisRepository, times(5)).findNewUnresolvedErrors(eq(10L), anyKt())
+        verify(analysisRepository).findNewUnresolvedErrors(eq(500L), anyKt())
+    }
+
+    @Test
+    fun `큰 번호의 장애를 먼저 알린 뒤 늦게 커밋된 작은 번호의 장애도 알린다`() {
+        // 여러 게이트가 동시에 화재를 알리면 저장이 병렬이라 번호 순서와 커밋 순서가 다를 수 있다.
+        val rows = mutableListOf(analysis(12L, dtlIp = "192.168.0.12"))
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
+        `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(10L, 12L)
+        doAnswer { call -> rows.filter { it.analId!! > call.getArgument<Long>(0) } }
+            .`when`(analysisRepository).findNewUnresolvedErrors(anyLong(), anyKt())
+        val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
+        val sent = mutableListOf<String>()
+        recordBroadcasts(webSocketHandler, sent)
+        val service = DashboardPushService(
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+        )
+
+        // 저장은 DB 응답 제한(5초)까지 걸릴 수 있어, 12번을 읽고 세 폴링(9초) 뒤에 보이게 한다.
+        repeat(5) { service.pushNewAlerts() }
+        rows.add(0, analysis(11L, dtlIp = "192.168.0.11"))
+        repeat(5) { service.pushNewAlerts() }
+
+        assertEquals(
+            listOf("192.168.0.12", "192.168.0.11"),
+            sent.map { ObjectMapper().readTree(it).get("dtlIp").asString() },
+        )
+    }
+
+    @Test
+    fun `상한까지 읽은 폴링은 남은 장애를 건너뛰지 않는다`() {
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
+        `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(0L, 900L)
+        `when`(analysisRepository.findNewUnresolvedErrors(eq(0L), anyKt())).thenReturn(emptyList(), (1L..200L).map { analysis(it) })
+        val service = DashboardPushService(
+            mock(DashboardService::class.java), analysisRepository, mock(DashboardWebSocketHandler::class.java),
+            ObjectMapper(), scopeProviderOf(),
+        )
+
+        repeat(4) { service.pushNewAlerts() }
+
+        verify(analysisRepository).findNewUnresolvedErrors(eq(200L), anyKt())
+    }
+
+    @Test
+    fun `알림에 장치명을 함께 보낸다`() {
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
+        `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(0L)
+        `when`(analysisRepository.findNewUnresolvedErrors(anyLong(), anyKt()))
+            .thenReturn(listOf(analysis(1L).apply { descGateName = " 정문 1번 " }))
+        val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
+        val sent = mutableListOf<String>()
+        recordBroadcasts(webSocketHandler, sent)
+        val service = DashboardPushService(
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+        )
+
+        repeat(2) { service.pushNewAlerts() }
+
+        assertEquals("정문 1번", ObjectMapper().readTree(sent.single()).get("deviceName").asString())
     }
 
     @Test

@@ -263,4 +263,31 @@ interface GateDetailRepository : JpaRepository<GateDetail, Long> {
             "order by d.location.locId, d.group.grpId, d.dtlId",
     )
     fun findAllForTree(): List<GateDetail>
+
+    /**
+     * 대시보드가 세는 장치 목록(위치·그룹 사용=Y, 장치 사용=Y·분석=Y)과 연결 상태. 상태 행이 없는 장치도 빠뜨리지 않고
+     * [DashboardLane.state]를 null로 돌려준다 — 모르는 장치를 연결된 것으로 보이게 하지 않기 위해서다.
+     *
+     * 상태 행의 키에는 위치·그룹이 들어 있어 게이트를 옮기면 옛 행이 남으므로 현재 소속까지 맞춘다.
+     */
+    @Query(
+        """
+        SELECT d.dtlIp AS dtlIp, d.dtlLaneNo AS dtlLaneNo, d.dtlName AS dtlName, n.dtlState AS state
+          FROM GateDetail d
+          JOIN d.group g
+          JOIN d.location l
+          LEFT JOIN NetState n ON n.id.dtlIp = d.dtlIp AND n.id.dtlLaneNo = d.dtlLaneNo
+               AND n.id.locId = d.location.locId AND n.id.grpId = d.group.grpId
+         WHERE d.useYn = true AND d.analysisYn = true AND g.useYn = true AND l.useYn = true
+        """,
+    )
+    fun findDashboardLanes(): List<DashboardLane>
+}
+
+/** [GateDetailRepository.findDashboardLanes]의 결과 1건. [state]는 `Y`/`N`이며 상태를 모르면 null이다. */
+interface DashboardLane {
+    val dtlIp: String
+    val dtlLaneNo: Int
+    val dtlName: String?
+    val state: String?
 }

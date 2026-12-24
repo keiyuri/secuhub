@@ -1,8 +1,12 @@
 package kr.co.securance.secuhub.domain.repository
 
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
+import kr.co.securance.secuhub.domain.entity.GateDetail
+import kr.co.securance.secuhub.domain.entity.GateGroup
+import kr.co.securance.secuhub.domain.entity.GateLocation
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
@@ -37,6 +41,16 @@ class DataReceiveAnalysisRepositoryNewUnresolvedErrorsTest {
     @Autowired
     private lateinit var repository: DataReceiveAnalysisRepository
 
+    /** 등록해 사용 중인 장치의 장애만 알리므로 시험 행의 장치를 등록해 둔다. */
+    @BeforeEach
+    fun registerGate() {
+        val location = entityManager.persistAndFlush(GateLocation(locName = "본관"))
+        val group = entityManager.persistAndFlush(GateGroup(location = location, grpName = "1층"))
+        entityManager.persistAndFlush(
+            GateDetail(location = location, group = group, dtlIp = "192.168.0.10", dtlLaneNo = 1, dtlType = 1),
+        )
+    }
+
     private fun sample(analTp: String, analType: String = "B", errType: Int = 3, resolveYn: String = "N") =
         DataReceiveAnalysis(
             analDate = "202608140000",
@@ -57,20 +71,17 @@ class DataReceiveAnalysisRepositoryNewUnresolvedErrorsTest {
     }
 
     @Test
-    fun `anal_type이 아니라 anal_tp로 PLM STA를 판별한다`() {
-        // 회귀 시나리오: 모든 행의 anal_type은 항상 'B'다(레거시 트리거가 그렇게 채움) — anal_type을
-        // 조건으로 쓰면 아래 두 행 모두 매치하지 못해 findNewUnresolvedErrors가 항상 빈 리스트를
-        // 반환하는 버그가 재현된다.
+    fun `분석 유형과 관계없이 오류 표시가 있는 미해결 행을 찾는다`() {
+        // 통행 이벤트와 장애가 한 패킷에 함께 오면 EVT로 분류되므로 유형으로 거르면 장애가 빠진다.
         val plm = entityManager.persistAndFlush(sample(analTp = "PLM"))
         markHasErrorEvent(plm)
-        val nor = entityManager.persistAndFlush(sample(analTp = "NOR")) // anal_tp가 대상 밖 — 제외돼야 함
-        markHasErrorEvent(nor)
+        val evt = entityManager.persistAndFlush(sample(analTp = "EVT"))
+        markHasErrorEvent(evt)
         entityManager.clear()
 
         val result = repository.findNewUnresolvedErrors(0L, PageRequest.of(0, 200))
 
-        assertEquals(1, result.size)
-        assertEquals(plm.analId, result.single().analId)
+        assertEquals(listOf(plm.analId, evt.analId), result.map { it.analId })
     }
 
     @Test

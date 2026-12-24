@@ -6,6 +6,7 @@ import kr.co.securance.secuhub.protocol.GateProtocolCodec
 import kr.co.securance.secuhub.protocol.PacketReassembler
 import reactor.netty.Connection
 import reactor.netty.NettyOutbound
+import java.time.LocalDate
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicReference
 
@@ -72,6 +73,9 @@ class GateConnectionState(
 
     @Volatile // 저장 실패 콜백(DB 쓰기 스레드)이 비운다.
     var lastStatusPacket: ByteArray? = null
+
+    /** [lastStatusPacket]을 저장한 날짜. 이 커넥션의 액터 안에서만 읽고 쓴다. */
+    var lastStatusDate: LocalDate? = null
 
     /**
      * `DefaultGatePacketHandler`가 이미 온라인으로 net_state에 기록한 레인 캐시(적대적 리뷰 지적:

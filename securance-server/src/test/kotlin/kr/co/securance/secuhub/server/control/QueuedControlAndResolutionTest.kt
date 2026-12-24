@@ -242,6 +242,23 @@ class QueuedControlAndResolutionTest {
     }
 
     @Test
+    fun `자동 해제는 유형과 관계없이 대시보드 조회 기간 전체를 본다`() {
+        // 대시보드는 7일 전 0시부터 보여 준다. 그보다 짧으면 끝난 장애가 화면에 남는다.
+        val from = mutableListOf<String>()
+        val repository = mock(DataReceiveAnalysisRepository::class.java) { invocation ->
+            if (invocation.method.name.startsWith("resolve")) from += invocation.getArgument<String>(2)
+            if (invocation.method.returnType == Int::class.javaPrimitiveType) 0 else null
+        }
+        val service = GateFaultResolutionService(repository)
+
+        GateFaultCategory.entries.forEach { service.resolveByRecovery("192.168.0.10", 1, it) }
+
+        val dashboardStart = java.time.LocalDate.now().minusDays(7).toString().replace("-", "") + "0000"
+        assertEquals(GateFaultCategory.entries.size, from.size)
+        assertEquals(emptyList<String>(), from.filter { it > dashboardStart })
+    }
+
+    @Test
     fun `리셋이 아닌 명령으로는 아무 것도 해제하지 않는다`() {
         val repository = mock(DataReceiveAnalysisRepository::class.java)
         val service = GateFaultResolutionService(repository)

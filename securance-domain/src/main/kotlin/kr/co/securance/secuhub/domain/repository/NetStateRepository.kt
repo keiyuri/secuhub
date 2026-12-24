@@ -15,17 +15,6 @@ interface NetStateRepository : JpaRepository<NetState, NetStateId> {
     /** 대시보드 온라인/오프라인 게이트 수 위젯(계획서 5.2절)에 사용. */
     fun countByDtlState(dtlState: String): Long
 
-    /**
-     * 현재 게이트 구성(`tb_gate_dtl`, 사용=Y)과 일치하는 행만 센다 — 키에 위치·그룹이 들어 있어
-     * 게이트를 옮기거나 지우면 옛 행이 남는다.
-     */
-    @Query(
-        "SELECT COUNT(n) FROM NetState n WHERE n.dtlState = :dtlState AND EXISTS (" +
-            "SELECT d.dtlId FROM GateDetail d WHERE d.dtlIp = n.id.dtlIp AND d.dtlLaneNo = n.id.dtlLaneNo " +
-            "AND d.location.locId = n.id.locId AND d.group.grpId = n.id.grpId AND d.useYn = true)",
-    )
-    fun countRegisteredByDtlState(@Param("dtlState") dtlState: String): Long
-
     /** #3 GateReset 검색 그리드 — 그룹 내 레인들의 현재 연결 상태를 한 번에 조회. */
     fun findByIdGrpId(grpId: Long): List<NetState>
 

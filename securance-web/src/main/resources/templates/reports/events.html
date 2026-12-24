@@ -52,6 +52,12 @@
           </select>
         </div>
         <div class="col-auto">
+          <div class="form-check mb-1">
+            <input type="checkbox" name="faultOnly" value="true" id="faultOnly" class="form-check-input" th:checked="${faultOnly}"/>
+            <label for="faultOnly" class="form-check-label">장애만 보기</label>
+          </div>
+        </div>
+        <div class="col-auto">
           <label class="form-label mb-0">시작일</label>
           <input type="date" name="fromDate" class="form-control form-control-sm" th:value="${fromDate}"/>
         </div>
@@ -62,7 +68,7 @@
         <div class="col-auto">
           <button type="submit" class="btn btn-sm btn-primary">조회</button>
           <a class="btn btn-sm btn-outline-success"
-             th:href="@{/reports/events/excel(locId=${selectedLocId},grpId=${selectedGrpId},dtlIp=${dtlIp},analType=${analType},resolveYn=${resolveYn},fromDate=${fromDate},toDate=${toDate})}">
+             th:href="@{/reports/events/excel(locId=${selectedLocId},grpId=${selectedGrpId},dtlIp=${dtlIp},analType=${analType},resolveYn=${resolveYn},faultOnly=${faultOnly},fromDate=${fromDate},toDate=${toDate})}">
             엑셀 다운로드
           </a>
         </div>
@@ -79,10 +85,10 @@
     </div>
     <div class="table-responsive">
       <table class="table table-sm table-striped mb-0">
-        <thead><tr><th>발생일시</th><th>유형</th><th>IP</th><th>레인</th><th>화재경보</th><th>메인모터</th><th>서브모터</th><th>해결</th></tr></thead>
+        <thead><tr><th>발생일시</th><th>유형</th><th>IP</th><th>레인</th><th>화재경보</th><th>메인모터</th><th>서브모터</th><th>장애 내용</th><th>해결</th></tr></thead>
         <tbody>
           <tr th:if="${result.empty}">
-            <td colspan="8" class="text-center text-muted">조회된 이벤트가 없습니다.</td>
+            <td colspan="9" class="text-center text-muted">조회된 이벤트가 없습니다.</td>
           </tr>
           <tr th:each="row : ${result.content}">
             <td th:text="${row.analDate}">일시</td>
@@ -93,6 +99,7 @@
             <td th:text="${row.descFireAlarm}">-</td>
             <td th:text="${row.descMainMotorError}">-</td>
             <td th:text="${row.descSlaveMotorError}">-</td>
+            <td th:text="${faultTexts[row.analId]}">-</td>
             <td th:text="${row.resolveYn}">N</td>
           </tr>
         </tbody>
@@ -104,7 +111,7 @@
           <li class="page-item" th:each="p : ${@pager.pages(result.number, result.totalPages)}"
               th:classappend="${p == result.number} ? 'active'">
             <a class="page-link"
-               th:href="@{/reports/events(locId=${selectedLocId},grpId=${selectedGrpId},dtlIp=${dtlIp},analType=${analType},resolveYn=${resolveYn},fromDate=${fromDate},toDate=${toDate},page=${p})}"
+               th:href="@{/reports/events(locId=${selectedLocId},grpId=${selectedGrpId},dtlIp=${dtlIp},analType=${analType},resolveYn=${resolveYn},faultOnly=${faultOnly},fromDate=${fromDate},toDate=${toDate},page=${p})}"
                th:text="${p + 1}">1</a>
           </li>
         </ul>

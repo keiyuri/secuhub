@@ -4,11 +4,15 @@ import tools.jackson.databind.ObjectMapper
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
 import kr.co.securance.secuhub.web.dashboard.DashboardService
+import kr.co.securance.secuhub.web.dashboard.FaultType
+import kr.co.securance.secuhub.web.dashboard.textOf
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -21,7 +25,7 @@ import java.util.concurrent.atomic.AtomicLong
  * `securance-server`(커넥션 액터)에 의존하지 않는 모듈 경계를 지키기 위한 의도적 절충이다.
  *
  * ## 구독자 없을 때의 폴링 (코드 리뷰 지적 A-2, 2026-08-20)
- * [pushSummary]는 대시보드 요약 조회(내부적으로 쿼리 5개)를 5초마다 무조건 실행했다 — 연결된
+ * [pushSummary]는 대시보드 요약 조회(여러 쿼리)를 5초마다 무조건 실행했다 — 연결된
  * WebSocket 클라이언트가 0명이어도 마찬가지였다. 2026-08-14 소켓 타임아웃 장애를 만든 것과 같은
  * 부하 패턴이라, [DashboardWebSocketHandler.hasSessions]가 false면 그 무거운 조회 자체를
  * 건너뛴다. [pushNewAlerts]는 그대로 둔다 — `lastSeenAnalId` 기준선을 계속 전진시켜야, 구독자가
@@ -46,15 +50,19 @@ class DashboardPushService(
     // 팝업으로 쏟아내면(대시보드 위젯에는 이미 나와 있는데도) 첫 접속자가 알림 폭탄을 맞는다.
     private val lastSeenAnalId = AtomicLong(-1)
 
+    /** 최근 폴링마다 읽은 최신 anal_id(오래된 것부터 [SETTLE_POLLS]개까지). [pushNewAlerts]에서만 읽고 쓴다. */
+    private val recentNewestAnalIds = ConcurrentLinkedDeque<Long>()
+
+    /** 이미 알렸지만 아직 기준선 뒤에 있어 다시 읽히는 anal_id. */
+    private val alertedAnalIds = ConcurrentHashMap.newKeySet<Long>()
+
     @Scheduled(fixedDelay = SUMMARY_INTERVAL_MS)
     fun pushSummary() {
         if (!webSocketHandler.hasSessions()) return
         runCatching {
-            val lanesByUser = lanesByUser()
-            if (lanesByUser.values.all { it == null }) {
-                webSocketHandler.sendToUsers(lanesByUser.keys, summaryJson(null))
-            } else {
-                lanesByUser.forEach { (user, lanes) -> webSocketHandler.sendToUser(user, summaryJson(lanes)) }
+            // 권한 범위가 같은 사용자는 한 번만 계산해 함께 보낸다.
+            lanesByUser().entries.groupBy({ it.value }, { it.key }).forEach { (lanes, users) ->
+                webSocketHandler.sendToUsers(users.toSet(), summaryJson(lanes))
             }
         }.onFailure { log.warn("대시보드 요약 push 실패", it) }
     }
@@ -68,29 +76,52 @@ class DashboardPushService(
                 initializeBaseline()
                 return@runCatching
             }
-            val newErrors = analysisRepository.findNewUnresolvedErrors(baselineId, PageRequest.of(0, NEW_ALERTS_BATCH_LIMIT))
-            if (newErrors.isEmpty()) return@runCatching
+            val newestId = analysisRepository.findMaxErrorAnalId() ?: 0L
+            val unresolved = analysisRepository.findNewUnresolvedErrors(baselineId, PageRequest.of(0, NEW_ALERTS_BATCH_LIMIT))
+            val newErrors = unresolved.filter { it.analId !in alertedAnalIds }
 
-            val lanesByUser = lanesByUser()
+            val lanesByUser = if (newErrors.isEmpty()) emptyMap() else lanesByUser()
             newErrors.forEach { error ->
                 val payload = mapOf(
                     "type" to "ALERT",
                     // 버그 수정(2026-08-11, B2): descFireAlarm 등은 DB 컬럼 기본값이 빈 문자열인
                     // non-null String이라 `!= null`은 항상 참이었다 — 실제 내용 유무는 isNotBlank()로
                     // 판정해야 한다. 이 오류로 모터 장애까지 전부 "화재 경고"로 표시되고 있었다.
-                    "alertType" to if (error.descFireAlarm.isNotBlank()) "FIRE" else "FAULT",
+                    "alertType" to if (textOf(error.descFireAlarm).isNotEmpty()) "FIRE" else "FAULT",
+                    "deviceName" to textOf(error.descGateName),
                     "dtlIp" to error.dtlIp,
                     // 리셋 버튼(#1/#17 팝업)이 /api/gate-control/reset 호출에 필요로 한다(2026-08-11 B3).
                     "dtlLaneNo" to error.dtlLaneNo,
                     // 팝업의 모터 리셋은 모터를 실제로 움직인다 — 모터 장애일 때만 버튼을 내놓게 한다.
-                    "motorFault" to (error.descMainMotorError.isNotBlank() || error.descSlaveMotorError.isNotBlank()),
-                    "description" to alertDescription(error),
+                    "motorFault" to (textOf(error.descMainMotorError) + textOf(error.descSlaveMotorError)).isNotEmpty(),
+                    "description" to FaultType.describe(error),
                     "analDate" to error.analDate,
                 )
                 publishAlert(objectMapper.writeValueAsString(payload), error.dtlIp to error.dtlLaneNo, lanesByUser)
+                alertedAnalIds += requireNotNull(error.analId)
             }
-            lastSeenAnalId.set(newErrors.maxOf { requireNotNull(it.analId) })
+            if (unresolved.size < NEW_ALERTS_BATCH_LIMIT) {
+                advanceBaseline(newestId)
+            } else {
+                // 뒤에 남은 장애가 있을 수 있어 읽은 데까지만 옮긴다.
+                lastSeenAnalId.set(unresolved.maxOf { requireNotNull(it.analId) })
+            }
+            alertedAnalIds.removeIf { it <= lastSeenAnalId.get() }
         }.onFailure { log.warn("실시간 알림 push 실패", it) }
+    }
+
+    /**
+     * 장애가 없는 동안에도 기준선을 옮긴다. 멈춰 두면 정상 행이 쌓일수록 폴링이 훑는 범위가 늘어나, 결국 DB
+     * 응답 제한을 넘겨 팝업이 모두 멈춘다.
+     *
+     * 방금 읽은 [newestId]가 아니라 [SETTLE_POLLS]번 전의 값까지만 옮긴다 — 번호를 먼저 받고 나중에 커밋되는
+     * 행을 건너뛰지 않기 위해서다. 그래서 알린 장애도 몇 번 더 읽히며, [alertedAnalIds]로 거른다.
+     */
+    private fun advanceBaseline(newestId: Long) {
+        recentNewestAnalIds.addLast(newestId)
+        if (recentNewestAnalIds.size <= SETTLE_POLLS) return
+        val settled = recentNewestAnalIds.removeFirst()
+        lastSeenAnalId.updateAndGet { maxOf(it, settled) }
     }
 
     /** 접속 중인 사용자별 접근 가능 레인. 값이 null이면 제한 없음. */
@@ -110,7 +141,15 @@ class DashboardPushService(
     private fun summaryJson(lanes: Set<Pair<String, Int>>?): String {
         val view = dashboardService.loadDashboard(lanes)
         return objectMapper.writeValueAsString(
-            mapOf("type" to "SUMMARY", "summary" to view.summary, "recentErrors" to view.recentErrors),
+            mapOf(
+                "type" to "SUMMARY",
+                "summary" to view.summary,
+                "banner" to view.banner,
+                "faultStats" to view.faultStats,
+                "eventStats" to view.eventStats,
+                "recentErrors" to view.recentErrors,
+                "activities" to view.activities,
+            ),
         )
     }
 
@@ -118,19 +157,16 @@ class DashboardPushService(
         // 버그 수정(2026-08-14, /codex:adversarial-review [high] 지적): 미해결(resolve_yn='N')
         // 행만 기준으로 잡으면 오류 대부분이 이미 해결 처리된 운영 DB에서 기준선이 과거에
         // 고정되고, 이후 매 폴링이 그 오래된 지점부터 전체 구간을 재스캔하게 된다 — 해결 여부와
-        // 무관한 PLM/STA 스트림 전체의 최신 anal_id로 잡아야 한다(findMaxErrorAnalId KDoc 참고).
+        // 무관한 테이블 전체의 최신 anal_id로 잡아야 한다(findMaxErrorAnalId KDoc 참고).
         lastSeenAnalId.set(analysisRepository.findMaxErrorAnalId() ?: 0L)
     }
-
-    private fun alertDescription(error: DataReceiveAnalysis): String =
-        // 위와 동일한 이유로 listOfNotNull은 걸러내는 게 없었다(전부 non-null) — 실제 값이 채워진
-        // 항목만 고르도록 isNotBlank()로 필터링한다.
-        listOf(error.descFireAlarm, error.descMainMotorError, error.descSlaveMotorError)
-            .firstOrNull { it.isNotBlank() } ?: "오류 상세 미확인"
 
     private companion object {
         const val SUMMARY_INTERVAL_MS = 5_000L
         const val ALERT_POLL_INTERVAL_MS = 3_000L
+
+        // 약 12초. 저장 한 번은 DB 응답 제한(socketTimeout 5초)을 넘기면 끊기므로 그보다 넉넉하면 된다.
+        const val SETTLE_POLLS = 4
 
         // 버그 수정(2026-08-14): 이 조회는 원래 웹 계층 Specification에서 파티션 키 `anal_tp`
         // 대신 이름이 비슷한 `anal_type`(레거시가 항상 'B'만 넣는 무관한 컬럼)을 잘못 참조해

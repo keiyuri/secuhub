@@ -178,3 +178,35 @@ CREATE TABLE tb_gate_loc (
     reg_date    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     mod_date    TIMESTAMP NULL
 );
+
+-- EventSearchFilterTest의 "장애만 보기"가 사용 중인 장치를 확인할 때 쓴다(securance-domain 시험 스키마와 같은 정의).
+CREATE TABLE tb_gate_grp (
+    grp_id      BIGINT AUTO_INCREMENT PRIMARY KEY,
+    loc_id      BIGINT NOT NULL,
+    grp_nm      VARCHAR(200) NOT NULL,
+    lane_cnt    INT NOT NULL DEFAULT 1,
+    dtl_type    INT NULL, -- V35__relax_gate_grp_dtl_type_nullable.sql: GateGroup.gateTypeCode 제거로 NOT NULL 해제
+    link_type   INT NOT NULL DEFAULT 1,
+    use_yn      CHAR(1) NOT NULL DEFAULT 'Y',
+    grp_x       INT NOT NULL DEFAULT 0, -- 실 DB 실측(2026-09-09): NOT NULL DEFAULT 0 (GateGroup.grpX 참고)
+    grp_y       INT NOT NULL DEFAULT 0,
+    CONSTRAINT fk_gate_grp_loc FOREIGN KEY (loc_id) REFERENCES tb_gate_loc (loc_id)
+);
+
+CREATE TABLE tb_gate_dtl (
+    dtl_id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+    loc_id          BIGINT NOT NULL,
+    grp_id          BIGINT NOT NULL,
+    dtl_ip          VARCHAR(20) NOT NULL,
+    dtl_lane_no     INT NOT NULL,
+    dtl_type        INT NOT NULL,
+    connect_type    INT NOT NULL DEFAULT 1,
+    -- 운영 계열 DB에서 dtl_nm은 NOT NULL이고 기본값이 없다(2026-12-22 실측).
+    dtl_nm          VARCHAR(200) NOT NULL,
+    -- [GateDetail.dtlNo] 매핑 대상. 운영 계열 DB는 NOT NULL DEFAULT 1이고 V1은 NULL 허용이다.
+    -- 더 엄격한 운영 정의를 써야 NULL을 넣는 저장이 테스트에서 걸린다.
+    dtl_no          INT NOT NULL DEFAULT 1,
+    use_yn          VARCHAR(1) NOT NULL DEFAULT 'Y',
+    analysis_yn     VARCHAR(1) NOT NULL DEFAULT 'Y',
+    CONSTRAINT uq_gate_dtl_ip_lane UNIQUE (dtl_ip, dtl_lane_no)
+);

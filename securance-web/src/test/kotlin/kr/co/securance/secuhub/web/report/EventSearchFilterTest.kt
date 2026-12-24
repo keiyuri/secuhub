@@ -2,6 +2,9 @@ package kr.co.securance.secuhub.web.report
 
 import kr.co.securance.secuhub.TestJpaApplication
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
+import kr.co.securance.secuhub.domain.entity.GateDetail
+import kr.co.securance.secuhub.domain.entity.GateGroup
+import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -128,6 +131,76 @@ class EventSearchFilterTest {
 
         assertEquals(1, result.totalElements)
         assertEquals(target.analId, result.content.single().analId)
+    }
+
+    @Test
+    fun `장애만 보기는 대시보드의 미해결 장애와 같은 행을 최신순으로 고른다`() {
+        val location = entityManager.persistAndFlush(GateLocation(locName = "본관"))
+        val group = entityManager.persistAndFlush(GateGroup(location = location, grpName = "1층"))
+        fun gate(ip: String, useYn: Boolean) = entityManager.persistAndFlush(
+            GateDetail(location = location, group = group, dtlIp = ip, dtlLaneNo = 1, dtlType = 1, useYn = useYn),
+        )
+        gate("192.168.0.10", useYn = true)
+        gate("192.168.0.11", useYn = false)
+        val closedLocation = entityManager.persistAndFlush(GateLocation(locName = "별관", useYn = false))
+        val closedGroup = entityManager.persistAndFlush(GateGroup(location = location, grpName = "2층", useYn = false))
+        val groupInClosed = entityManager.persistAndFlush(GateGroup(location = closedLocation, grpName = "1층"))
+        entityManager.persistAndFlush(
+            GateDetail(location = location, group = closedGroup, dtlIp = "192.168.0.13", dtlLaneNo = 1, dtlType = 1),
+        )
+        entityManager.persistAndFlush(
+            GateDetail(location = closedLocation, group = groupInClosed, dtlIp = "192.168.0.14", dtlLaneNo = 1, dtlType = 1),
+        )
+
+        entityManager.persistAndFlush(sample(analTp = "STA")) // 정상 상태도 err_type이 3이다 — 제외돼야 함
+        val fire = entityManager.persistAndFlush(sample(analTp = "EVT").apply { descGateStatus07 = "FIRE ALARM"; analDate = "202608141000" })
+        val power = entityManager.persistAndFlush(sample(analTp = "STA").apply { analDataObjectCode = "4E" })
+        val sensor = entityManager.persistAndFlush(sample(analTp = "PLM").apply { analDate = "202608140500" })
+        entityManager.entityManager
+            .createNativeQuery("UPDATE tb_data_rcv_anal SET has_error_event = TRUE WHERE anal_id = ${sensor.analId}")
+            .executeUpdate()
+        entityManager.persistAndFlush(sample(analTp = "EVT").apply { descGateStatus07 = "FIRE ALARM"; errType = 0 })
+        // 사용을 끈 장치·그룹·위치와 등록하지 않은 장치 — 제외돼야 함
+        entityManager.persistAndFlush(sample(analTp = "EVT", dtlIp = "192.168.0.13").apply { descGateStatus07 = "FIRE ALARM" })
+        entityManager.persistAndFlush(sample(analTp = "EVT", dtlIp = "192.168.0.14").apply { descGateStatus07 = "FIRE ALARM" })
+        entityManager.persistAndFlush(sample(analTp = "EVT", dtlIp = "192.168.0.11").apply { descGateStatus07 = "FIRE ALARM" })
+        entityManager.persistAndFlush(sample(analTp = "EVT", dtlIp = "192.168.0.12").apply { descGateStatus07 = "FIRE ALARM" })
+        entityManager.clear()
+
+        val day = LocalDate.of(2026, 8, 14)
+        val filter = EventSearchFilter(faultOnly = true, resolveYn = "N", fromDate = day, toDate = day)
+        val result = repository.findAll(filter.toSpecification(), PageRequest.of(0, 10, filter.sort))
+
+        assertEquals(listOf(fire.analId, sensor.analId, power.analId), result.content.map { it.analId })
+        assertEquals(
+            repository.findOpenFaults("202608140000", false, emptyList(), PageRequest.of(0, 10)).map { it.analId },
+            result.content.map { it.analId },
+        )
+    }
+
+    @Test
+    fun `장애만 볼 때의 위치와 그룹은 게이트의 현재 소속으로 고른다`() {
+        // 지도 마커는 현재 그룹으로 센다. 기록 당시 그룹으로 고르면 마커를 눌렀을 때 건수가 다르다.
+        val location = entityManager.persistAndFlush(GateLocation(locName = "본관"))
+        val old = entityManager.persistAndFlush(GateGroup(location = location, grpName = "1층"))
+        val current = entityManager.persistAndFlush(GateGroup(location = location, grpName = "2층"))
+        entityManager.persistAndFlush(
+            GateDetail(location = location, group = current, dtlIp = "192.168.0.10", dtlLaneNo = 1, dtlType = 1),
+        )
+        entityManager.persistAndFlush(
+            sample(analTp = "EVT", locId = location.locId, grpId = old.grpId).apply { descGateStatus07 = "FIRE ALARM" },
+        )
+        entityManager.clear()
+
+        val day = LocalDate.of(2026, 8, 14)
+        fun count(grpId: Long?, faultOnly: Boolean) = repository.findAll(
+            EventSearchFilter(location.locId, grpId, fromDate = day, toDate = day, faultOnly = faultOnly).toSpecification(),
+            PageRequest.of(0, 10),
+        ).totalElements
+
+        assertEquals(listOf(1L, 0L), listOf(count(current.grpId, true), count(old.grpId, true)))
+        // 전체 이력은 전처럼 기록 당시의 소속으로 고른다.
+        assertEquals(listOf(0L, 1L), listOf(count(current.grpId, false), count(old.grpId, false)))
     }
 
     @Test

@@ -10,16 +10,16 @@ import org.springframework.web.bind.annotation.GetMapping
 @Controller
 class DashboardController(
     private val dashboardService: DashboardService,
+    private val mapService: DashboardMapService,
     private val menuProvider: MenuProvider,
     private val scopeProvider: AccessScopeProvider,
 ) {
     @GetMapping("/", "/dashboard")
     fun dashboard(model: Model): String {
-        val view = dashboardService.loadDashboard(scopeProvider.allowedLanes())
         model.addAttribute("menu", menuProvider.menu())
         model.addAttribute("pageTitle", "대시보드")
-        model.addAttribute("summary", view.summary)
-        model.addAttribute("recentErrors", view.recentErrors)
+        model.addAttribute("view", dashboardService.loadDashboard(scopeProvider.allowedLanes()))
+        model.addAttribute("mapLocations", mapService.locations())
         return "dashboard"
     }
 }

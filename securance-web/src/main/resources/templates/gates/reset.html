@@ -34,7 +34,7 @@
   </div>
 
   <form th:action="@{/gates/reset/execute}" method="post"
-        onsubmit="return confirm('선택한 게이트를 리셋하시겠습니까?');">
+        onsubmit="return confirm('선택한 게이트 ' + this.querySelectorAll('.reset-row:checked').length + '대를 리셋하시겠습니까? 게이트가 다시 시작하거나 움직일 수 있습니다.');">
     <input type="hidden" name="locId" th:value="${selectedLocId}"/>
     <input type="hidden" name="grpId" th:value="${selectedGrpId}"/>
 
@@ -51,7 +51,8 @@
               <td colspan="5" class="text-center text-muted">레인이 없습니다.</td>
             </tr>
             <tr th:each="row : ${rows}">
-              <td><input type="checkbox" class="reset-row" name="dtlIds" th:value="${row.dtlId}"/></td>
+              <td><input type="checkbox" class="reset-row" name="dtlIds" th:value="${row.dtlId}"
+                         th:checked="${checkedDtlIds != null and #lists.contains(checkedDtlIds, row.dtlId)}"/></td>
               <td th:text="${row.dtlLaneNo}">0</td>
               <td th:text="${row.dtlIp}">IP</td>
               <td th:text="${row.dtlName}">이름</td>
@@ -64,6 +65,7 @@
         </table>
       </div>
       <div class="card-footer" th:if="${selectedGrpId != null and not #lists.isEmpty(rows)}">
+        <div th:replace="~{fragments/widgets/mode-confirm :: modeConfirm()}"></div>
         <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
         <button type="submit" class="btn btn-danger btn-sm">
           선택 리셋 실행

@@ -234,6 +234,49 @@ class SpeedGateAckControlCodecTest {
         assertNull(SpeedGateControlCommand.ofLegacyCode(null))
     }
 
+    // ── 리셋의 모드 유지 ─────────────────────────────────────────────
+
+    /** 두 빌더(서버 코덱·웹 화면)가 만드는 리셋 본문의 (운영 모드, 보안 모드)가 같은지 보고 돌려준다. */
+    private fun resetModes(last: GateLastMode?): Pair<Int, Int> {
+        val server = SpeedGatePacketCodec.buildControlCommand(1, SpeedGateControlPayload(SpeedGateControlCommand.RESET_SYSTEM, lastMode = last))
+        val web = GateControlCommandBuilder.buildModeChangeCommand(1, "AC", lastMode = last)
+        assertTrue(SpeedGatePacketCodec.verifyChecksum(server) && SpeedGatePacketCodec.verifyChecksum(web))
+        val body = controlBodyOf(server)
+        assertEquals(body.toList(), controlBodyOf(web).toList())
+        assertEquals(0x01, body[20])
+        return body[1].toInt() to body[2].toInt()
+    }
+
+    @Test
+    fun `리셋은 카드·닫힘 모드를 유지하고 프리·개방 계열은 Normal로 보낸다`() {
+        for (mode in listOf(0x01, 0x06, 0x07, 0x08)) assertEquals(mode to 2, resetModes(GateLastMode(mode, 2)))
+        for (mode in listOf(0x00, 0x02, 0x03, 0x04, 0x05, 0x09, 0x0A, 0x15, 0xFF)) {
+            assertEquals(0x01 to 4, resetModes(GateLastMode(mode, 4)))
+        }
+        assertEquals(0x06 to 0, resetModes(GateLastMode(0x06, 5)))
+        assertEquals(0x01 to 0, resetModes(null))
+    }
+
+    @Test
+    fun `예약 해제는 리셋과 같은 규칙으로 모드를 유지하고 리셋 바이트는 싣지 않는다`() {
+        for ((reported, expected) in listOf(0x01 to 1, 0x06 to 6, 0x07 to 7, 0x08 to 8, 0x05 to 1, 0x04 to 1)) {
+            val packet = GateControlCommandBuilder.buildModeChangeCommand(1, "NANA", lastMode = GateLastMode(reported, 3))
+            assertTrue(SpeedGatePacketCodec.verifyChecksum(packet))
+            val body = controlBodyOf(packet).toList()
+            assertEquals(listOf<Byte>(expected.toByte(), 3), body.subList(1, 3))
+            assertTrue(body.drop(3).all { it == 0.toByte() })
+        }
+    }
+
+    @Test
+    fun `리셋이 아닌 명령은 마지막 모드의 영향을 받지 않는다`() {
+        val last = GateLastMode(0x06, 3)
+        val open = controlBodyOf(SpeedGatePacketCodec.buildControlCommand(1, SpeedGateControlPayload(SpeedGateControlCommand.OPEN, lastMode = last)))
+        assertEquals(listOf<Byte>(0x05, 0), open.toList().subList(1, 3))
+        val mode = controlBodyOf(GateControlCommandBuilder.buildModeChangeCommand(1, "CFLM", lastMode = last))
+        assertEquals(listOf<Byte>(0x02, 0x01), mode.toList().subList(1, 3))
+    }
+
     // ── 코덱 인터페이스 위임 ─────────────────────────────────────────
 
     @Test

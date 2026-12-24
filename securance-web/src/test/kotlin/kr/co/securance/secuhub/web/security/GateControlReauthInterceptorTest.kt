@@ -142,6 +142,12 @@ class GateControlReauthInterceptorTest {
     }
 
     @Test
+    fun `Referer 경로가 슬래시 두 개로 시작하면 다른 호스트로 해석되므로 대시보드로 보낸다`() {
+        assertEquals("/dashboard", safeRedirectPath("https://host//evil.example.com/phishing"))
+        assertEquals("/gates/details", safeRedirectPath("https://host/gates/details?grpId=1"))
+    }
+
+    @Test
     fun `Referer가 없으면 대시보드로 리다이렉트한다`() {
         val request = mock(HttpServletRequest::class.java)
         `when`(request.method).thenReturn("POST")

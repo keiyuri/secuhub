@@ -28,6 +28,8 @@ data class GateControlResponse(
     val resolvedFaults: Int = 0,
     /** true면 화면이 사용자 확인을 받은 뒤 `confirmFire=true`로 다시 요청한다. */
     val fireConfirmRequired: Boolean = false,
+    /** true면 화면이 사용자 확인을 받은 뒤 `confirmMode=true`로 다시 요청한다. */
+    val modeConfirmRequired: Boolean = false,
 )
 
 /**
@@ -44,6 +46,7 @@ class GateControlApiController(
     private val gateControlService: ServerGateControlService,
     private val faultResolutionService: GateFaultResolutionService,
     private val fireGuard: FireCommandGuard,
+    private val lastModeGuard: LastModeGuard,
     private val scopeProvider: AccessScopeProvider,
 ) {
     private val logger = LoggerFactory.getLogger(GateControlApiController::class.java)
@@ -85,11 +88,20 @@ class GateControlApiController(
         @RequestParam dtlLaneNo: Int,
         @RequestParam command: SpeedGateControlCommand,
         @AuthenticationPrincipal user: UserDetails?,
+        @RequestParam(defaultValue = "false") confirmMode: Boolean = false,
     ): ResponseEntity<GateControlResponse> {
         if (!command.isReset) {
             return ResponseEntity.badRequest().body(
                 GateControlResponse(GateControlResult.REJECTED, "리셋 명령이 아닙니다: $command"),
             )
+        }
+
+        // 범위 밖 레인의 연결·모드 상태가 경고 문구로 새지 않도록 범위를 먼저 본다.
+        outOfScope(dtlIp, dtlLaneNo)?.let { return it }
+        val warning = if (confirmMode) null else lastModeGuard.warning(listOf(dtlIp to dtlLaneNo))
+        if (warning != null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(GateControlResponse(GateControlResult.REJECTED, warning.message, modeConfirmRequired = true))
         }
 
         val response = dispatch(dtlIp, dtlLaneNo, command, securityMode = null, user = user)

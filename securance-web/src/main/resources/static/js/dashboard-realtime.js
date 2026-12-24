@@ -118,7 +118,7 @@
     }
   }
 
-  function sendResetCommand(payload, resetBtn, resultEl, reauthPassword) {
+  function sendResetCommand(payload, resetBtn, resultEl, reauthPassword, confirmMode) {
     if (!payload.dtlIp || payload.dtlLaneNo === undefined || payload.dtlLaneNo === null) {
       if (resultEl) { resultEl.className = 'rt-alert-result small mt-2 text-danger'; resultEl.textContent = '리셋 대상 정보가 없습니다.'; }
       return;
@@ -132,6 +132,7 @@
 
     var body = { dtlIp: payload.dtlIp, dtlLaneNo: payload.dtlLaneNo, command: command };
     if (reauthPassword) body.reauthPassword = reauthPassword;
+    if (confirmMode) body.confirmMode = 'true';
     var params = new URLSearchParams(body);
 
     resetBtn.disabled = true;
@@ -149,7 +150,13 @@
           resetBtn.disabled = false;
           resetBtn.textContent = '리셋 실행';
           var password = window.prompt('게이트 제어 재인증 — 비밀번호를 입력하세요.');
-          if (password) sendResetCommand(payload, resetBtn, resultEl, password);
+          if (password) sendResetCommand(payload, resetBtn, resultEl, password, confirmMode);
+          return;
+        }
+        // 마지막 모드를 믿기 어려운 레인은 서버가 409로 막고 이유를 알려 준다 — 확인해야만 다시 보낸다.
+        if (r.body && r.body.modeConfirmRequired && !confirmMode
+            && window.confirm(r.body.message + '\n\n그래도 리셋 명령을 보내시겠습니까?')) {
+          sendResetCommand(payload, resetBtn, resultEl, reauthPassword, true);
           return;
         }
         if (resultEl) {

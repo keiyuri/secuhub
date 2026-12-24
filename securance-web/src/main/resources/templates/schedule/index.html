@@ -72,6 +72,10 @@
             </form>
           </div>
         </div>
+        <div class="alert alert-warning m-2 mb-0" th:unless="${#strings.isEmpty(staleTimezoneIds)}">
+          타임존 ID <strong th:text="${staleTimezoneIds}">1</strong>은(는) 아직 장비에 보내지 않았거나, 보낸 값이 화면에 보이는 값과 다릅니다. 동기화하기 전에는 예약에 쓸 수 없습니다.
+          동기화하면 이미 적용된 예약의 동작 시간이 바뀔 수 있으니, 동기화한 뒤 예약을 다시 적용하세요.
+        </div>
         <div class="table-responsive">
           <table class="table table-sm table-striped mb-0">
             <thead><tr><th>ID</th><th>명칭</th><th>타임존1</th><th>타임존2</th><th>타임존3</th><th>타임존4</th><th></th></tr></thead>
@@ -196,6 +200,7 @@
             <input type="hidden" th:field="*{grpId}"/>
             <input type="hidden" th:field="*{dtlId}"/>
             <div th:replace="~{fragments/widgets/fire-confirm :: fireConfirm()}"></div>
+            <div th:replace="~{fragments/widgets/mode-confirm :: modeConfirm()}"></div>
             <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
             <button type="submit" class="btn btn-outline-danger btn-sm">예약 초기화(해제)</button>
           </form>

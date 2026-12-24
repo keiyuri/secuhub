@@ -42,6 +42,8 @@ class SecurityUserDetailsService(
         requireNotNull(newPassword) { "newPassword는 null일 수 없습니다." }
         val entity = appUserRepository.findById(user.username)
             .orElseThrow { UsernameNotFoundException("사용자를 찾을 수 없습니다: ${user.username}") }
+        // 검증한 해시와 다르면 로그인하는 사이 비밀번호가 바뀐 것이다. 덮어쓰면 옛 비밀번호가 되살아난다.
+        if (entity.passwordHash != user.password) return user
         entity.passwordHash = newPassword
         appUserRepository.save(entity)
         return toUserDetails(entity.userId, newPassword, entity)

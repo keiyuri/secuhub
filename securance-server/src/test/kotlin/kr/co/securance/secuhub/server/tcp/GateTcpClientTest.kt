@@ -311,14 +311,42 @@ class GateTcpClientTest {
         assertTrue(firstAccepted.await(5, TimeUnit.SECONDS), "최초 연결을 시도하지 않았습니다.")
         assertTrue(waitUntil { registry.findConnection("127.0.0.1") != null }, "최초 연결이 registry에 등록되지 않았습니다.")
 
-        // 게이트 쪽에서 소켓을 끊는다 — 원격 종료를 시뮬레이션.
+        // 게이트 쪽에서 소켓을 끊는다 — 원격 종료를 시뮬레이션. 재확인 주기와 겹치면 곧바로 다시 등록되므로
+        // "비어 있음"이 아니라 처음 커넥션이 빠졌는지를 본다.
+        val first = registry.findConnection("127.0.0.1")
         acceptedSockets[0].close()
-        assertTrue(waitUntil { registry.findConnection("127.0.0.1") == null }, "연결 종료가 registry에 반영되지 않았습니다.")
+        assertTrue(waitUntil { registry.findConnection("127.0.0.1") !== first }, "연결 종료가 registry에 반영되지 않았습니다.")
 
         assertTrue(secondAccepted.await(5, TimeUnit.SECONDS), "다음 재확인 주기에 재연결을 시도하지 않았습니다.")
         assertTrue(waitUntil { registry.findConnection("127.0.0.1") != null }, "재연결이 registry에 다시 등록되지 않았습니다.")
 
         acceptedSockets.forEach { runCatching { it.close() } }
+    }
+
+    @Test
+    fun `등록 전에 상대가 끊어도 다음 주기에 다시 연결한다`() {
+        // 레인 조회가 느린 동안 게이트가 끊으면 핸들러가 취소로 끝날 수 있다. 그때 IP 예약이 남으면
+        // 재기동 전까지 그 게이트에 다시 연결하지 않는다.
+        val fakeGate = ServerSocket(0).also { fakeGateServer = it }
+        val accepts = CountDownLatch(3)
+        Thread {
+            while (!fakeGate.isClosed) {
+                val socket = runCatching { fakeGate.accept() }.getOrNull() ?: break
+                runCatching { socket.setSoLinger(true, 0); socket.close() }
+                accepts.countDown()
+            }
+        }.apply { isDaemon = true; start() }
+
+        val gateDetailRepository = mock(GateDetailRepository::class.java)
+        `when`(gateDetailRepository.findByUseYnTrueOrderByDtlIp()).thenReturn(listOf(gateDetail("127.0.0.1", 1)))
+        `when`(gateDetailRepository.findLaneInfoByDtlIp(eqOf("127.0.0.1"))).thenAnswer {
+            Thread.sleep(300)
+            emptyList<GateLaneInfo>()
+        }
+
+        newClient(gateDetailRepository, fakeGate.localPort).start()
+
+        assertTrue(accepts.await(8, TimeUnit.SECONDS), "끊긴 뒤 다시 연결하지 않았습니다.")
     }
 
     @Test

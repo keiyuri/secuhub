@@ -1,5 +1,8 @@
 package kr.co.securance.secuhub.web.schedule
 
+import kr.co.securance.secuhub.server.control.GateLastModeLookup
+import kr.co.securance.secuhub.protocol.GateLastMode
+import kr.co.securance.secuhub.common.util.HexCodec
 import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.domain.entity.DataSend
 import kr.co.securance.secuhub.domain.entity.GateDetail
@@ -7,6 +10,7 @@ import kr.co.securance.secuhub.domain.entity.GateGroup
 import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
+import kr.co.securance.secuhub.domain.repository.GateTimeZoneRepository
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.anyList
 import org.mockito.ArgumentMatchers.anyLong
@@ -22,6 +26,9 @@ class ScheduleApplyServiceTest {
 
     private val location = mock(GateLocation::class.java)
     private val group = mock(GateGroup::class.java)
+
+    private val lastModeLookup = mock(GateLastModeLookup::class.java)
+    private val timeZoneRepository = mock(GateTimeZoneRepository::class.java)
 
     private fun detail(
         dtlId: Long,
@@ -46,7 +53,7 @@ class ScheduleApplyServiceTest {
         // 모두 걸고 있으므로, useYn=false거나 상위가 비활성이면 null을 반환한다고 모킹한다.
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
 
         `when`(detailRepository.findByIdAndUseYnTrueWithActiveParents(1L)).thenReturn(null)
 
@@ -64,7 +71,7 @@ class ScheduleApplyServiceTest {
         // SelectGateDtlIPList/InsertSendDataAll과 동일 — TimeZoneService.broadcastToAllGates 참고).
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
 
         `when`(detailRepository.findByIdAndUseYnTrueWithActiveParents(1L))
             .thenReturn(detail(1L, "192.168.0.1", 1, analysisYn = false))
@@ -78,7 +85,7 @@ class ScheduleApplyServiceTest {
     fun `dtlId가 없고 grpId가 있으면 그룹 단위로(사용=Y만) 조회한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
 
         `when`(detailRepository.findByGroup_GrpIdAndUseYnTrue(1L))
             .thenReturn(listOf(detail(1L, "192.168.0.1", 1)))
@@ -93,7 +100,7 @@ class ScheduleApplyServiceTest {
     fun `dtlId·grpId가 없고 locId가 있으면 위치 단위로(사용=Y만) 조회한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
 
         `when`(detailRepository.findByLocation_LocIdAndUseYnTrue(9L))
             .thenReturn(listOf(detail(1L, "192.168.0.1", 1)))
@@ -107,7 +114,7 @@ class ScheduleApplyServiceTest {
     fun `모두 null이면 빈 목록을 반환한다(위치 미선택)`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
 
         assertEquals(emptyList(), service.targets(null, null, null))
     }
@@ -116,7 +123,7 @@ class ScheduleApplyServiceTest {
     fun `applyMode는 대상이 없으면 DataSend를 저장하지 않고 0을 반환한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
 
         val count = service.applyMode(ScheduleApplyForm(locId = null, grpId = null, dtlId = null), "tester")
 
@@ -132,7 +139,8 @@ class ScheduleApplyServiceTest {
         `when`(detailRepository.findByGroup_GrpIdAndUseYnTrue(1L)).thenReturn(
             listOf(detail(1L, "192.168.0.1", 1), detail(2L, "192.168.0.2", 2)),
         )
-        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf())
+        `when`(lastModeLookup.find("192.168.0.1", 1)).thenReturn(GateLastMode(0x06, 2))
+        val service = ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
 
         val count = service.resetMode(locId = null, grpId = 1L, dtlId = null, requestedBy = "tester")
 
@@ -141,5 +149,46 @@ class ScheduleApplyServiceTest {
         val captor = ArgumentCaptor.forClass(List::class.java) as ArgumentCaptor<List<DataSend>>
         verify(dataSendRepository).saveAll(captor.capture())
         assertTrue(captor.value.all { it.sndTypeCd == "MODE_NANA" })
+        // 닫힘을 보고한 레인은 닫힘을, 모드를 모르는 레인은 Normal을 보낸다(본문은 헤더 27바이트 뒤).
+        val modes = captor.value.map { row -> HexCodec.fromHex(row.sndRaw).let { it[28].toInt() to it[29].toInt() } }
+        assertEquals(listOf(0x06 to 2, 0x01 to 0), modes)
+    }
+
+    @Test
+    fun `예약 적용은 마지막 모드를 조회하지 않는다`() {
+        val detailRepository = mock(GateDetailRepository::class.java)
+        val dataSendRepository = mock(DataSendRepository::class.java)
+        `when`(detailRepository.findByGroup_GrpIdAndUseYnTrue(1L)).thenReturn(listOf(detail(1L, "192.168.0.1", 1)))
+
+        ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
+            .applyMode(ScheduleApplyForm(grpId = 1L, userMode = "CF"), "tester")
+
+        org.mockito.Mockito.verifyNoInteractions(lastModeLookup)
+    }
+
+    @Test
+    fun `예약 명령은 대상 장비의 유형과 위치 그룹을 함께 저장한다`() {
+        val detailRepository = mock(GateDetailRepository::class.java)
+        val dataSendRepository = mock(DataSendRepository::class.java)
+        val realLocation = GateLocation(locId = 7L, locName = "본관")
+        `when`(detailRepository.findByIdAndUseYnTrueWithActiveParents(42L)).thenReturn(
+            GateDetail(
+                dtlId = 42L,
+                location = realLocation,
+                group = GateGroup(grpId = 5L, location = realLocation, grpName = "1층"),
+                dtlIp = "192.168.0.1",
+                dtlLaneNo = 1,
+                dtlType = 2,
+            ),
+        )
+
+        ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
+            .resetMode(locId = null, grpId = null, dtlId = 42L, requestedBy = "tester")
+
+        @Suppress("UNCHECKED_CAST")
+        val captor = ArgumentCaptor.forClass(List::class.java) as ArgumentCaptor<List<DataSend>>
+        verify(dataSendRepository).saveAll(captor.capture())
+        val row = captor.value.single()
+        assertEquals(listOf<Any?>(2, 42L, 7L, 5L), listOf(row.dtlType, row.dtlId, row.locId, row.grpId))
     }
 }

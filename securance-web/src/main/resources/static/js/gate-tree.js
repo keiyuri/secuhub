@@ -187,10 +187,11 @@
   // 리셋(/api/gate-control/reset)과 일반 운영 명령(/api/gate-control/command, 개방/폐쇄/복구/FREE/
   // 역방향 개방)은 둘 다 GateControlReauthInterceptor가 같은 방식으로 재인증을 요구하므로
   // (dtlIp/dtlLaneNo/command + 선택적 reauthPassword) 요청 조립·응답 파싱 로직을 공유한다.
-  function postGateControl(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire) {
+  function postGateControl(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire, confirmMode) {
     var payload = { dtlIp: dtlIp, dtlLaneNo: dtlLaneNo, command: command };
     if (reauthPassword) payload.reauthPassword = reauthPassword;
     if (confirmFire) payload.confirmFire = 'true';
+    if (confirmMode) payload.confirmMode = 'true';
     var params = new URLSearchParams(payload);
     return fetch(path, { method: 'POST', headers: csrfHeaders(), body: params.toString() })
       .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, status: res.status, body: body }; }); });
@@ -372,19 +373,26 @@
   // sendResetCommand와 동일한 패턴(재인증 필요 시 비밀번호 프롬프트로 단 한 번만 자동 재시도)으로
   // 구현한다. 두 엔드포인트(command/reset)는 경로만 다르고 재시도 로직이 완전히 같으므로,
   // postGateControl과 같은 이유로 공유 헬퍼(sendWithReauth)로 뽑아 중복을 없앤다.
-  function sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire) {
-    return postGateControl(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire)
+  function sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire, confirmMode) {
+    return postGateControl(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire, confirmMode)
       .then(function (r) {
         if (r.body && r.body.reauthRequired && !reauthPassword) {
           var password = window.prompt('게이트 제어 재인증 — 비밀번호를 입력하세요.');
           if (!password) return { ok: false, status: r.status, body: { message: '재인증이 취소되어 전송하지 않았습니다.' } };
-          return sendWithReauth(path, dtlIp, dtlLaneNo, command, password, confirmFire);
+          return sendWithReauth(path, dtlIp, dtlLaneNo, command, password, confirmFire, confirmMode);
         }
         if (r.body && r.body.fireConfirmRequired && !confirmFire) {
           if (!window.confirm(r.body.message + '\n그래도 명령을 보내시겠습니까?')) {
             return { ok: false, status: r.status, body: { message: '화재 확인이 취소되어 전송하지 않았습니다.' } };
           }
-          return sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword, true);
+          return sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword, true, confirmMode);
+        }
+        // 마지막 모드를 믿기 어려운 레인의 리셋은 닫아 둔 게이트를 카드 통행으로 바꿀 수 있어 확인받는다.
+        if (r.body && r.body.modeConfirmRequired && !confirmMode) {
+          if (!window.confirm(r.body.message + '\n\n그래도 리셋 명령을 보내시겠습니까?')) {
+            return { ok: false, status: r.status, body: { message: '모드 확인이 취소되어 전송하지 않았습니다.' } };
+          }
+          return sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire, true);
         }
         return r;
       });

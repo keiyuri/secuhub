@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!-- 마지막 모드를 믿기 어려운 레인이 있을 때만 보인다. 체크한 레인만 확인된 것으로 처리된다(LastModeGuard). -->
+<div th:fragment="modeConfirm()" th:if="${modeWarning != null}" class="alert alert-warning py-2 my-2">
+  <div style="white-space: pre-line" th:text="${modeWarning.message}"></div>
+  <label class="form-check-label">
+    <input type="checkbox" class="form-check-input" name="confirmMode" th:value="${#strings.listJoin(modeWarning.laneKeys, ',')}"> 확인했으며 그래도 명령을 보냅니다
+  </label>
+</div>
+</body>
+</html>

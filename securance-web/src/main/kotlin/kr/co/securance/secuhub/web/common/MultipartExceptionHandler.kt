@@ -1,6 +1,7 @@
 package kr.co.securance.secuhub.web.common
 
 import jakarta.servlet.http.HttpServletRequest
+import kr.co.securance.secuhub.web.security.safeRedirectPath as pathOnly
 import org.springframework.web.bind.annotation.ControllerAdvice
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.multipart.MaxUploadSizeExceededException
@@ -32,10 +33,10 @@ class MultipartExceptionHandler {
      * 전부 기본값(`/dashboard`)으로 안전하게 대체한다.
      */
     private fun safeRedirectPath(referer: String?): String {
-        if (referer.isNullOrBlank()) return "/dashboard"
-        val path = runCatching { URI(referer).rawPath }.getOrNull()
-        if (path.isNullOrBlank() || !path.startsWith("/")) return "/dashboard"
-        val query = runCatching { URI(referer).rawQuery }.getOrNull()
+        val path = pathOnly(referer)
+        // 경로를 버렸으면 그 경로의 쿼리도 붙이지 않는다.
+        if (path == "/dashboard") return path
+        val query = runCatching { URI(referer!!).rawQuery }.getOrNull()
         return if (query.isNullOrBlank()) path else "$path?$query"
     }
 }

@@ -51,6 +51,67 @@ class GateResetControllerTest {
     @MockitoBean
     private lateinit var menuProvider: MenuProvider
 
+    @MockitoBean
+    private lateinit var lastModeGuard: LastModeGuard
+
+    private fun detail(id: Long) = kr.co.securance.secuhub.domain.entity.GateLocation(locId = 1L, locName = "본관").let { location ->
+        kr.co.securance.secuhub.domain.entity.GateDetail(
+            dtlId = id, location = location,
+            group = kr.co.securance.secuhub.domain.entity.GateGroup(grpId = 2L, location = location, grpName = "1층"),
+            dtlIp = "192.168.0.1$id", dtlLaneNo = 1, dtlType = 1,
+        )
+    }
+
+    @Test
+    @WithMockUser
+    fun `모드 확인이 필요하면 아무 레인도 리셋하지 않고, 확인하면 보낸다`() {
+        val lanes = listOf("192.168.0.11" to 1, "192.168.0.12" to 1)
+        val warning = LastModeGuard.Warning("모드 경고", listOf("192.168.0.12/1"))
+        `when`(gateResetGridService.filterByGroupMembership(eq(2L), anyList())).thenReturn(listOf(1L, 2L))
+        `when`(gateControlService.findDetailOrNull(1L)).thenReturn(detail(1L))
+        `when`(gateControlService.findDetailOrNull(2L)).thenReturn(detail(2L))
+        `when`(gateControlService.sendReset(anyLong(), anyString())).thenReturn(true)
+        `when`(lastModeGuard.warning(lanes, emptyList())).thenReturn(warning)
+
+        mockMvc.post("/gates/reset/execute") {
+            param("grpId", "2")
+            param("dtlIds", "1", "2")
+            with(csrf())
+        }.andExpect {
+            status { is3xxRedirection() }
+            flash { attribute("modeWarning", warning) }
+            flash { attribute("checkedDtlIds", listOf(1L, 2L)) }
+        }
+        verify(gateControlService, never()).sendReset(anyLong(), anyString())
+
+        mockMvc.post("/gates/reset/execute") {
+            param("grpId", "2")
+            param("dtlIds", "1", "2")
+            param("confirmMode", "192.168.0.12/1")
+            with(csrf())
+        }.andExpect { flash { attributeExists("message") } }
+        verify(lastModeGuard).warning(lanes, listOf("192.168.0.12/1"))
+    }
+
+    @Test
+    @WithMockUser
+    fun `되돌아온 화면은 경고와 확인란을 보여 주고 선택을 유지한다`() {
+        `when`(gateResetGridService.rowsFor(2L)).thenReturn(
+            listOf(GateResetRow(1L, 1, "192.168.0.11", "1번", true), GateResetRow(2L, 1, "192.168.0.12", "2번", true)),
+        )
+        val html = mockMvc.get("/gates/reset") {
+            param("grpId", "2")
+            flashAttr("modeWarning", LastModeGuard.Warning("모드 경고", listOf("192.168.0.12/1", "192.168.0.13/1")))
+            flashAttr("checkedDtlIds", listOf(2L))
+            with(csrf())
+        }.andExpect { status { isOk() } }.andReturn().response.contentAsString
+
+        assert(html.contains("모드 경고"))
+        assert(html.contains("name=\"confirmMode\" value=\"192.168.0.12/1,192.168.0.13/1\""))
+        val checked = Regex("<input[^>]*class=\"reset-row\"[^>]*>").findAll(html).map { it.value.contains("checked") }.toList()
+        assert(checked == listOf(false, true)) { "선택 상태: $checked" }
+    }
+
     @Test
     @WithMockUser
     fun `그룹을 지정해 조회하면 그리드 행을 모델에 담는다`() {

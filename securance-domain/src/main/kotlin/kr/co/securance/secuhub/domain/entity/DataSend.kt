@@ -188,7 +188,12 @@ class DataSend(
     val isAwaitingAck: Boolean
         get() = sndYn == "Y" && chkYn == "N"
 
+    /** 운영자가 DB에서 직접 취소한 명령인지. 보내지 않은 것이 확실하므로 실패·차단과 구분한다(GateControl·SecurePro와 같은 표식). */
+    val isCancelled: Boolean
+        get() = sndYn == NO && chkYn == FAILED && modUser == CANCELLED_BY
+
     companion object {
+        const val CANCELLED_BY = "SEND_CANCEL"
         const val YES = "Y"
         const val NO = "N"
 

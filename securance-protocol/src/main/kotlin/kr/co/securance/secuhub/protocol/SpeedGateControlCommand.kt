@@ -141,12 +141,14 @@ enum class SpeedGateSecurityMode(val legacyCode: String, val value: Byte, val de
  * @property securityMode 보안 등급. null이면 본문 오프셋 2를 0으로 두어 "변경 없음"을 의미한다.
  * @property userTime 사용자 통행 시간 데이터 3바이트(스케줄 화면). null이면 0으로 둔다.
  * @property securityTime 보안 시간 데이터 3바이트(스케줄 화면). null이면 0으로 둔다.
+ * @property lastMode 리셋 명령에만 쓰는 마지막 보고 모드. null(모름)이면 Normal로 보낸다.
  */
 data class SpeedGateControlPayload(
     val command: SpeedGateControlCommand,
     val securityMode: SpeedGateSecurityMode? = null,
     val userTime: ByteArray? = null,
     val securityTime: ByteArray? = null,
+    val lastMode: GateLastMode? = null,
 ) {
     init {
         require(userTime == null || userTime.size == TIME_DATA_LENGTH) {
@@ -161,12 +163,14 @@ data class SpeedGateControlPayload(
         other is SpeedGateControlPayload &&
             command == other.command &&
             securityMode == other.securityMode &&
+            lastMode == other.lastMode &&
             (userTime?.contentEquals(other.userTime) ?: (other.userTime == null)) &&
             (securityTime?.contentEquals(other.securityTime) ?: (other.securityTime == null))
 
     override fun hashCode(): Int {
         var result = command.hashCode()
         result = 31 * result + (securityMode?.hashCode() ?: 0)
+        result = 31 * result + (lastMode?.hashCode() ?: 0)
         result = 31 * result + (userTime?.contentHashCode() ?: 0)
         result = 31 * result + (securityTime?.contentHashCode() ?: 0)
         return result

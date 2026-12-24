@@ -49,6 +49,32 @@ describe('장애 알림 팝업의 리셋 실행', () => {
     expect(fetch.mock.calls[0][1].body).toContain('command=RESET_MOTOR');
   });
 
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const respondWithModeWarning = () => vi.stubGlobal('fetch', vi.fn((url, options) => Promise.resolve(
+    options.body.includes('confirmMode=true')
+      ? { ok: true, status: 202, json: () => Promise.resolve({ message: '접수' }) }
+      : { ok: false, status: 409, json: () => Promise.resolve({ modeConfirmRequired: true, message: '모드 경고' }) },
+  )));
+
+  test('마지막 모드를 믿기 어려우면 이유를 보여 주고 확인해야 다시 보낸다', async () => {
+    respondWithModeWarning();
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    document.querySelector('.rt-alert-reset').click();
+    await flush();
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('모드 경고'));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('.rt-alert-result').textContent).toContain('접수');
+  });
+
+  test('모드 확인을 취소하면 다시 보내지 않는다', async () => {
+    respondWithModeWarning();
+    vi.stubGlobal('confirm', vi.fn((message) => !message.includes('모드 경고')));
+    document.querySelector('.rt-alert-reset').click();
+    await flush();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.rt-alert-result').textContent).toContain('모드 경고');
+  });
+
   test('모터 장애가 아닌 장애에는 리셋 버튼을 숨긴다', () => {
     close();
     alert({ alertType: 'FAULT', motorFault: false });

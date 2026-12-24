@@ -38,6 +38,7 @@ class DirectGateControlService(
     private val registry: GateConnectionRegistryImpl,
     private val dbWriteQueue: GateDbWriteQueue,
     private val dataSendRepository: DataSendRepository,
+    private val lastModeLookup: GateLastModeLookup,
 ) : GateControlService {
 
     private val logger = LoggerFactory.getLogger(DirectGateControlService::class.java)
@@ -49,7 +50,7 @@ class DirectGateControlService(
             return GateControlResult.NOT_CONNECTED
         }
 
-        val packet = state.codec.buildControlCommand(request.dtlLaneNo, request.payload)
+        val packet = state.codec.buildControlCommand(request.dtlLaneNo, lastModeLookup.payloadOf(request))
         val accepted = registry.sendToLane(request.dtlIp, request.dtlLaneNo, packet)
 
         recordHistory(request, packet, accepted)

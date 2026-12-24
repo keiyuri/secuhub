@@ -4,7 +4,9 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import kr.co.securance.secuhub.domain.repository.AppUserRepository
 import kr.co.securance.secuhub.web.menu.MenuProvider
+import kr.co.securance.secuhub.web.security.BCRYPT_MAX_BYTES
 import kr.co.securance.secuhub.web.security.GateControlReauthService
+import kr.co.securance.secuhub.web.security.MaxUtf8Bytes
 import org.springframework.security.core.Authentication
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Controller
@@ -26,6 +28,7 @@ data class PasswordForm(
         regexp = "^(?=.*[A-Za-z])(?=.*\\d).{8,64}$",
         message = "새 비밀번호는 영문자와 숫자를 포함해 8자 이상 64자 이하여야 합니다",
     )
+    @field:MaxUtf8Bytes(BCRYPT_MAX_BYTES, message = "비밀번호가 너무 깁니다. 한글이 섞이면 더 짧게 정하세요")
     var newPassword: String = "",
     var confirmPassword: String = "",
 )

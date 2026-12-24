@@ -149,6 +149,23 @@ class GateControlApiControllerTest {
 
     @Test
     @WithMockUser
+    fun `일반 명령 경로로 온 리셋은 마지막 모드 확인을 거치지 않으므로 거부한다`() {
+        for (command in SpeedGateControlCommand.entries.filter { it.isReset }) {
+            mockMvc.post("/api/gate-control/command") {
+                param("gateKey", GateKey.of("192.168.0.10"))
+                param("dtlLaneNo", "1")
+                param("command", command.name)
+                with(csrf())
+            }.andExpect {
+                status { isBadRequest() }
+                jsonPath("$.result") { value("REJECTED") }
+            }
+        }
+        Mockito.verifyNoInteractions(gateControlService)
+    }
+
+    @Test
+    @WithMockUser
     fun `화재 확인이 필요하면 409로 응답하고 전송하지 않는다`() {
         `when`(fireGuard.warning("CL", listOf("192.168.0.10" to 1))).thenReturn("화재 경고")
 

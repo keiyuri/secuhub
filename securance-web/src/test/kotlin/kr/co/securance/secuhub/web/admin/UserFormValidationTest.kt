@@ -2,6 +2,7 @@ package kr.co.securance.secuhub.web.admin
 
 import jakarta.validation.Validation
 import jakarta.validation.Validator
+import kr.co.securance.secuhub.web.account.PasswordForm
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -36,5 +37,14 @@ class UserFormValidationTest {
     @Test
     fun `64자를 초과하는 비밀번호는 거부된다`() {
         assertFalse(violationsFor("a".repeat(65)).isEmpty())
+    }
+
+    @Test
+    fun `BCrypt 한도 72바이트를 넘는 비밀번호는 거부된다`() {
+        // 한글은 글자당 3바이트라 64자 제한만으로는 인코더 예외(화면에서는 500 오류)를 막지 못한다.
+        assertTrue(violationsFor("a1" + "가".repeat(23)).isEmpty())
+        assertFalse(violationsFor("a1" + "가".repeat(24)).isEmpty())
+        val change = PasswordForm(currentPassword = "old", newPassword = "a1" + "가".repeat(24))
+        assertFalse(validator.validateProperty(change, "newPassword").isEmpty())
     }
 }

@@ -62,6 +62,12 @@ class GateControlApiController(
         @AuthenticationPrincipal user: UserDetails?,
         @RequestParam(defaultValue = "false") confirmFire: Boolean = false,
     ): ResponseEntity<GateControlResponse> {
+        // 리셋은 마지막 모드를 함께 보내므로, 그 모드를 확인하고 장애 해제까지 하는 reset 경로로만 받는다.
+        if (command.isReset) {
+            return ResponseEntity.badRequest().body(
+                GateControlResponse(GateControlResult.REJECTED, "리셋 명령은 리셋 요청으로 보내야 합니다: $command"),
+            )
+        }
         val dtlIp = GateKey.ipOf(gateKey) ?: return unknownGate()
         // 범위 밖 레인의 화재 여부가 경고 문구로 새지 않도록 범위를 먼저 본다.
         outOfScope(dtlIp, dtlLaneNo)?.let { return it }

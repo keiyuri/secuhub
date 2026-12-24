@@ -447,9 +447,11 @@ internal class GateStatusAnalysisPersister(
             analTp = "", descUserCount = 0, descTotalCount = 0, descMotorCount = 0, descMasterInTotal = 0, descGateStatus05 = "",
         )
 
-        /** 통과 인원·모터 동작 횟수처럼 장애 중에도 계속 바뀌는 값을 뺀, "같은 장애"를 가르는 내용. */
+        /**
+         * 통과 인원·모터 동작 횟수처럼 장애 중에도 계속 바뀌는 값을 뺀, "같은 장애"를 가르는 내용.
+         * 분류(`analTp`)는 개폐에 따라 달라져, 넣으면 문이 여닫힐 때마다 같은 장애가 새 행으로 쌓인다.
+         */
         fun faultContent(): List<String> = listOf(
-            analTp,
             descOperation01, descOperation02, descOperation03, descOperation04,
             descSafety01, descSafety02, descSafety03, descSafety04,
             descOperation05, descOperation06, descOperation07, descOperation08,

@@ -32,11 +32,11 @@ class GateConnectionState(
      */
     val laneInfo: List<GateLaneInfo> = emptyList(),
 ) {
-    /** 레인 번호로 캐시된 식별 정보를 찾는다. `tb_gate_dtl`에 등록되지 않은 레인이면 null. */
     /** 전송 기록을 ACK와 맞춰 보는 시간. 등록할 때 설정된 ACK 타임아웃으로 바뀐다. */
     @Volatile
     var ackTtlNanos: Long = DEFAULT_ACK_TTL_NANOS
 
+    /** 레인 번호로 캐시된 식별 정보를 찾는다. `tb_gate_dtl`에 등록되지 않은 레인이면 null. */
     fun laneInfoOf(dtlLaneNo: Int): GateLaneInfo? = laneInfo.firstOrNull { it.dtlLaneNo == dtlLaneNo }
 
     /**

@@ -279,8 +279,11 @@ object GateStatusAnalyzer {
     }
 
     /**
-     * `anal_tp` 분류 — 레거시 통합 INSERT(`utrg_data_rcv_anlz`)의 `CASE` 식을 **평가 순서까지
-     * 그대로** 옮겼다. 앞선 조건이 뒤 조건을 가리는 구조라 순서가 곧 우선순위다.
+     * `anal_tp` 분류 — GateControl 기준 프로시저 `usp_process_analysis_v4`와 같은 순서로 본다
+     * (센서·보드·모터 장애 → 이벤트 → 개폐). 앞선 조건이 뒤 조건을 가리는 구조라 순서가 곧 우선순위다.
+     * 옛 트리거(`utrg_data_rcv_anlz`)는 개폐를 보드·모터 장애와 화재·비상보다 먼저 봐서, 문이 열린
+     * 동안의 모터 장애와 비상이 "상태"로 저장되고 유형으로 거르는 목록에서 빠졌다.
+     * 프로시저와 달리 개폐만 있으면 이벤트가 아니라 STA로 둔다(상시 발생해 이벤트 목록을 덮는다).
      *
      * 코드 리뷰 지적(2026-08-14): 현재 유일한 호출부인 [analyzeLane]은 호출 전에 이미
      * [blockOffset]을 검증하지만, 이 함수 자체는 모듈의 공개 API라 범위를 벗어난 오프셋이
@@ -299,26 +302,25 @@ object GateStatusAnalyzer {
 
         fun u8(relative: Int): Int = packet[blockOffset + relative].toInt() and 0xFF
 
-        // 1순위: 센서 12채널 중 하나라도 장애(3) → PLM
+        // 1순위: 센서 12채널 중 하나라도 장애이거나 보드·모터 장애 → PLM
         for (i in StatusOffset.OPERATION_SENSOR1 until StatusOffset.OPTICAL_SENSOR) {
             if (u8(i) in SENSOR_FAULTS) return AnalysisType.PLM
         }
-        // 2순위: 통행 이벤트 4종
+        if (u8(StatusOffset.SUB_BOARD_ERROR) == FAULT) return AnalysisType.PLM
+        if (u8(StatusOffset.MAIN_MOTOR_ERROR) == FAULT) return AnalysisType.PLM
+        if (u8(StatusOffset.SUB_MOTOR_ERROR) == FAULT) return AnalysisType.PLM
+        // 2순위: 통행·리모컨·화재·전원·비상 이벤트
         if (u8(StatusOffset.BACK_RUSH) == OCCURRED) return AnalysisType.EVT
         if (u8(StatusOffset.TAIL_GATING) == OCCURRED) return AnalysisType.EVT
         if (u8(StatusOffset.WAITING) == OCCURRED) return AnalysisType.EVT
         if (u8(StatusOffset.ANTI_PASS) == OCCURRED) return AnalysisType.EVT
-        // 3순위: 개폐 상태 변경 → STA, 리모컨 조작 → EVT
-        if (u8(StatusOffset.OPEN_CLOSE) == OCCURRED) return AnalysisType.STA
         if (u8(StatusOffset.REMOCON) == OCCURRED) return AnalysisType.EVT
-        // 4순위: 화재/전원/비상 이벤트와 보드·모터 장애
         if (u8(StatusOffset.FIRE_ALARM) == OCCURRED) return AnalysisType.EVT
         if (u8(StatusOffset.AC_POWER_RESET) == OCCURRED) return AnalysisType.EVT
         if (u8(StatusOffset.AC_POWER_FAIL) == OCCURRED) return AnalysisType.EVT
-        if (u8(StatusOffset.SUB_BOARD_ERROR) == FAULT) return AnalysisType.PLM
-        if (u8(StatusOffset.MAIN_MOTOR_ERROR) == FAULT) return AnalysisType.PLM
-        if (u8(StatusOffset.SUB_MOTOR_ERROR) == FAULT) return AnalysisType.PLM
         if (u8(StatusOffset.EMERGENCY) == OCCURRED) return AnalysisType.EVT
+        // 3순위: 개폐 상태 변경. 화재·비상이 나면 문이 열리므로 이벤트보다 먼저 보면 안 된다.
+        if (u8(StatusOffset.OPEN_CLOSE) == OCCURRED) return AnalysisType.STA
         return AnalysisType.NOR
     }
 

@@ -127,4 +127,16 @@ class LogSearchFilterTest {
         val service = LogReportService(repository, mock(AccessScopeProvider::class.java))
         assertEquals("AC POWER FAIL", service.buildDescription(result.content.single()))
     }
+
+    @Test
+    fun `비상만 기록된 행도 조회되고 설명에 나온다`() {
+        val row = entityManager.persistAndFlush(sample().apply { descGateStatus12 = "EMERGENCY" })
+        entityManager.clear()
+
+        val result = search(defaultFilter())
+
+        assertEquals(listOf(row.analId), result.content.map { it.analId })
+        val service = LogReportService(repository, mock(AccessScopeProvider::class.java))
+        assertEquals("EMERGENCY", service.buildDescription(result.content.single()))
+    }
 }

@@ -48,6 +48,9 @@ class GateControlDispatcherTest {
     private val codec = SpeedFlapGateProtocolCodec()
     private val states = mutableListOf<GateConnectionState>()
 
+    /** 이 PC의 주소와 겹치지 않는 문서용 주소(RFC 5737). */
+    private val OTHER_SERVER = "192.0.2.92"
+
     /** `tb_data_snd.snd_date` 포맷 — [GateControlDispatcher]/[QueuedGateControlService]와 동일. */
     private val SEND_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
 
@@ -328,6 +331,125 @@ class GateControlDispatcherTest {
         restarted.dispatchPending()
 
         assertEquals(2, registry.sentPackets.size)
+    }
+
+    // ── 다른 서버가 보낸 명령 ─────────────────────────────────────────
+
+    /** 다른 서버가 보내고 ACK를 기다리는 행. */
+    private fun sentByOther(sndId: Long = 1, server: String = OTHER_SERVER): DataSend =
+        pendingCommand(sndId = sndId).apply {
+            sndYn = DataSend.YES
+            sndServer = server
+        }
+
+    @Test
+    fun `다른 서버가 보낸 명령은 ACK 대기 시간이 지나도 건드리지 않는다`() {
+        // 미전송으로 되돌리면 게이트가 연결된 서버가 개폐·리셋을 한 번 더 보낸다.
+        listOf(OTHER_SERVER, "").forEach { server ->
+            val registry = RecordingRegistry()
+            val row = sentByOther(server = server)
+            val repository = repositoryOf(row)
+            val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+            val dispatcher = dispatcherOf(registry, repository, clock)
+
+            repeat(20) {
+                val summary = dispatcher.dispatchPending()
+                assertEquals(0, summary.retried + summary.failed)
+                clock.advance(Duration.ofSeconds(11))
+            }
+
+            assertTrue(row.isAwaitingAck, "보낸 서버='$server'")
+            verify(repository, never()).save(anyNonNull<DataSend>())
+        }
+    }
+
+    @Test
+    fun `보낸 서버가 끝내 처리하지 않은 명령은 다시 보내지 않고 실패로 확정한다`() {
+        // 그대로 두면 같은 레인의 다음 명령이 영원히 막힌다.
+        val registry = RecordingRegistry()
+        val row = sentByOther()
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val dispatcher = dispatcherOf(registry, repositoryOf(row), clock)
+
+        dispatcher.dispatchPending()
+        clock.advance(Duration.ofSeconds(299))
+        assertEquals(0, dispatcher.dispatchPending().failed)
+        clock.advance(Duration.ofSeconds(2))
+        val summary = dispatcher.dispatchPending()
+
+        assertEquals(1, summary.failed)
+        assertEquals(DataSend.YES, row.sndYn, "미전송으로 되돌리면 안 된다")
+        assertEquals(DataSend.FAILED, row.chkYn)
+        assertTrue(registry.sentPackets.isEmpty())
+    }
+
+    @Test
+    fun `보낸 서버가 다시 보낸 명령은 대기 시간을 처음부터 센다`() {
+        val registry = RecordingRegistry()
+        val row = sentByOther()
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val dispatcher = dispatcherOf(registry, repositoryOf(row), clock)
+
+        dispatcher.dispatchPending()
+        clock.advance(Duration.ofSeconds(200))
+        row.version += 1
+        dispatcher.dispatchPending()
+        clock.advance(Duration.ofSeconds(200))
+        dispatcher.dispatchPending()
+
+        assertTrue(row.isAwaitingAck)
+    }
+
+    @Test
+    fun `게이트가 이 서버로 옮겨 오면 다른 서버가 보낸 제어 명령은 실패로 확정하고 레인을 비운다`() {
+        val registry = RecordingRegistry()
+        val row = sentByOther()
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val dispatcher = dispatcherOf(registry, repositoryOf(row), clock)
+        dispatcher.dispatchPending()
+        clock.advance(Duration.ofSeconds(60))
+        connect(registry, "192.168.0.10")
+
+        // 옮겨 오기 전에 지난 시간은 세지 않는다. 앞 서버가 받은 ACK가 아직 저장되는 중일 수 있다.
+        assertEquals(0, dispatcher.dispatchPending().failed)
+        clock.advance(Duration.ofSeconds(11))
+        val summary = dispatcher.dispatchPending()
+
+        assertEquals(1, summary.failed)
+        assertEquals(DataSend.FAILED, row.chkYn)
+        assertTrue(registry.sentPackets.isEmpty(), "이미 실행됐을 수 있는 명령은 다시 보내면 안 된다")
+    }
+
+    @Test
+    fun `게이트가 이 서버로 옮겨 오면 다른 서버가 보낸 설정 명령은 이어서 보낸다`() {
+        val registry = RecordingRegistry()
+        connect(registry, "192.168.0.10")
+        val row = sentByOther()
+        val offset = SpeedGateProtocolConstants.HeaderOffset.OBJECT_CODE * 2
+        row.sndRaw = row.sndRaw.replaceRange(offset, offset + 2, "54")
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val dispatcher = dispatcherOf(registry, repositoryOf(row), clock)
+
+        dispatcher.dispatchPending()
+        clock.advance(Duration.ofSeconds(11))
+        dispatcher.dispatchPending()
+
+        assertEquals(1, registry.sentPackets.size)
+        assertEquals(localServerId, row.sndServer)
+    }
+
+    @Test
+    fun `이 서버가 보낸 명령은 게이트가 끊겨 있어도 직접 정리한다`() {
+        val registry = RecordingRegistry()
+        val row = sentByOther(server = localServerId)
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val dispatcher = dispatcherOf(registry, repositoryOf(row), clock)
+
+        dispatcher.dispatchPending()
+        clock.advance(Duration.ofSeconds(11))
+
+        assertEquals(1, dispatcher.dispatchPending().failed)
+        assertEquals(DataSend.FAILED, row.chkYn)
     }
 
     @Test

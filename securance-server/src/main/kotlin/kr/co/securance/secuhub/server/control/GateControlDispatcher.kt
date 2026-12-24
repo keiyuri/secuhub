@@ -42,8 +42,9 @@ data class DispatchSummary(
  *  (N,N) 대기 ──전송 성공──▶ (Y,N) ACK 대기 ──장비 ACK──▶ (Y,Y) 확인 완료
  *                                  │
  *                                  └─ackTimeout 초과─┬─재시도 여유 있음─▶ (N,N)으로 되돌려 재전송
- *                                                    └─한도 초과────────▶ (Y,F) 실패 확정
+ *                                                    └─한도 초과────────▶ (Y,X) 실패 확정
  * ```
+ * 타임아웃은 명령을 보낸 서버만 잰다. 다른 서버가 보낸 명령은 [reapAckTimeouts] 참고.
  *
  * ## 레거시 버그 회피
  * - **M-7/H-4**: 소켓 write는 반드시 [GateConnectionRegistryImpl.sendToLane](커넥션 액터 체인)을
@@ -101,8 +102,11 @@ class GateControlDispatcher(
     /** `snd_id` → 지금까지의 전송 시도 횟수. 재기동 시 초기화된다(최초 1회로 다시 센다). */
     private val attempts = ConcurrentHashMap<Long, Int>()
 
-    /** 이 서버가 재기동 전에 보낸 `snd_id`. 장비가 이미 실행했는지 알 수 없는 명령이다. */
-    private val sentBeforeRestart = ConcurrentHashMap.newKeySet<Long>()
+    /** 이 서버가 재기동 전에 보냈거나 다른 서버에서 넘겨받은 `snd_id`. 장비가 이미 실행했는지 알 수 없는 명령이다. */
+    private val unknownHistory = ConcurrentHashMap.newKeySet<Long>()
+
+    /** 다른 서버가 보낸 `snd_id` → 처음 본 버전과 시각. 버전이 바뀌면 그 서버가 살아 있다는 뜻이라 다시 센다. */
+    private val foreignSince = ConcurrentHashMap<Long, Pair<Long, Instant>>()
 
     /**
      * 장비 ACK가 도착한 (디바이스 IP, 레인 번호) → 수신 시각.
@@ -291,37 +295,49 @@ class GateControlDispatcher(
         }
     }
 
-    /** ACK 타임아웃을 넘긴 명령을 재전송 대상으로 되돌리거나 실패 확정한다. */
+    /**
+     * ACK 타임아웃을 넘긴 명령을 재전송 대상으로 되돌리거나 실패 확정한다.
+     *
+     * 다른 서버가 보낸 명령은 그 서버만 ACK를 받으므로 여기서 시간을 재지 않는다. 미전송으로 되돌리면
+     * 개폐·리셋이 두 번 실행된다. 게이트가 이 서버로 옮겨 온 경우만 넘겨받는다.
+     */
     private fun reapAckTimeouts(): Pair<Int, Int> {
         val now = clock.instant()
         val timeout = Duration.ofSeconds(properties.ackTimeoutSeconds)
         var retried = 0
         var failed = 0
 
-        for (command in dataSendRepository.findAwaitingAck(PageRequest.of(0, properties.batchSize))) {
+        val awaiting = dataSendRepository.findAwaitingAck(PageRequest.of(0, properties.batchSize))
+        foreignSince.keys.retainAll(awaiting.mapNotNullTo(mutableSetOf()) { it.sndId })
+
+        for (command in awaiting) {
             val sndId = command.sndId ?: continue
+            if (command.sndServer != localServerId && registry.findConnection(command.dtlIp) == null) {
+                if (failIfAbandoned(command, sndId, now)) failed++
+                continue
+            }
+            foreignSince.remove(sndId)
             val sentAt = lastSentAt[sndId]
             if (sentAt == null) {
                 // 애플리케이션 재기동 등으로 전송 시각을 잃었다. 재전송하면 비멱등 명령(리셋/개폐)이
                 // 중복 수행될 수 있으므로, 지금 시각을 기준으로 다시 세어 한 번 더 기다린다.
                 lastSentAt[sndId] = now
-                // 다른 인스턴스가 보낸 행은 그쪽이 전송 이력을 갖고 있으므로 제외한다.
-                if (command.sndServer == localServerId) sentBeforeRestart += sndId
+                unknownHistory += sndId
                 continue
             }
             if (Duration.between(sentAt, now) < timeout) continue
 
             val attemptCount = attempts[sndId] ?: 1
             // 개폐·모드·리셋은 두 번 실행되는 것보다 실패로 남겨 사용자가 다시 지시하게 하는 편이 안전하다.
-            val unknownHistory = sndId in sentBeforeRestart && isGateSetting(command.sndRaw)
-            if (unknownHistory || attemptCount >= properties.maxSendAttempts) {
+            val maybeExecuted = sndId in unknownHistory && isGateSetting(command.sndRaw)
+            if (maybeExecuted || attemptCount >= properties.maxSendAttempts) {
                 command.chkYn = DataSend.FAILED
                 if (!trySave(command, "실패확정")) continue
                 clearTracking(sndId)
                 failed++
                 logger.warn(
-                    "게이트[{}] 레인 {} 제어 명령 실패 확정 — ACK 미수신 {}회, 재기동 전 전송={}: snd_id={}, cmd={}",
-                    command.dtlIp, command.dtlLaneNo, attemptCount, unknownHistory, sndId, command.sndTypeCd,
+                    "게이트[{}] 레인 {} 제어 명령 실패 확정 — ACK 미수신 {}회, 전송 이력 모름={}: snd_id={}, cmd={}",
+                    command.dtlIp, command.dtlLaneNo, attemptCount, maybeExecuted, sndId, command.sndTypeCd,
                 )
             } else {
                 // 전송 대기 상태로 되돌려 다음 단계(sendPendingCommands)가 다시 집어가게 한다.
@@ -335,6 +351,31 @@ class GateControlDispatcher(
             }
         }
         return retried to failed
+    }
+
+    /**
+     * 다른 서버가 보낸 명령이 [ControlProperties.pendingExpirySeconds] 동안 그대로면 그 서버가 꺼진 것으로 보고
+     * 실패로 확정한다. 두면 같은 레인의 다음 명령을 [DataSendRepository.claimForSend]가 계속 막는다.
+     * 장비가 이미 실행했을 수 있으므로 미전송으로 되돌리지 않는다.
+     */
+    private fun failIfAbandoned(command: DataSend, sndId: Long, now: Instant): Boolean {
+        // 게이트가 다시 옮겨 오면 처음부터 기다리게 한다.
+        clearTracking(sndId)
+        val seen = foreignSince[sndId]
+        if (seen == null || seen.first != command.version) {
+            foreignSince[sndId] = command.version to now
+            return false
+        }
+        if (Duration.between(seen.second, now) < Duration.ofSeconds(properties.pendingExpirySeconds)) return false
+
+        command.chkYn = DataSend.FAILED
+        if (!trySave(command, "보낸서버무응답")) return false
+        foreignSince.remove(sndId)
+        logger.warn(
+            "게이트[{}] 레인 {} 제어 명령 실패 확정 — 보낸 서버[{}]가 {}초 동안 처리하지 않음: snd_id={}, cmd={}",
+            command.dtlIp, command.dtlLaneNo, command.sndServer, properties.pendingExpirySeconds, sndId, command.sndTypeCd,
+        )
+        return true
     }
 
     /** 전송 대기 명령을 게이트로 내보낸다. */
@@ -371,6 +412,7 @@ class GateControlDispatcher(
             val laneKey = command.dtlIp to command.dtlLaneNo
 
             // 레인 대기·미접속 판단보다 먼저 본다 — 그러지 않으면 늦은 명령이 재접속 순간에 실행된다.
+            // 연결이 없는 서버가 확정해도 된다. 미전송 행만 막을 뿐 실행시키지 않고, 게이트가 연결된 서버도 같은 기준을 쓴다.
             if (command.sndDate < safetyCutoff && isGateSetting(command.sndRaw)) {
                 command.chkYn = DataSend.FAILED
                 if (!trySave(command, "안전창초과")) continue
@@ -498,7 +540,7 @@ class GateControlDispatcher(
     private fun clearTracking(sndId: Long) {
         lastSentAt.remove(sndId)
         attempts.remove(sndId)
-        sentBeforeRestart.remove(sndId)
+        unknownHistory.remove(sndId)
     }
 
     /**

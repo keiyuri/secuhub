@@ -589,6 +589,8 @@ class GatePacketPersisterTest {
         persister.observeUnchangedStatus(state, normal)
         drain()
         assertEquals(1, resolutions.count { it == sensor })
+        // 정상 상태가 이어서 들어오면 전원도 들어와 있다.
+        assertEquals(1, resolutions.count { it == kr.co.securance.secuhub.server.control.GateFaultCategory.POWER })
 
         persister.observeUnchangedStatus(state, normal)
         drain()

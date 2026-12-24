@@ -11,7 +11,7 @@ import java.time.format.DateTimeFormatter
 
 /** 장애 해제 대상 분류. 리셋 명령 종류와 장비 자동 복구 신호 양쪽에서 쓴다. */
 enum class GateFaultCategory {
-    /** 게이트 전체(운영/안전 센서 + 서브보드 + 모터). 시스템/메인보드 리셋에 대응. */
+    /** 게이트 전체(운영/안전 센서 + 서브보드 + 모터 + 전원). 시스템/메인보드 리셋에 대응. */
     ALL,
 
     /** 운영/안전 센서 계열. */
@@ -22,6 +22,9 @@ enum class GateFaultCategory {
 
     /** 화재 경보. */
     FIRE,
+
+    /** 전원 장애(오브젝트 코드 `4E`). 리셋 명령 중에는 [ALL]만 함께 푼다. */
+    POWER,
     ;
 
     companion object {
@@ -94,18 +97,12 @@ class GateFaultResolutionService(
     /**
      * 장비가 장애 비트를 내렸을 때의 자동 해제.
      *
-     * 조회 구간(lookback)은 센서 7일, 화재·모터 1일이다. 장애 행은 최초 발생 시각을 유지하므로
-     * 지속 장애를 놓치지 않으려면 발생 시각 기준 구간이 넉넉해야 한다.
+     * 대시보드는 7일 전 0시부터 보여 주므로 그보다 긴 [RECOVERY_LOOKBACK]을 본다. 짧으면 이미 끝난 장애가
+     * 화면에 남는다. 장애 행의 `anal_date`는 최초 발생 시각이다.
      */
     @Transactional
-    fun resolveByRecovery(dtlIp: String, dtlLaneNo: Int, category: GateFaultCategory): Int {
-        val lookback = when (category) {
-            GateFaultCategory.SENSOR, GateFaultCategory.ALL -> Duration.ofDays(7)
-            // 이어지는 장애는 처음 발생 시각의 행 하나로 남으므로, 짧은 구간으로는 그 행을 놓친다.
-            GateFaultCategory.FIRE, GateFaultCategory.MOTOR -> Duration.ofDays(1)
-        }
-        return resolve(dtlIp, dtlLaneNo, category, RECOVERY_USER, lookback)
-    }
+    fun resolveByRecovery(dtlIp: String, dtlLaneNo: Int, category: GateFaultCategory): Int =
+        resolve(dtlIp, dtlLaneNo, category, RECOVERY_USER, RECOVERY_LOOKBACK)
 
     private fun resolve(
         dtlIp: String,
@@ -128,6 +125,9 @@ class GateFaultResolutionService(
             GateFaultCategory.MOTOR ->
                 analysisRepository.resolveMotorErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
 
+            GateFaultCategory.POWER ->
+                analysisRepository.resolvePowerErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
+
             GateFaultCategory.FIRE ->
                 analysisRepository.resolveFireAlarms(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
         }
@@ -144,6 +144,8 @@ class GateFaultResolutionService(
     companion object {
         /** `anal_date` 컬럼 포맷(`yyyyMMddHHmm`) — 문자열 비교로 범위를 거르므로 자릿수가 고정이어야 한다. */
         private val ANAL_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
+
+        private val RECOVERY_LOOKBACK: Duration = Duration.ofDays(8)
 
         /** 장비 자동 복구로 해제된 행의 `resolve_user` 값(레거시 트리거와 동일). */
         const val RECOVERY_USER = "SYSTEM"

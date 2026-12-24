@@ -89,35 +89,26 @@ interface OprStatusRepository : JpaRepository<OprStatus, OprStatusId> {
     ): List<OprStatus>
 
     /**
-     * 오늘 하루 기록된 분단위 통행 증가분(`opr_user_count`)의 총합 — 대시보드 "오늘 통행량" 위젯.
+     * 레인별 통행·입장·퇴장 합계. 세 컬럼 모두 분 버킷별 증가분이라 하루치를 더하면 그날의 총합이 된다
+     * (누적 카운터가 자정에 초기화되거나 되돌아가도 영향받지 않는다).
      *
-     * **2026-08-12(B6) 주의**: `uvw_user_cnt` 뷰를 참조하는 레거시 C# 코드를 찾지 못해(SR_Speed_Client/
-     * Server 어디에도 없음), 그 뷰가 실제로 대시보드 위젯에 쓰였는지, 쓰였다면 정확히 어떤 집계식이었는지
-     * 검증하지 못했다. 이 SUM은 최선 추정이다 — `opr_user_count`는 분 버킷별 순증가분(delta)이므로
-     * 하루 전체를 합하면 "오늘 하루 순증가한 총 통행량"이 되어(누적값 없이도) 자정 넘어가는 시점의
-     * 카운터 롤오버와 무관하게 안전하다는 점에서 `uvw_user_cnt.user_cnt`를 그대로 MAX로 묶는 것보다
-     * 더 안전한 근사치라고 판단했다.
+     * 권한 범위는 부르는 쪽에서 레인으로 거른다 — 사용자 수와 관계없이 한 번만 읽기 위해서다.
      */
     @Query(
         """
-        SELECT COALESCE(SUM(o.userCount), 0) FROM OprStatus o
-        WHERE o.useYn = 'Y' AND o.id.oprDate BETWEEN :fromDateKey AND :toDateKey
+        SELECT o.id.dtlIp AS dtlIp, o.id.dtlLaneNo AS dtlLaneNo,
+               COALESCE(SUM(o.userCount), 0) AS userCount,
+               COALESCE(SUM(o.inCount), 0) AS inCount,
+               COALESCE(SUM(o.outCount), 0) AS outCount
+          FROM OprStatus o
+         WHERE o.useYn = 'Y' AND o.id.oprDate BETWEEN :fromDateKey AND :toDateKey
+         GROUP BY o.id.dtlIp, o.id.dtlLaneNo
         """,
     )
-    fun sumUserCountToday(@Param("fromDateKey") fromDateKey: String, @Param("toDateKey") toDateKey: String): Long
-
-    /** [sumUserCountToday]의 레인별 합계. 각 원소는 `[dtl_ip, dtl_lane_no, 합계]`다. */
-    @Query(
-        """
-        SELECT o.id.dtlIp, o.id.dtlLaneNo, SUM(o.userCount) FROM OprStatus o
-        WHERE o.useYn = 'Y' AND o.id.oprDate BETWEEN :fromDateKey AND :toDateKey
-        GROUP BY o.id.dtlIp, o.id.dtlLaneNo
-        """,
-    )
-    fun sumUserCountByLane(
+    fun sumCountsByLane(
         @Param("fromDateKey") fromDateKey: String,
         @Param("toDateKey") toDateKey: String,
-    ): List<Array<Any?>>
+    ): List<LanePassageCount>
 
     /**
      * 코드 리뷰 지적 D-3 대응: `tb_opr_status`는 레인 × 분(分) 버킷마다 1행씩 쌓이는 고빈도
@@ -139,4 +130,13 @@ interface AccessTotals {
     val totalIn: Long
     val totalOut: Long
     val totalDoor: Long
+}
+
+/** [OprStatusRepository.sumCountsByLane]의 결과 1건. */
+interface LanePassageCount {
+    val dtlIp: String
+    val dtlLaneNo: Int
+    val userCount: Long
+    val inCount: Long
+    val outCount: Long
 }

@@ -1,0 +1,77 @@
+// 대시보드 지도 위젯 — 상태를 모를 때 이전 색이 현재 상태로 보이면 안 된다.
+const path = require('path');
+
+const SCRIPT_PATH = path.resolve(__dirname, '../../main/resources/static/js/dashboard-map.js');
+
+describe('대시보드 위치 지도', () => {
+  let response;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    const store = {};
+    vi.stubGlobal('localStorage', {
+      getItem: (key) => (key in store ? store[key] : null),
+      setItem: (key, value) => { store[key] = String(value); },
+    });
+    document.body.innerHTML = `
+      <div id="rt-map-widget">
+        <select id="rt-map-select"><option value="1">본관</option><option value="2">별관</option></select>
+        <section class="rt-map-location" data-loc-id="1">
+          <a class="rt-map-group text-bg-secondary" data-grp-id="11" data-grp-name="정문"></a>
+          <a class="rt-map-group text-bg-secondary" data-grp-id="12" data-grp-name="후문"></a>
+          <a class="rt-map-group text-bg-secondary" data-grp-id="13" data-grp-name="옥상"></a>
+          <a class="rt-map-group text-bg-secondary" data-grp-id="14" data-grp-name="빈 그룹"></a>
+        </section>
+        <section class="rt-map-location d-none" data-loc-id="2"></section>
+      </div>`;
+    response = () => Promise.resolve({ ok: true, json: () => Promise.resolve([
+      { grpId: 11, total: 2, offline: 1, faults: 3 },
+      { grpId: 12, total: 2, offline: 1, faults: 0 },
+      { grpId: 13, total: 2, offline: 0, faults: 0 },
+    ]) });
+    vi.stubGlobal('fetch', vi.fn(() => response()));
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const load = async () => {
+    delete require.cache[require.resolve(SCRIPT_PATH)];
+    require(SCRIPT_PATH);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  const labels = () => [...document.querySelectorAll('.rt-map-group')].map((m) => m.textContent);
+
+  test('장애, 미연결, 정상 순으로 판정하고 장치가 없는 그룹은 정상으로 보이지 않는다', async () => {
+    await load();
+    expect(labels()).toEqual(['■ 정문', '✕ 후문', '● 옥상', '◌ 빈 그룹']);
+    expect(document.querySelector('[data-grp-id="11"]').title).toContain('미해결 장애 3건');
+  });
+
+  test('상태를 읽지 못하면 확인 불가로 되돌린다', async () => {
+    await load();
+    response = () => Promise.resolve({ ok: false, status: 500 });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(labels().every((label) => label.startsWith('◌'))).toBe(true);
+    expect(document.querySelector('[data-grp-id="13"]').classList.contains('text-bg-success')).toBe(false);
+  });
+
+  test('고른 위치를 기억하고 그 위치만 조회한다', async () => {
+    await load();
+    const select = document.getElementById('rt-map-select');
+    select.value = '2';
+    select.dispatchEvent(new Event('change'));
+    expect(fetch).toHaveBeenLastCalledWith('/gates/locations/2/map/status', expect.anything());
+    expect(document.querySelector('[data-loc-id="1"]').classList.contains('d-none')).toBe(true);
+    expect(localStorage.getItem('dashboard-map-location')).toBe('2');
+  });
+
+  test('저장한 위치가 없어졌으면 첫 위치를 보여 준다', async () => {
+    localStorage.setItem('dashboard-map-location', '99');
+    await load();
+    expect(document.querySelector('[data-loc-id="1"]').classList.contains('d-none')).toBe(false);
+  });
+});

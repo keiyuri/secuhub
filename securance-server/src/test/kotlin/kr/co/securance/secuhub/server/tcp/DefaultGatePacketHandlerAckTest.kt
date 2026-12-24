@@ -186,6 +186,23 @@ class DefaultGatePacketHandlerAckTest {
     }
 
     @Test
+    fun `날짜가 바뀌면 같은 상태 패킷도 한 번은 저장한다`() = runBlocking {
+        // 고장 난 채 상태가 바뀌지 않는 장치도 매일 행이 생겨야 7일 뒤 대시보드에서 장애가 사라지지 않는다.
+        val persister = CountingPersister()
+        val handler = DefaultGatePacketHandler(RecordingRegistry(), persister, RecordingDispatcher(), mock(GateLogService::class.java), mock(OprStatusPersister::class.java))
+        val state = newState()
+        val packet = decoded(statusPacket(listOf(1, 2)))
+        handler.handle(state, packet)
+        state.lastStatusDate = java.time.LocalDate.now().minusDays(1)
+
+        repeat(3) { handler.handle(state, packet) }
+
+        assertEquals(2, persister.analysisCount)
+        assertEquals(2, persister.receiveCount)
+        state.actor.close()
+    }
+
+    @Test
     fun `상태가 바뀌면 DB 적재와 ACK가 모두 수행된다`() = runBlocking {
         val registry = RecordingRegistry()
         val persister = CountingPersister()

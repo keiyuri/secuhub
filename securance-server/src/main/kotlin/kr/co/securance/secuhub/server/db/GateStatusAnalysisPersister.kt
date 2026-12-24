@@ -210,7 +210,7 @@ internal class GateStatusAnalysisPersister(
             val streak = normalStreaks.computeIfPresent(key) { _, count -> count + 1 } ?: continue
             if (streak < SENSOR_RECOVERY_PACKETS) continue
             normalStreaks.remove(key)
-            enqueueCategoryRecovery(state, laneNo, listOf(GateFaultCategory.SENSOR))
+            enqueueCategoryRecovery(state, laneNo, listOf(GateFaultCategory.SENSOR, GateFaultCategory.POWER))
         }
     }
 
@@ -733,10 +733,12 @@ internal class GateStatusAnalysisPersister(
     private fun enqueueRecovery(state: GateConnectionState, analysis: GateStatusAnalyzer.LaneStatusAnalysis) {
         val categories = buildList {
             // ERROR CHECK 0이 연속으로 들어와야 센서 계열 장애가 풀린 것으로 본다(SecurePro 기준).
+            // 전원 장애도 같다 — 정상 상태를 이어서 보내는 레인은 전원이 들어와 있다.
             val key = LaneKey(state.dtlIp, analysis.laneNumber)
             if ((normalStreaks[key] ?: 0) >= SENSOR_RECOVERY_PACKETS) {
                 normalStreaks.remove(key)
                 add(GateFaultCategory.SENSOR)
+                add(GateFaultCategory.POWER)
             }
             if (analysis.descFireAlarm.isBlank()) add(GateFaultCategory.FIRE)
             if (analysis.descMainMotorError.isBlank() && analysis.descSlaveMotorError.isBlank()) {

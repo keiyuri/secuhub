@@ -11,7 +11,7 @@ describe('장애 알림 팝업의 리셋 실행', () => {
     document.body.innerHTML = `
       <div id="rt-alert-modal">
         <div class="modal-header"><h5 class="modal-title"></h5></div>
-        <span class="rt-alert-ip"></span><span class="rt-alert-desc"></span><span class="rt-alert-date"></span>
+        <span class="rt-alert-device"></span><span class="rt-alert-ip"></span><span class="rt-alert-desc"></span><span class="rt-alert-date"></span>
         <div class="rt-alert-result"></div>
         <button class="rt-alert-reset"></button>
       </div>`;
@@ -75,6 +75,22 @@ describe('장애 알림 팝업의 리셋 실행', () => {
     expect(document.querySelector('.rt-alert-result').textContent).toContain('모드 경고');
   });
 
+  test('어느 장치의 몇 번 레인인지 팝업과 확인창에 보여 준다', () => {
+    close();
+    alert({ alertType: 'FAULT', motorFault: true, deviceName: '정문 1번', dtlLaneNo: 2, analDate: '202612241030' });
+    vi.stubGlobal('confirm', vi.fn(() => false));
+    document.querySelector('.rt-alert-reset').click();
+    expect(document.querySelector('.rt-alert-device').textContent).toBe('정문 1번 · 레인 2');
+    expect(document.querySelector('.rt-alert-date').textContent).toBe('2026-12-24 10:30');
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('정문 1번 · 레인 2'));
+  });
+
+  test('장치명이 없으면 가린 IP와 레인을 보여 준다', () => {
+    close();
+    alert({ alertType: 'FAULT', motorFault: true, deviceName: '' });
+    expect(document.querySelector('.rt-alert-device').textContent).toBe('*.0.0.1 · 레인 1');
+  });
+
   test('모터 장애가 아닌 장애에는 리셋 버튼을 숨긴다', () => {
     close();
     alert({ alertType: 'FAULT', motorFault: false });
@@ -92,5 +108,183 @@ describe('장애 알림 팝업의 리셋 실행', () => {
   test('같은 레인의 다른 장애 알림이 와도 모터 리셋 버튼은 남는다', () => {
     alert({ alertType: 'FAULT', motorFault: false });
     expect(resetHidden()).toBe(false);
+  });
+
+  const title = () => document.querySelector('.modal-title').textContent;
+  const device = () => document.querySelector('.rt-alert-device').textContent;
+  const result = () => document.querySelector('.rt-alert-result').textContent;
+
+  test('장애 팝업이 열려 있어도 화재를 바로 보여 주고, 닫으면 보던 장애로 돌아간다', () => {
+    alert({ alertType: 'FAULT', dtlLaneNo: 3 });
+    alert({ alertType: 'FIRE', dtlLaneNo: 2 });
+    expect(title()).toBe('화재 경고');
+    close();
+    expect([title(), device()]).toEqual(['게이트 장애 알림', '*.0.0.1 · 레인 1']);
+    close();
+    expect(device()).toBe('*.0.0.1 · 레인 3');
+  });
+
+  test('열린 화재 팝업은 다른 화재나 장애로 바뀌지 않는다', () => {
+    alert({ alertType: 'FIRE', dtlLaneNo: 2 });
+    alert({ alertType: 'FIRE', dtlLaneNo: 4 });
+    alert({ alertType: 'FAULT', dtlLaneNo: 5 });
+    expect(device()).toBe('*.0.0.1 · 레인 2');
+    close();
+    expect(device()).toBe('*.0.0.1 · 레인 4');
+  });
+
+  test('팝업이 닫히는 중에 온 화재는 다 닫힌 뒤에 보여 준다', () => {
+    alert({ alertType: 'FAULT', dtlLaneNo: 3 });
+    document.getElementById('rt-alert-modal').dispatchEvent(new Event('hide.bs.modal'));
+    alert({ alertType: 'FIRE', dtlLaneNo: 2 });
+    close();
+    expect([title(), device()]).toEqual(['화재 경고', '*.0.0.1 · 레인 2']);
+  });
+
+  test('늦게 온 리셋 결과는 다른 팝업에 적지 않고 보낸 팝업에 보여 준다', async () => {
+    let respond;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { respond = resolve; })));
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    document.querySelector('.rt-alert-reset').click();
+    alert({ alertType: 'FIRE', dtlLaneNo: 2 });
+    respond({ ok: true, status: 202, json: () => Promise.resolve({ message: '접수' }) });
+    await flush();
+    expect(result()).toBe('');
+    close();
+    expect(result()).toContain('접수');
+    expect(document.querySelector('.rt-alert-reset').disabled).toBe(false);
+  });
+
+  test('다른 팝업이 떠 있을 때의 모드 확인창에는 리셋할 장치를 적는다', async () => {
+    respondWithModeWarning();
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    document.querySelector('.rt-alert-reset').click();
+    alert({ alertType: 'FIRE', dtlLaneNo: 2 });
+    await flush();
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('레인 1\n모드 경고'));
+  });
+});
+
+describe('최근 오류 표의 실시간 갱신', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test('템플릿이 렌더링한 표 본문을 새 목록으로 바꾼다', () => {
+    // 템플릿과 스크립트의 id가 어긋나면 표가 조용히 멈추므로 실제 템플릿의 id를 읽어 쓴다.
+    const template = require('fs').readFileSync(
+      path.resolve(__dirname, '../../main/resources/templates/dashboard.html'), 'utf8');
+    const id = template.match(/<tbody id="([^"]+)"/)[1];
+    const listeners = {};
+    document.body.innerHTML = `<div id="rt-alert-modal"></div><table><tbody id="${id}"></tbody></table>`;
+    vi.stubGlobal('WebSocket', function () {
+      this.addEventListener = (type, listener) => { listeners[type] = listener; };
+    });
+    delete require.cache[require.resolve(SCRIPT_PATH)];
+    require(SCRIPT_PATH);
+    listeners.message({ data: JSON.stringify({
+      type: 'SUMMARY', summary: {},
+      recentErrors: [{ dtlIp: '10.0.0.1', description: 'FIRE ALARM', analDate: '202612240000', resolveYn: 'N' }],
+    }) });
+    expect(document.getElementById(id).textContent).toContain('FIRE ALARM');
+  });
+});
+
+describe('상태 배너와 요약 값', () => {
+  let listeners;
+  let sockets;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    listeners = {};
+    sockets = [];
+    document.body.className = '';
+    document.body.innerHTML = `
+      <div id="rt-banner" class="text-bg-success" data-level="OK">
+        <strong id="rt-banner-label">● 정상</strong><span id="rt-banner-detail">이상 없음</span>
+        <span id="rt-banner-updated"></span></div>
+      <span id="rt-people-in"></span><span id="rt-people-remaining"></span>
+      <table><tbody id="rt-fault-stats"></tbody></table><table><tbody id="rt-activities"></tbody></table>
+      <div id="rt-alert-modal"></div>`;
+    vi.stubGlobal('WebSocket', function () {
+      this.addEventListener = (type, listener) => { listeners[type] = listener; };
+      this.close = vi.fn(() => listeners.close());
+      sockets.push(this);
+    });
+    delete require.cache[require.resolve(SCRIPT_PATH)];
+    require(SCRIPT_PATH);
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const text = (id) => document.getElementById(id).textContent;
+  const push = (fields) => listeners.message({ data: JSON.stringify({ type: 'SUMMARY', summary: {}, ...fields }) });
+  const crit = { level: 'CRIT', label: '■ 장애', detail: '미해결 장애 2건' };
+
+  test('30초 넘게 받지 못하면 정상이던 배너를 확인 불가로 바꾼다', () => {
+    vi.advanceTimersByTime(30000);
+    expect(text('rt-banner-label')).toBe('● 정상');
+    vi.advanceTimersByTime(1000);
+    expect(text('rt-banner-label')).toBe('◌ 확인 불가');
+    expect(document.getElementById('rt-banner').className).toBe('text-bg-secondary');
+    expect(document.body.classList.contains('rt-stale')).toBe(true);
+  });
+
+  test('마지막 값이 장애였으면 받지 못해도 장애를 유지하고 마지막 값이라고 알린다', () => {
+    push({ banner: crit });
+    vi.advanceTimersByTime(31000);
+    expect(text('rt-banner-label')).toBe('■ 장애');
+    expect(text('rt-banner-detail')).toBe('마지막 수신 값: 미해결 장애 2건');
+  });
+
+  test('다시 받으면 배너와 흐림 표시를 되돌린다', () => {
+    vi.advanceTimersByTime(31000);
+    push({ banner: { level: 'WARN', label: '▲ 주의', detail: '미연결 1대' } });
+    expect(text('rt-banner-label')).toBe('▲ 주의');
+    expect(document.body.classList.contains('rt-stale')).toBe(false);
+    expect(text('rt-banner-updated')).toContain('(0초 전)');
+  });
+
+  // 랜선이 빠지면 브라우저는 close를 받지 못해, 직접 끊지 않으면 새로 고칠 때까지 멈춰 있다.
+  test('끊겼다는 신호 없이 수신이 멈추면 연결을 새로 맺는다', () => {
+    vi.advanceTimersByTime(30000);
+    expect(sockets[0].close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(4000);
+    expect(sockets[0].close).toHaveBeenCalledTimes(1);
+    expect(sockets).toHaveLength(2);
+    // 새 연결에도 같은 시간을 준다.
+    vi.advanceTimersByTime(25000);
+    expect(sockets[1].close).not.toHaveBeenCalled();
+  });
+
+  test('같은 목록을 다시 받으면 표를 새로 그리지 않는다', () => {
+    const activities = [{ dtlIp: '10.0.0.1', dtlLaneNo: 1, deviceName: '정문', occurredAt: 't', fault: true, typeName: '화재 경보' }];
+    push({ activities });
+    const row = document.getElementById('rt-activities').rows[0];
+    push({ activities });
+    expect(document.getElementById('rt-activities').rows[0]).toBe(row);
+  });
+
+  test('읽지 못한 값은 0이 아니라 줄표와 안내로 보여 준다', () => {
+    push({ summary: { people: null }, faultStats: null });
+    expect(text('rt-people-in')).toBe('—');
+    expect(text('rt-fault-stats')).toContain('읽지 못했습니다');
+    push({ summary: { people: { inCount: 0, outCount: 0, remaining: 0 } }, faultStats: [] });
+    expect(text('rt-people-in')).toBe('0');
+  });
+
+  test('목록의 DB 값은 이스케이프하고 장치명이 없으면 가린 IP를 쓴다', () => {
+    push({ activities: [
+      { dtlIp: '10.0.0.1', dtlLaneNo: 1, deviceName: '<img src=x>', occurredAt: 't', fault: true, typeName: '화재 경보', resolved: false },
+      { dtlIp: '10.0.0.2', dtlLaneNo: 2, deviceName: '', occurredAt: 't', fault: false, typeName: '뒤따름', resolved: false },
+    ] });
+    const body = document.getElementById('rt-activities');
+    expect(body.querySelector('img')).toBeNull();
+    const rows = [...body.rows].map((row) => [...row.cells].map((c) => c.textContent));
+    expect(rows[0][3]).toBe('장애 화재 경보');
+    expect(rows[0][4]).toBe('미해결');
+    expect(rows[1]).toEqual(['t', '*.0.0.2', '2', '이벤트 뒤따름', '-']);
   });
 });

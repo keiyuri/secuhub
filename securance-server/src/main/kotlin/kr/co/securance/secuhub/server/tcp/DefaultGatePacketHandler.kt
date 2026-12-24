@@ -11,6 +11,7 @@ import kr.co.securance.secuhub.server.db.GatePacketPersister
 import kr.co.securance.secuhub.server.db.OprStatusPersister
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import java.time.LocalDate
 
 /**
  * 기본 패킷 핸들러 — 수신 패킷 1개의 전체 처리 흐름을 담당한다.
@@ -182,8 +183,12 @@ class DefaultGatePacketHandler(
         //    (설정/모터/스케줄/휴일은 저빈도이고 내용 자체가 곧 변경 이벤트다).
         if (isStatusPacket) {
             val changes = PacketDiffer.diff(state.lastStatusPacket, packet.raw)
-            if (changes.anyChanged) {
+            // 날짜가 바뀌면 같은 상태라도 한 번은 저장한다. 고장 난 채 상태가 바뀌지 않는 장치는 새 행이 없어,
+            // 조회 기간(7일)이 지나면 고장이 이어지는데도 대시보드에서 사라진다.
+            val today = LocalDate.now()
+            if (changes.anyChanged || state.lastStatusDate != today) {
                 state.lastStatusPacket = packet.raw
+                state.lastStatusDate = today
                 // persistReceivedPacket이 돌려주는 Deferred를 persistStatusAnalysis에 그대로
                 // 넘긴다(코드 리뷰 지적 D-1) — 그래야 분석 행의 rcv_id가 "가장 최근 행"이 아니라
                 // 정확히 이번 패킷의 원시 INSERT 결과를 가리킨다(GatePacketPersister.resolveRcvId

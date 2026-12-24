@@ -106,6 +106,7 @@ securance:
     accept-backlog: 2048
     actor-queue-capacity: 2000
     db-writer-shards: 8        # 1,000+ 디바이스 규모에서는 16~32 권장(계획서 3.7절)
+    status-save-interval-minutes: 5  # 통행 수·개폐 등 이벤트가 아닌 상태의 DB 갱신 간격(분, 3~10)
 
   scheduler:
     job-concurrency: 64        # Quartz 잡 팬아웃 동시성 상한(계획서 3.7절)

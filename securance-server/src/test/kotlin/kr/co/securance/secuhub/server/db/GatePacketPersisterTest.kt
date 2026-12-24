@@ -527,11 +527,11 @@ class GatePacketPersisterTest {
     }
 
     @Test
-    fun `다른 장애가 남아 있어도 화재 비트가 내려가면 화재를 해제한다`() {
-        // 해제하지 않으면 같은 날 화재가 다시 났을 때 기존 미해결 행의 시각만 갱신돼 팝업이 뜨지 않는다.
-        val resolutions = java.util.concurrent.CopyOnWriteArrayList<kr.co.securance.secuhub.server.control.GateFaultCategory>()
+    fun `다른 장애가 남아 있어도 화재와 비상이 꺼진 것을 따로 표시한다`() {
+        // 표시하지 않으면 같은 날 화재가 다시 났을 때 기존 미해결 행의 시각만 갱신돼 팝업이 뜨지 않는다.
+        val marks = java.util.concurrent.CopyOnWriteArrayList<Pair<Boolean, Boolean>>()
         val resolution = mock(GateFaultResolutionService::class.java) { invocation ->
-            if (invocation.method.name == "resolveByRecovery") resolutions += invocation.getArgument<kr.co.securance.secuhub.server.control.GateFaultCategory>(2)
+            if (invocation.method.name == "markFireEmergencyOff") marks += invocation.getArgument<Boolean>(2) to invocation.getArgument<Boolean>(3)
             0
         }
         val persister = GatePacketPersister(
@@ -544,19 +544,116 @@ class GatePacketPersisterTest {
             resolution,
         )
         val state = newState("192.168.0.205")
-        fun fault(fire: Boolean) = statusPacket(
-            laneBlock(laneNo = 1, errCheck = GateStatusAnalyzer.ErrorCheck.ERROR)
-                .also { it[offsets.FIRE_ALARM] = if (fire) 1 else 0 },
+        fun fault(fire: Int, emergency: Int) = statusPacket(
+            laneBlock(laneNo = 1, errCheck = GateStatusAnalyzer.ErrorCheck.ERROR).also {
+                it[offsets.FIRE_ALARM] = fire.toByte()
+                it[69] = emergency.toByte()
+            },
         )
-        val fireCategory = kr.co.securance.secuhub.server.control.GateFaultCategory.FIRE
 
-        persister.persistStatusAnalysis(state, fault(fire = true))
+        persister.persistStatusAnalysis(state, fault(fire = 1, emergency = 1))
         Thread.sleep(300)
-        assertEquals(emptyList<Any>(), resolutions.toList())
+        assertEquals(emptyList<Any>(), marks.toList())
 
-        persister.persistStatusAnalysis(state, fault(fire = false))
+        persister.persistStatusAnalysis(state, fault(fire = 0, emergency = 1))
+        persister.persistStatusAnalysis(state, fault(fire = 0, emergency = 0))
         Thread.sleep(300)
-        assertEquals(listOf(fireCategory), resolutions.toList())
+        assertEquals(listOf(true to false, true to true), marks.toList())
+    }
+
+    @Test
+    fun `비상만 꺼졌다 10분 안에 다시 켜지면 같은 행을 다시 연다`() {
+        val saves = java.util.concurrent.CopyOnWriteArrayList<DataReceiveAnalysis>()
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java) { invocation ->
+            when {
+                invocation.method.name == "save" -> invocation.getArgument<DataReceiveAnalysis>(0).also { saves += it }
+                invocation.method.name.startsWith("findTop20") -> saves.distinct().reversed()
+                invocation.method.returnType == Int::class.javaPrimitiveType -> 0
+                else -> null
+            }
+        }
+        val persister = newPersister(analysisRepository)
+        val state = newState("192.168.0.206")
+        val emergency = statusPacket(
+            laneBlock(laneNo = 1, errCheck = GateStatusAnalyzer.ErrorCheck.ERROR).also { it[offsets.EMERGENCY] = 1 },
+        )
+
+        persister.persistStatusAnalysis(state, emergency)
+        Thread.sleep(300)
+        saves.single().resolveDate = java.time.LocalDateTime.now().minusMinutes(1)
+        persister.persistStatusAnalysis(state, emergency)
+        Thread.sleep(300)
+        assertEquals(listOf<java.time.LocalDateTime?>(null), saves.distinct().map { it.resolveDate })
+
+        saves.first().resolveDate = java.time.LocalDateTime.now().minusMinutes(11)
+        persister.persistStatusAnalysis(state, emergency)
+        Thread.sleep(300)
+        assertEquals(2, saves.distinct().size)
+    }
+
+    @Test
+    fun `꺼졌다가 다시 켜진 화재는 새 행으로 남긴다`() {
+        val saves = java.util.concurrent.CopyOnWriteArrayList<DataReceiveAnalysis>()
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java) { invocation ->
+            when {
+                invocation.method.name == "save" -> invocation.getArgument<DataReceiveAnalysis>(0).also { saves += it }
+                invocation.method.name.startsWith("findTop20") -> saves.distinct().reversed()
+                invocation.method.returnType == Int::class.javaPrimitiveType -> 0
+                else -> null
+            }
+        }
+        val persister = newPersister(analysisRepository)
+        val state = newState("192.168.0.205")
+        val fire = statusPacket(
+            laneBlock(laneNo = 1, errCheck = GateStatusAnalyzer.ErrorCheck.ERROR).also { it[offsets.FIRE_ALARM] = 1 },
+        )
+
+        persister.persistStatusAnalysis(state, fire)
+        Thread.sleep(300)
+        saves.single().resolveDate = java.time.LocalDateTime.now() // 신호가 꺼진 시각
+        persister.persistStatusAnalysis(state, fire)
+        Thread.sleep(300)
+
+        assertEquals(2, saves.distinct().size)
+    }
+
+    @Test
+    fun `같은 데이터의 갱신은 원시 행과 분석 행을 새로 만들지 않고 고친다`() {
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java)
+        val dataReceiveRepository = mock(DataReceiveRepository::class.java) { invocation ->
+            when (invocation.method.name) {
+                "updateStatus" -> if (invocation.getArgument<Long>(0) == 77L) 1 else 0
+                "save" -> DataReceive(rcvId = 90L, rcvDate = "", dtlIp = "", dtlLaneNo = 1)
+                else -> null
+            }
+        }
+        val persister = newPersister(analysisRepository, dataReceiveRepository = dataReceiveRepository)
+        val state = newState("192.168.0.205")
+        persister.persistStatusAnalysis(state, statusPacket(laneBlock(laneNo = 1, totalCount = 100)))
+        val captor = ArgumentCaptor.forClass(DataReceiveAnalysis::class.java)
+        verify(analysisRepository, timeout(5_000)).save(captor.capture())
+        val first = captor.value
+        val stored = first.apply {
+            // 저장된 행처럼 PK와 최초 기록 시각을 채운다.
+            DataReceiveAnalysis::class.java.getDeclaredField("analId").also { it.isAccessible = true }.set(this, 5L)
+            analDate = analDate.substring(0, 8) + "0001"
+        }
+        `when`(analysisRepository.findTopByDtlIpAndDtlLaneNoOrderByAnalIdDesc(anyString(), anyInt())).thenReturn(stored)
+
+        state.lastStatusRcvId = kotlinx.coroutines.CompletableDeferred(77L)
+        val rcvId = persister.persistStatusUpdate(state, statusPacket(laneBlock(laneNo = 1, totalCount = 130)), 1)
+
+        verify(analysisRepository, timeout(5_000).times(2)).save(captor.capture())
+        assertEquals(77L, kotlinx.coroutines.runBlocking { rcvId.await() })
+        assertEquals(5L, captor.value.analId)
+        assertEquals(130L, captor.value.descTotalCount)
+        assertEquals(stored.analDate, captor.value.analDate, "최초 기록 시각은 유지한다")
+        assertEquals(77L, captor.value.rcvId)
+
+        // 갱신할 행이 사라졌으면 새로 저장한다.
+        state.lastStatusRcvId = kotlinx.coroutines.CompletableDeferred(78L)
+        val inserted = persister.persistStatusUpdate(state, statusPacket(laneBlock(laneNo = 1, totalCount = 131)), 1)
+        assertEquals(90L, kotlinx.coroutines.runBlocking { inserted.await() })
     }
 
     @Test
@@ -629,7 +726,7 @@ class GatePacketPersisterTest {
     @Test
     fun `장애 해제 저장이 최종 실패하면 같은 상태 패킷을 다시 처리할 수 있게 한다`() {
         val resolution = mock(GateFaultResolutionService::class.java) { invocation ->
-            if (invocation.method.name == "resolveByRecovery") throw IllegalStateException("DB 장애")
+            if (invocation.method.name in setOf("resolveByRecovery", "markFireEmergencyOff")) throw IllegalStateException("DB 장애")
             0
         }
         val persister = GatePacketPersister(

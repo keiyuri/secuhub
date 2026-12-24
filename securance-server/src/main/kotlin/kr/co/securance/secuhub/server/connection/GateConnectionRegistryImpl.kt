@@ -104,6 +104,7 @@ class GateConnectionRegistryImpl(
             if (!previous.actor.isClosed) {
                 previous.actor.close()
             }
+            flushStatus(previous)
             // 액터만 닫으면 이전 물리 소켓은 자연 종료될 때까지 열린 채로 남는다 — 여기서 명시적으로
             // dispose해 재연결이 잦을 때 소켓/파일 디스크립터가 누적되지 않도록 한다.
             if (!previous.connection.isDisposed) {
@@ -136,8 +137,18 @@ class GateConnectionRegistryImpl(
         return true
     }
 
+    /** 미뤄 둔 상태 저장이 실패해도 연결 정리는 계속한다. */
+    private fun flushStatus(state: GateConnectionState) {
+        try {
+            state.flushStatusSave()
+        } catch (ex: Exception) {
+            logger.warn("커넥션[{}] 종료 시 상태 저장 실패", state.dtlIp, ex)
+        }
+    }
+
     private suspend fun finalizeClose(dtlIp: String, state: GateConnectionState, updateNetState: Boolean) {
         state.actor.close()
+        flushStatus(state)
         // 물리 소켓도 함께 dispose한다(적대적 리뷰 지적) — 예전에는 여기서 registry/액터만 정리하고
         // 실제 Reactor Netty 커넥션은 그대로 열어뒀다. 보통은 onDispose(소켓이 이미 닫혀서 이 경로가
         // 호출된 경우)에서는 무해한 중복 호출이지만, closeConnection()/closeConnectionIfCurrent()가

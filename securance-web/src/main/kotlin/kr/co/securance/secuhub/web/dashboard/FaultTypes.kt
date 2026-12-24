@@ -11,6 +11,7 @@ internal fun textOf(value: String?): String = value?.trim().orEmpty()
 /** 장애 유형. 선언 순서가 화면 표시 순서다. */
 enum class FaultType(val code: String, val label: String) {
     FIRE("fire", "화재 경보"),
+    EMERGENCY("emergency", "비상"),
     MOTOR("motor", "모터 오류"),
     COMM("comm", "통신 오류"),
     SENSOR("sensor", "센서 오류"),
@@ -27,20 +28,22 @@ enum class FaultType(val code: String, val label: String) {
             textOf(row.descGateStatus10).contains("MOTOR", ignoreCase = true) ||
                 textOf(row.descGateStatus11).contains("MOTOR", ignoreCase = true) -> MOTOR
             textOf(row.descGateStatus09).contains("COMMUNICATION", ignoreCase = true) -> COMM
+            !row.hasErrorEvent && textOf(row.descGateStatus12).isNotEmpty() -> EMERGENCY
             else -> SENSOR
         }
 
         /** 표시할 장애가 있는 행인지. `err_type`은 정상 상태에서도 3일 수 있어 그것만으로 판단하지 않는다. */
         fun isFault(row: DataReceiveAnalysis): Boolean =
             row.errType == 3 &&
-                (textOf(row.analDataObjectCode) == POWER_OFF_OBJECT_CODE || row.hasErrorEvent || textOf(row.descGateStatus07).isNotEmpty())
+                (textOf(row.analDataObjectCode) == POWER_OFF_OBJECT_CODE || row.hasErrorEvent ||
+                    textOf(row.descGateStatus07).isNotEmpty() || textOf(row.descGateStatus12).isNotEmpty())
 
         /** 장애 내용. 장비가 남긴 설명을 모두 이어 붙이고, 없으면 유형 이름을 쓴다. */
         fun describe(row: DataReceiveAnalysis): String {
             val type = of(row)
             if (type == POWER) return "게이트 전원이 꺼졌거나 알 수 없는 오류입니다."
             val details = listOf(
-                row.descGateStatus07, row.descGateStatus10, row.descGateStatus11, row.descGateStatus09,
+                row.descGateStatus07, row.descGateStatus12, row.descGateStatus10, row.descGateStatus11, row.descGateStatus09,
                 row.descOperation01, row.descOperation02, row.descOperation03, row.descOperation04,
                 row.descOperation05, row.descOperation06, row.descOperation07, row.descOperation08,
                 row.descSafety01, row.descSafety02, row.descSafety03, row.descSafety04,

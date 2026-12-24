@@ -117,7 +117,7 @@ class DashboardServiceTest {
 
         val view = service.loadDashboard()
 
-        assertEquals(listOf("fire", "motor", "comm", "sensor", "power"), view.faultStats?.map { it.code })
+        assertEquals(listOf("fire", "emergency", "motor", "comm", "sensor", "power"), view.faultStats?.map { it.code })
         assertEquals(FaultStat("fire", "화재 경보", 4, 1), view.faultStats?.first())
         assertEquals(3, view.summary.unresolvedErrorCount)
     }
@@ -195,6 +195,9 @@ class DashboardServiceTest {
         assertEquals(FaultType.MOTOR, FaultType.of(row { descGateStatus11 = "slave motor error"; descGateStatus09 = "X" }))
         assertEquals(FaultType.COMM, FaultType.of(row { descGateStatus09 = "SUB BOARD COMMUNICATION ERROR" }))
         assertEquals(FaultType.SENSOR, FaultType.of(row { descOperation01 = "S01" }))
+        val emergency = row { descGateStatus12 = "EMERGENCY" }
+        assertEquals(true to FaultType.EMERGENCY, FaultType.isFault(emergency) to FaultType.of(emergency))
+        assertEquals("EMERGENCY", FaultType.describe(emergency))
         assertEquals("S01, S09", FaultType.describe(row { descOperation01 = "S01"; descSafety01 = "S09" }))
     }
 

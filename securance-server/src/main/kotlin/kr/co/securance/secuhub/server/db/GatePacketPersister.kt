@@ -179,6 +179,18 @@ class GatePacketPersister(
         )
     }
 
+    /**
+     * 같은 데이터로 판정된 상태 패킷 — 새 행 대신 당일 마지막 상태 행([GateConnectionState.lastStatusRcvId])을
+     * 갱신하고 분석도 갱신한다. 갱신할 행이 없으면(저장 실패·삭제) 새로 저장한다.
+     *
+     * @return 갱신했거나 새로 저장한 행의 `rcv_id`.
+     */
+    fun persistStatusUpdate(state: GateConnectionState, raw: ByteArray, laneNo: Int): Deferred<Long?> {
+        val rcvId = enqueueReceiveInsert(state, raw, laneNo, "상태 수신 데이터 갱신", state.lastStatusRcvId)
+        statusAnalysisPersister.persist(state, raw, rcvId, update = true)
+        return rcvId
+    }
+
     /** 직전과 같아 저장하지 않는 상태 패킷을 알려 장애 자동 복구의 연속 정상 횟수에 반영한다. */
     fun observeUnchangedStatus(state: GateConnectionState, raw: ByteArray) {
         statusAnalysisPersister.observeUnchanged(state, raw)
@@ -199,6 +211,7 @@ class GatePacketPersister(
     /**
      * `tb_data_rcv` 적재 작업을 파티션 큐에 넣는다(Header/Data/Tail 구간을 나눠 저장).
      *
+     * @param previous 새 행 대신 갱신할 행. 최초 수신 시각(`rcv_date`)은 그대로 두고 `mod_date`만 바꾼다.
      * @return 이 INSERT가 최종적으로 어떤 `rcv_id`로 끝났는지 알려주는 [Deferred](코드 리뷰 지적
      *   D-1 대응) — 저장이 성공하면 생성된 PK, 큐 드롭/최종 실패로 끝내 저장되지 못하면 null로
      *   완료된다. "가장 최신 행 재조회" 폴백과 달리 "이번 패킷"의 INSERT를 정확히 가리킨다(같은
@@ -211,6 +224,7 @@ class GatePacketPersister(
         raw: ByteArray,
         laneNo: Int,
         operationName: String,
+        previous: Deferred<Long?>? = null,
     ): Deferred<Long?> {
         val rcvIdResult = CompletableDeferred<Long?>()
         val info = state.laneInfoOf(laneNo) ?: state.primaryLaneInfo
@@ -245,6 +259,13 @@ class GatePacketPersister(
                 // 완료한다 — 그러지 않으면 이 Deferred를 await하는 분석 작업이 영원히 대기한다.
                 onDropOrFinalFailure = { rcvIdResult.complete(null) },
             ) {
+                val previousId = previous?.await()
+                if (previousId != null &&
+                    dataReceiveRepository.updateStatus(previousId, header, body, dataInfo, laneData, tail) > 0
+                ) {
+                    rcvIdResult.complete(previousId)
+                    return@GateDbWriteTask
+                }
                 val saved = dataReceiveRepository.save(
                     DataReceive(
                         rcvDate = rcvDate,

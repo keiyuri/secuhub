@@ -67,8 +67,14 @@ internal class GateStatusAnalysisPersister(
      *   반환값을 그대로 넘겨준다. 넘기면 [resolveRcvId]의 "가장 최신 행 재조회"(다른 패킷이
      *   끼어들면 엉뚱한 원본을 가리킬 수 있다) 대신 이번 수신의 원본 행을 정확히 가리킨다. null이면
      *   기존처럼 [resolveRcvId]로 폴백한다(테스트 등 이 흐름 밖에서 직접 호출하는 경우).
+     * @param update 저장 규칙이 "같은 데이터"로 판정한 패킷인지. 통행 수·개폐만 다르면 새 행 대신 최신 행을 고친다.
      */
-    fun persist(state: GateConnectionState, raw: ByteArray, rcvIdDeferred: Deferred<Long?>? = null) {
+    fun persist(
+        state: GateConnectionState,
+        raw: ByteArray,
+        rcvIdDeferred: Deferred<Long?>? = null,
+        update: Boolean = false,
+    ) {
         val analyses = GateStatusAnalyzer.analyze(raw)
         if (analyses.isEmpty()) return
 
@@ -139,15 +145,13 @@ internal class GateStatusAnalysisPersister(
                     state, analysis, info, analDate, rawHex, headerHex, tailHex, headerFields, laneCount, laneCountHex,
                     rcvIdDeferred, sharedRcvId,
                 )
-                // 다른 장애가 남아 있어도 화재는 따로 해제한다 — 남겨 두면 재발한 화재가 옛 행의 시각만
-                // 갱신해 새 팝업이 뜨지 않는다.
-                if (analysis.descFireAlarm.isBlank()) {
-                    enqueueCategoryRecovery(state, laneNo, listOf(GateFaultCategory.FIRE))
-                }
+                // 다른 장애가 남아 있어도 화재·비상 종료는 따로 표시한다 — 표시하지 않으면 재발한 화재가 옛 행의
+                // 시각만 갱신해 새 팝업이 뜨지 않는다.
+                enqueueCategoryRecovery(state, analysis, emptyList())
             } else {
                 enqueueStatusUpsert(
                     state, analysis, info, analDate, rawHex, headerHex, tailHex, headerFields, laneCount, laneCountHex,
-                    rcvIdDeferred, sharedRcvId,
+                    rcvIdDeferred, sharedRcvId, update,
                 )
                 enqueueRecovery(state, analysis)
             }
@@ -241,9 +245,10 @@ internal class GateStatusAnalysisPersister(
                     .findTop20ByDtlIpAndDtlLaneNoAndErrTypeAndResolveYnAndAnalDateStartingWithOrderByAnalIdDesc(
                         state.dtlIp, analysis.laneNumber, GateStatusAnalyzer.ErrorCheck.ERROR, "N", analDate.substring(0, 8),
                     )
-                    .firstOrNull { AnalysisContentSnapshot.of(it).faultContent() == content }
+                    .firstOrNull { it.isContinuable() && AnalysisContentSnapshot.of(it).faultContent() == content }
                 if (open != null) {
                     open.rcvDate = analDate
+                    open.resolveDate = null
                     dataReceiveAnalysisRepository.save(open)
                 } else {
                     val identity = resolveLaneIdentity(state.dtlIp, analysis.laneNumber, info)
@@ -306,8 +311,10 @@ internal class GateStatusAnalysisPersister(
         laneCountHex: String,
         rcvIdDeferred: Deferred<Long?>?,
         sharedRcvId: AtomicLong,
+        update: Boolean,
     ) {
         val today = analDate.substring(0, 8) // yyyyMMdd
+        val content = AnalysisContentSnapshot.of(analysis, laneCount)
 
         dbWriteQueue.enqueue(
             GateDbWriteTask(
@@ -341,11 +348,17 @@ internal class GateStatusAnalysisPersister(
                     latest.analTail = tailHex
                     dataReceiveAnalysisRepository.save(latest)
                 } else {
+                    // 같은 데이터의 갱신이면 최신 행을 고쳐 쓴다. 그 사이 다른 내용의 행이 생겼으면 덮지 않고 새로 남긴다.
+                    val target = latest?.takeIf {
+                        update && it.analDate.startsWith(today) &&
+                            AnalysisContentSnapshot.of(it).stableContent() == content.stableContent()
+                    }
                     val identity = resolveLaneIdentity(state.dtlIp, analysis.laneNumber, info)
                     val rcvId = awaitRcvId(state.dtlIp, rcvIdDeferred, sharedRcvId)
                     dataReceiveAnalysisRepository.save(
                         buildAnalysisEntity(
                             state, analysis, identity, analDate, rawHex, headerHex, tailHex, rcvId, headerFields, laneCount, laneCountHex,
+                            target,
                         ),
                     )
                 }
@@ -429,6 +442,11 @@ internal class GateStatusAnalysisPersister(
         val errType: Int?,
         val resolveYn: String,
     ) {
+        /** 통행 수와 개폐(05)를 뺀 내용 — [StatusSaveRule]이 "같은 데이터"로 보는 범위. */
+        fun stableContent(): AnalysisContentSnapshot = copy(
+            analTp = "", descUserCount = 0, descTotalCount = 0, descMotorCount = 0, descMasterInTotal = 0, descGateStatus05 = "",
+        )
+
         /** 통과 인원·모터 동작 횟수처럼 장애 중에도 계속 바뀌는 값을 뺀, "같은 장애"를 가르는 내용. */
         fun faultContent(): List<String> = listOf(
             analTp,
@@ -627,7 +645,11 @@ internal class GateStatusAnalysisPersister(
         return if (cache.compareAndSet(UNRESOLVED_RCV_ID, resolved)) resolved else cache.get()
     }
 
-    /** [analysis]/[identity]로부터 `tb_data_rcv_anal` 1행(엔티티)을 만든다 — INSERT 경로 전용 공통 로직. */
+    /**
+     * [analysis]/[identity]로부터 `tb_data_rcv_anal` 1행(엔티티)을 만든다.
+     *
+     * @param target 새 행 대신 고쳐 쓸 행. 최초 기록 시각(`anal_date`)은 유지한다.
+     */
     private fun buildAnalysisEntity(
         state: GateConnectionState,
         analysis: GateStatusAnalyzer.LaneStatusAnalysis,
@@ -640,6 +662,7 @@ internal class GateStatusAnalysisPersister(
         headerFields: AnalDataHeaderFields,
         laneCount: Int,
         laneCountHex: String,
+        target: DataReceiveAnalysis? = null,
     ): DataReceiveAnalysis {
         // anal_data_check_sum/packet_checksum/etx — Tail(4바이트: XOR 체크섬 2 + 고정 체크섬 1 +
         // ETX 1, 클래스 KDoc "Tail(XOR,SUM,0x08,ETX)" 참고)을 나눈 hex. tailHex는 항상 짝수 길이의
@@ -652,7 +675,8 @@ internal class GateStatusAnalysisPersister(
         val raw = analysis.rawFields
 
         return DataReceiveAnalysis(
-            analDate = analDate,
+            analId = target?.analId,
+            analDate = target?.analDate ?: analDate,
             analTp = analysis.analysisType.name,
             dtlIp = state.dtlIp,
             dtlLaneNo = analysis.laneNumber,
@@ -740,17 +764,33 @@ internal class GateStatusAnalysisPersister(
                 add(GateFaultCategory.SENSOR)
                 add(GateFaultCategory.POWER)
             }
-            if (analysis.descFireAlarm.isBlank()) add(GateFaultCategory.FIRE)
             if (analysis.descMainMotorError.isBlank() && analysis.descSlaveMotorError.isBlank()) {
                 add(GateFaultCategory.MOTOR)
             }
         }
-        if (categories.isEmpty()) return
-
-        enqueueCategoryRecovery(state, analysis.laneNumber, categories)
+        enqueueCategoryRecovery(state, analysis, categories)
     }
 
-    private fun enqueueCategoryRecovery(state: GateConnectionState, laneNo: Int, categories: List<GateFaultCategory>) {
+    /** 장애 자동 해제와 함께, 꺼진 화재·비상 신호를 표시한다. 화재·비상은 자동으로 해제하지 않는다. */
+    private fun enqueueCategoryRecovery(
+        state: GateConnectionState,
+        analysis: GateStatusAnalyzer.LaneStatusAnalysis,
+        categories: List<GateFaultCategory>,
+    ) = enqueueCategoryRecovery(
+        state, analysis.laneNumber, categories,
+        fireOff = analysis.descFireAlarm.isBlank(), emergencyOff = analysis.descEmergency.isBlank(),
+        normal = analysis.errType == GateStatusAnalyzer.ErrorCheck.NORMAL,
+    )
+
+    private fun enqueueCategoryRecovery(
+        state: GateConnectionState,
+        laneNo: Int,
+        categories: List<GateFaultCategory>,
+        fireOff: Boolean = false,
+        emergencyOff: Boolean = false,
+        normal: Boolean = false,
+    ) {
+        if (categories.isEmpty() && !fireOff && !emergencyOff) return
         dbWriteQueue.enqueue(
             GateDbWriteTask(
                 partitionKey = state.dtlIp,
@@ -766,6 +806,9 @@ internal class GateStatusAnalysisPersister(
                 categories.forEach { category ->
                     faultResolutionService.resolveByRecovery(state.dtlIp, laneNo, category)
                 }
+                if (fireOff || emergencyOff) {
+                    faultResolutionService.markFireEmergencyOff(state.dtlIp, laneNo, fireOff, emergencyOff, normal)
+                }
             },
         )
     }
@@ -777,6 +820,21 @@ internal class GateStatusAnalysisPersister(
 
     companion object {
         private const val SENSOR_RECOVERY_PACKETS = 3
+
+        /** 꺼진 비상이 이 시간 안에 다시 켜지면 같은 행으로 본다. */
+        private const val EMERGENCY_REOPEN_MINUTES = 10L
+
+        /**
+         * 같은 내용의 장애가 이어질 때 이 행을 계속 쓸지 정한다.
+         *
+         * 신호가 한 번 꺼진 화재 행은 잇지 않는다 — 재발하면 새 행이 생겨 다시 경보된다. 화재 없는 비상은
+         * 깜박일 때마다 새 행이 쌓이지 않게 잠깐 꺼진 것은 이어 쓴다.
+         */
+        private fun DataReceiveAnalysis.isContinuable(): Boolean {
+            val endedAt = resolveDate ?: return true
+            return descGateStatus07.isBlank() && descGateStatus12.isNotBlank() &&
+                endedAt >= java.time.LocalDateTime.now().minusMinutes(EMERGENCY_REOPEN_MINUTES)
+        }
 
         private val logger = org.slf4j.LoggerFactory.getLogger(GateStatusAnalysisPersister::class.java)
 

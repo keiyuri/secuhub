@@ -20,9 +20,6 @@ enum class GateFaultCategory {
     /** 모터 계열. */
     MOTOR,
 
-    /** 화재 경보. */
-    FIRE,
-
     /** 전원 장애(오브젝트 코드 `4E`). 리셋 명령 중에는 [ALL]만 함께 푼다. */
     POWER,
     ;
@@ -60,6 +57,7 @@ enum class GateFaultCategory {
  *    **전송이 확정된 경우에만** 호출해야 한다 — 전송되지 않은 명령으로 장애를 해제하면 실제로는
  *    고장 난 게이트가 화면에서 정상으로 보인다.
  * 2. **장비 자동 복구**: 상태 패킷에서 장애 비트가 사라지면 [resolveByRecovery].
+ *    화재·비상이 있는 행은 제외한다 — 신호가 꺼져도 운영자가 리셋해야 풀린다([markFireEmergencyOff]).
  *    레거시 DB 트리거 `utrg_data_rcv_anlz`의 `ELSE` 분기(센서/화재/모터 복구 UPDATE)에 대응한다.
  *
  * ### 레거시 대비 변경점
@@ -91,7 +89,38 @@ class GateFaultResolutionService(
         }
         val now = LocalDateTime.now()
         val sinceYesterday = Duration.between(now.toLocalDate().minusDays(1).atStartOfDay(), now)
-        return resolve(dtlIp, dtlLaneNo, category, resolvedBy, sinceYesterday)
+        val resolved = resolve(dtlIp, dtlLaneNo, category, resolvedBy, sinceYesterday)
+        if (category != GateFaultCategory.ALL) return resolved
+
+        // 화재·비상은 자동으로 해제되지 않으므로 며칠 지난 것도 여기서 풀 수 있어야 한다.
+        val fromDate = now.minus(RECOVERY_LOOKBACK).format(ANAL_DATE_FORMAT)
+        val confirmedBy = resolvedBy.ifBlank { "OPERATOR" }
+        val ended = analysisRepository.resolveEndedFireEmergency(dtlIp, dtlLaneNo, fromDate, confirmedBy, now)
+        // 신호가 아직 켜져 있으면 확인한 사람만 남기고, 신호가 꺼질 때 마감한다.
+        val confirmed = analysisRepository.confirmFireEmergency(dtlIp, dtlLaneNo, fromDate, confirmedBy)
+        if (ended > 0 || confirmed > 0) {
+            logger.info(
+                "게이트[{}] 레인 {} 화재·비상: 해제 {}건, 신호가 남아 확인만 {}건, 처리자={}",
+                dtlIp, dtlLaneNo, ended, confirmed, confirmedBy,
+            )
+        }
+        return resolved + ended
+    }
+
+    /**
+     * 화재·비상 신호가 꺼졌음을 표시한다. 자동으로 해제하지는 않고 `resolve_date`에 종료 시각만 남긴다.
+     * 운영자가 리셋으로 이미 확인한 행만 이때 마감한다.
+     *
+     * @param normal 장비가 오류 없음을 보냈는지. 다른 장애와 겹친 비상 행은 이때 종료로 본다.
+     * @return 마감한 행 수.
+     */
+    @Transactional
+    fun markFireEmergencyOff(dtlIp: String, dtlLaneNo: Int, fireOff: Boolean, emergencyOff: Boolean, normal: Boolean): Int {
+        val now = LocalDateTime.now()
+        val fromDate = now.minus(RECOVERY_LOOKBACK).format(ANAL_DATE_FORMAT)
+        val closed = analysisRepository.closeConfirmedFireEmergency(dtlIp, dtlLaneNo, fromDate, fireOff, emergencyOff, now)
+        analysisRepository.markFireEmergencyEnded(dtlIp, dtlLaneNo, fromDate, fireOff, emergencyOff, normal, now)
+        return closed
     }
 
     /**
@@ -112,6 +141,7 @@ class GateFaultResolutionService(
         lookback: Duration,
     ): Int {
         val now = LocalDateTime.now()
+        val automatic = resolvedBy == RECOVERY_USER
         val fromDate = now.minus(lookback).format(ANAL_DATE_FORMAT)
         val toDate = now.format(ANAL_DATE_FORMAT)
 
@@ -120,16 +150,13 @@ class GateFaultResolutionService(
                 analysisRepository.resolveAllErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
 
             GateFaultCategory.SENSOR ->
-                analysisRepository.resolveSensorErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
+                analysisRepository.resolveSensorErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now, automatic)
 
             GateFaultCategory.MOTOR ->
-                analysisRepository.resolveMotorErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
+                analysisRepository.resolveMotorErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now, automatic)
 
             GateFaultCategory.POWER ->
-                analysisRepository.resolvePowerErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
-
-            GateFaultCategory.FIRE ->
-                analysisRepository.resolveFireAlarms(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
+                analysisRepository.resolvePowerErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now, automatic)
         }
 
         if (resolved > 0) {

@@ -4,14 +4,19 @@ import kotlinx.coroutines.Deferred
 import kr.co.securance.secuhub.protocol.GatePacket
 import kr.co.securance.secuhub.protocol.PacketDiffer
 import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants
+import kr.co.securance.secuhub.server.config.ServerModeConfig
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistryImpl
 import kr.co.securance.secuhub.server.connection.GateConnectionState
 import kr.co.securance.secuhub.server.control.GateControlDispatcher
 import kr.co.securance.secuhub.server.db.GatePacketPersister
 import kr.co.securance.secuhub.server.db.OprStatusPersister
+import kr.co.securance.secuhub.server.db.StatusSaveAction
+import kr.co.securance.secuhub.server.db.StatusSaveRule
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import java.time.Clock
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 /**
  * 기본 패킷 핸들러 — 수신 패킷 1개의 전체 처리 흐름을 담당한다.
@@ -22,7 +27,7 @@ import java.time.LocalDate
  * 3. `GATE_STATUS`(0x4D)이고 레인이 1개 이상 보고됐을 때만 레인 집합을 authoritative하게 교체한다
  *    (레인 0개 보고는 라우팅 교체를 건너뛴다 — 아래 문단 및 인라인 주석 참고). `tb_net_state` 온라인/
  *    오프라인 기록은 레인 보고 여부와 무관하게 항상 최신화한다.
- * 4. 직전 패킷과 비교해 변경이 있을 때만 객체 코드별 상세 저장을 큐에 넣는다.
+ * 4. 상태 패킷은 [StatusSaveRule]에 따라 새 행 저장·갱신·보류로 나누고, 그 외 패킷은 항상 저장한다.
  * 5. **변경 여부와 무관하게 항상 ACK를 회신한다.**
  *
  * 5번은 레거시의 실제 버그를 명시적으로 되풀이하지 않기 위한 것이다 — 레거시는 "변경 없음"
@@ -45,6 +50,8 @@ class DefaultGatePacketHandler(
     private val controlDispatcher: GateControlDispatcher,
     private val gateLogService: GateLogService,
     private val oprStatusPersister: OprStatusPersister,
+    private val config: ServerModeConfig = ServerModeConfig(),
+    private val clock: Clock = Clock.systemDefaultZone(),
 ) : GatePacketHandler {
 
     private val logger = LoggerFactory.getLogger(DefaultGatePacketHandler::class.java)
@@ -179,38 +186,46 @@ class DefaultGatePacketHandler(
 
         var logsStored: Deferred<Unit>? = null
 
-        // 4. 변경분만 저장 — 상태 패킷은 직전 패킷과의 영역 비교로, 그 외 패킷은 항상 저장한다
+        // 4. 상태 패킷은 저장 규칙(StatusSaveRule)대로, 그 외 패킷은 항상 저장한다
         //    (설정/모터/스케줄/휴일은 저빈도이고 내용 자체가 곧 변경 이벤트다).
         if (isStatusPacket) {
-            val changes = PacketDiffer.diff(state.lastStatusPacket, packet.raw)
+            val now = LocalDateTime.now(clock)
+            val nowMillis = clock.millis()
             // 날짜가 바뀌면 같은 상태라도 한 번은 저장한다. 고장 난 채 상태가 바뀌지 않는 장치는 새 행이 없어,
             // 조회 기간(7일)이 지나면 고장이 이어지는데도 대시보드에서 사라진다.
-            val today = LocalDate.now()
-            if (changes.anyChanged || state.lastStatusDate != today) {
+            val decision = StatusSaveRule.decide(
+                state.lastStatusPacket, state.lastStatusDate, state.lastStatusSavedAtMillis, packet.raw, now, nowMillis,
+                StatusSaveRule.intervalFor(state.dtlIp, config.statusSaveIntervalMinutes),
+            )
+            state.deferStatusSave(if (decision.deferred) deferredSave(state, packet.raw, laneNo, now.toLocalDate()) else null)
+            if (decision.action != StatusSaveAction.NONE) {
                 state.lastStatusPacket = packet.raw
-                state.lastStatusDate = today
+                state.lastStatusDate = now.toLocalDate()
+                state.lastStatusSavedAtMillis = nowMillis
+            }
+            if (decision.action == StatusSaveAction.INSERT) {
                 // persistReceivedPacket이 돌려주는 Deferred를 persistStatusAnalysis에 그대로
                 // 넘긴다(코드 리뷰 지적 D-1) — 그래야 분석 행의 rcv_id가 "가장 최근 행"이 아니라
                 // 정확히 이번 패킷의 원시 INSERT 결과를 가리킨다(GatePacketPersister.resolveRcvId
                 // KDoc 참고).
                 val rcvIdDeferred = persister.persistReceivedPacket(state, packet, laneNo)
+                state.lastStatusRcvId = rcvIdDeferred
                 // 원시 저장과 분석 적재를 한 지점에서 함께 호출한다 — 레거시는 원시 INSERT의 DB
                 // 트리거가 분석을 수행해 "저장은 됐는데 분석은 안 된" 상태를 추적할 수 없었다.
                 persister.persistStatusAnalysis(state, packet.raw, rcvIdDeferred)
                 // 통행량 집계(tb_opr_status, 2026-08-12 B6) — 레거시 usp_process_status 이식.
                 // errType과 무관하게 항상 반영한다(장애 여부와 통행량 집계는 별개).
                 oprStatusPersister.persistOprStatus(state, packet.raw)
-                logger.debug(
-                    "커넥션[{}] 상태 변경 감지: lane={}, changedLanes={}",
-                    state.dtlIp, laneNo, changes.laneChanges.count { it.anyChanged },
-                )
+                logger.debug("커넥션[{}] 상태 변경 저장: lane={}", state.dtlIp, laneNo)
+            } else if (decision.action == StatusSaveAction.UPDATE) {
+                updateStatus(state, packet.raw, laneNo)
             } else {
                 persister.observeUnchangedStatus(state, packet.raw)
             }
 
             // 로그 엔트리는 GATE_STATUS 패킷 끝에 이어 붙어 온다(레거시 SpeedServer.cs 검증 결과 —
             // GateLogService 클래스 KDoc "레이아웃 정정" 참고). 헤더의 DATA_COUNT 필드가 곧 로그
-            // 건수이며, 상태 변경 여부(changes.anyChanged)와 무관하게 로그는 항상 확인한다 — 레거시도
+            // 건수이며, 상태 저장 여부와 무관하게 로그는 항상 확인한다 — 레거시도
             // IsLogChanged를 상태 변경과 별개로 판단했다.
             if (packet.dataCount > 0) {
                 val laneCount = PacketDiffer.laneCountOf(packet.raw)
@@ -257,6 +272,17 @@ class DefaultGatePacketHandler(
             // 심화시킬 수 있으므로 반드시 가시화한다(레거시 SendAckData의 체인 거부 로깅과 동일 취지).
             logger.warn("커넥션[{}] ACK 전송이 거부되었습니다: objectCode=0x{}", state.dtlIp, "%02X".format(packet.objectCode))
         }
+    }
+
+    /** 같은 데이터이므로 새 행을 만들지 않고 마지막 상태 행과 집계만 최신 값으로 맞춘다. */
+    private fun updateStatus(state: GateConnectionState, raw: ByteArray, laneNo: Int) {
+        state.lastStatusRcvId = persister.persistStatusUpdate(state, raw, laneNo)
+        oprStatusPersister.persistOprStatus(state, raw)
+    }
+
+    /** 날짜가 넘어간 뒤 쓰면 어제 통행이 오늘 행으로 남는다. 누계는 다음 저장이 이어받으므로 건너뛴다. */
+    private fun deferredSave(state: GateConnectionState, raw: ByteArray, laneNo: Int, date: LocalDate): () -> Unit = {
+        if (LocalDate.now(clock) == date) updateStatus(state, raw, laneNo)
     }
 
     /**

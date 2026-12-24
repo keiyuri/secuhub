@@ -66,4 +66,17 @@ class DataReceiveRepositoryTest {
         assertEquals(0, deleted)
         assertEquals(1, repository.findAll().size)
     }
+
+    @Test
+    fun `상태 갱신은 새 행 없이 값만 바꾸고 최초 수신 시각은 유지한다`() {
+        val row = entityManager.persistAndFlush(sample("202612240900"))
+        entityManager.clear()
+
+        assertEquals(1, repository.updateStatus(requireNotNull(row.rcvId), "AA", "BBCC", "BB", "CC", "DD"))
+        assertEquals(0, repository.updateStatus(-1L, "AA", "BBCC", "BB", "CC", "DD"))
+
+        val updated = repository.findAll().single()
+        assertEquals("202612240900", updated.rcvDate)
+        assertEquals(listOf("AA", "BBCC", "BB", "CC", "DD"), listOf(updated.rcvHeader, updated.rcvData, updated.rcvDataInfo, updated.rcvDataLane, updated.rcvTail))
+    }
 }

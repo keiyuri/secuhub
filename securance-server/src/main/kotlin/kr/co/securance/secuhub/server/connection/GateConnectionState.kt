@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.server.connection
 
+import kotlinx.coroutines.Deferred
 import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants
 import kr.co.securance.secuhub.domain.repository.GateLaneInfo
 import kr.co.securance.secuhub.protocol.GateProtocolCodec
@@ -76,6 +77,23 @@ class GateConnectionState(
 
     /** [lastStatusPacket]을 저장한 날짜. 이 커넥션의 액터 안에서만 읽고 쓴다. */
     var lastStatusDate: LocalDate? = null
+
+    /** [lastStatusPacket]을 저장한 시각(밀리초). 이 커넥션의 액터 안에서만 읽고 쓴다. */
+    var lastStatusSavedAtMillis: Long = 0
+
+    /** 마지막 상태를 담은 `tb_data_rcv` 행. 같은 데이터면 이 행을 갱신한다. 연결 종료 저장도 쓴다. */
+    @Volatile
+    var lastStatusRcvId: Deferred<Long?>? = null
+
+    /** 아직 DB에 쓰지 않은 마지막 상태의 저장 작업. 연결 종료(다른 스레드)와 겹쳐도 한 번만 실행한다. */
+    private val pendingStatusSave = AtomicReference<(() -> Unit)?>(null)
+
+    fun deferStatusSave(save: (() -> Unit)?) = pendingStatusSave.set(save)
+
+    /** 연결이 끝날 때 미뤄 둔 상태를 마저 저장한다. */
+    fun flushStatusSave() {
+        pendingStatusSave.getAndSet(null)?.invoke()
+    }
 
     /**
      * `DefaultGatePacketHandler`가 이미 온라인으로 net_state에 기록한 레인 캐시(적대적 리뷰 지적:

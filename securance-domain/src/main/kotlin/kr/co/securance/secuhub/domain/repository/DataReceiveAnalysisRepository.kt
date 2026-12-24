@@ -13,11 +13,12 @@ import java.time.LocalDateTime
 /**
  * 표시할 장애가 있는 분석 행의 JPQL 조건(별칭 `a`). GateControl의 `AnalFaultPresentCond`와 같은 기준이다.
  *
- * 실장비는 정상 상태에도 `err_type = 3`을 보내므로 장애 설명이 있는 행만 장애로 본다. 화재(`desc_gate_status07`)와
+ * 실장비는 정상 상태에도 `err_type = 3`을 보내므로 장애 설명이 있는 행만 장애로 본다. 화재(`desc_gate_status07`)·비상(`12`)과
  * 전원 장애(오브젝트 코드 `4E`)는 `has_error_event` 생성 컬럼에 포함되지 않아 따로 조건을 둔다.
  */
 private const val FAULT_PRESENT =
-    "a.errType = 3 AND (a.analDataObjectCode = '4E' OR a.hasErrorEvent = true OR TRIM(a.descGateStatus07) <> '')"
+    "a.errType = 3 AND (a.analDataObjectCode = '4E' OR a.hasErrorEvent = true OR TRIM(a.descGateStatus07) <> '' " +
+        "OR TRIM(a.descGateStatus12) <> '')"
 
 /**
  * 사용 중인 장치의 행만 남긴다. JOIN이 아니라 EXISTS라서 행이 불어나지 않는다.
@@ -163,6 +164,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
                     WHEN TRIM(a.descGateStatus07) <> '' THEN 'fire'
                     WHEN UPPER(a.descGateStatus10) LIKE '%MOTOR%' OR UPPER(a.descGateStatus11) LIKE '%MOTOR%' THEN 'motor'
                     WHEN UPPER(a.descGateStatus09) LIKE '%COMMUNICATION%' THEN 'comm'
+                    WHEN a.hasErrorEvent = false AND TRIM(a.descGateStatus12) <> '' THEN 'emergency'
                     ELSE 'sensor' END AS faultType,
                COUNT(a) AS total,
                SUM(CASE WHEN a.resolveYn = 'Y' THEN 1 ELSE 0 END) AS resolved
@@ -243,6 +245,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
              OR TRIM(a.descOperation05) <> '' OR TRIM(a.descOperation06) <> ''
              OR TRIM(a.descOperation07) <> '' OR TRIM(a.descOperation08) <> ''
              OR TRIM(a.descGateStatus09) <> '')
+           AND (:keepFireEmergency = FALSE OR (TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''))
         """,
     )
     fun resolveSensorErrors(
@@ -252,6 +255,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         @Param("toDate") toDate: String,
         @Param("resolvedBy") resolvedBy: String,
         @Param("resolvedAt") resolvedAt: LocalDateTime,
+        @Param("keepFireEmergency") keepFireEmergency: Boolean,
     ): Int
 
     /** 모터 장애 해제(레거시 `UpdateResetFlagMotor` — `desc_gate_status10`/`11`). */
@@ -264,6 +268,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
            AND a.analDate >= :fromDate AND a.analDate <= :toDate
            AND (TRIM(a.descGateStatus10) <> '' OR TRIM(a.descGateStatus11) <> '')
+           AND (:keepFireEmergency = FALSE OR (TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''))
         """,
     )
     fun resolveMotorErrors(
@@ -273,6 +278,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         @Param("toDate") toDate: String,
         @Param("resolvedBy") resolvedBy: String,
         @Param("resolvedAt") resolvedAt: LocalDateTime,
+        @Param("keepFireEmergency") keepFireEmergency: Boolean,
     ): Int
 
     /** 전원 장애 해제(오브젝트 코드 `4E`). 레거시에는 대응하는 해제가 없어 행이 계속 남았다. */
@@ -285,6 +291,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
            AND a.analDate >= :fromDate AND a.analDate <= :toDate
            AND a.analDataObjectCode = '4E'
+           AND (:keepFireEmergency = FALSE OR (TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''))
         """,
     )
     fun resolvePowerErrors(
@@ -294,6 +301,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         @Param("toDate") toDate: String,
         @Param("resolvedBy") resolvedBy: String,
         @Param("resolvedAt") resolvedAt: LocalDateTime,
+        @Param("keepFireEmergency") keepFireEmergency: Boolean,
     ): Int
 
     /** 해제되지 않은 화재가 있는 레인. 각 원소는 `[dtl_ip, dtl_lane_no]`다. */
@@ -307,25 +315,99 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
     )
     fun findBurningLanes(@Param("fromDate") fromDate: String): List<Array<Any>>
 
-    /** 화재 경보 해제(레거시 트리거의 "화재 경보 복구" 분기 — `desc_gate_status07`). */
+    // ── 화재(07)·비상(12) — 자동으로 해제하지 않는다. 미해결 행의 `resolve_date`는 신호가 꺼진 시각,
+    //    `resolve_user`는 리셋으로 확인한 운영자를 뜻한다.
+
+    /** 운영자 리셋: 신호가 이미 꺼진 화재·비상을 해제한다. */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
         """
         UPDATE DataReceiveAnalysis a
-           SET a.resolveYn = 'Y', a.resolveDate = :resolvedAt, a.resolveUser = :resolvedBy
+           SET a.resolveYn = 'Y', a.resolveDate = :at, a.resolveUser = :resolvedBy
          WHERE a.errType = 3 AND a.resolveYn = 'N'
-           AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
-           AND a.analDate >= :fromDate AND a.analDate <= :toDate
-           AND TRIM(a.descGateStatus07) <> ''
+           AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo AND a.analDate >= :fromDate
+           AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
+           AND a.resolveDate IS NOT NULL
         """,
     )
-    fun resolveFireAlarms(
+    fun resolveEndedFireEmergency(
         @Param("dtlIp") dtlIp: String,
         @Param("dtlLaneNo") dtlLaneNo: Int,
         @Param("fromDate") fromDate: String,
-        @Param("toDate") toDate: String,
         @Param("resolvedBy") resolvedBy: String,
-        @Param("resolvedAt") resolvedAt: LocalDateTime,
+        @Param("at") at: LocalDateTime,
+    ): Int
+
+    /** 운영자 리셋: 신호가 아직 켜져 있는 화재·비상에 확인한 사람을 남긴다. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+        """
+        UPDATE DataReceiveAnalysis a
+           SET a.resolveUser = :resolvedBy
+         WHERE a.errType = 3 AND a.resolveYn = 'N'
+           AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo AND a.analDate >= :fromDate
+           AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
+           AND a.resolveDate IS NULL
+        """,
+    )
+    fun confirmFireEmergency(
+        @Param("dtlIp") dtlIp: String,
+        @Param("dtlLaneNo") dtlLaneNo: Int,
+        @Param("fromDate") fromDate: String,
+        @Param("resolvedBy") resolvedBy: String,
+    ): Int
+
+    /** 운영자가 확인했고 그 행의 신호도 모두 꺼진 화재·비상을 마감한다. 처리자는 확인한 운영자로 둔다. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+        """
+        UPDATE DataReceiveAnalysis a
+           SET a.resolveYn = 'Y', a.resolveDate = :at
+         WHERE a.errType = 3 AND a.resolveYn = 'N'
+           AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo AND a.analDate >= :fromDate
+           AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
+           AND TRIM(COALESCE(a.resolveUser, '')) <> ''
+           AND (TRIM(a.descGateStatus07) = '' OR :fireOff = TRUE)
+           AND (TRIM(a.descGateStatus12) = '' OR :emergencyOff = TRUE)
+        """,
+    )
+    fun closeConfirmedFireEmergency(
+        @Param("dtlIp") dtlIp: String,
+        @Param("dtlLaneNo") dtlLaneNo: Int,
+        @Param("fromDate") fromDate: String,
+        @Param("fireOff") fireOff: Boolean,
+        @Param("emergencyOff") emergencyOff: Boolean,
+        @Param("at") at: LocalDateTime,
+    ): Int
+
+    /**
+     * 신호가 꺼진 시각만 적고 미해결로 둔다. 같은 신호가 다시 켜지면 새 행을 만들어 다시 경보한다.
+     *
+     * 화재가 있는 행은 화재가, 다른 장애와 겹친 비상 행은 그 장애까지 꺼져야(`normal`) 종료로 본다.
+     * 비상만 깜박일 때마다 새 행이 생기지 않게 한다.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+        """
+        UPDATE DataReceiveAnalysis a
+           SET a.resolveDate = :at
+         WHERE a.errType = 3 AND a.resolveYn = 'N'
+           AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo AND a.analDate >= :fromDate
+           AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
+           AND a.resolveDate IS NULL
+           AND ((TRIM(a.descGateStatus07) <> '' AND :fireOff = TRUE)
+             OR (TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) <> '' AND :emergencyOff = TRUE
+                 AND (a.hasErrorEvent = FALSE OR :normal = TRUE)))
+        """,
+    )
+    fun markFireEmergencyEnded(
+        @Param("dtlIp") dtlIp: String,
+        @Param("dtlLaneNo") dtlLaneNo: Int,
+        @Param("fromDate") fromDate: String,
+        @Param("fireOff") fireOff: Boolean,
+        @Param("emergencyOff") emergencyOff: Boolean,
+        @Param("normal") normal: Boolean,
+        @Param("at") at: LocalDateTime,
     ): Int
 
     /**

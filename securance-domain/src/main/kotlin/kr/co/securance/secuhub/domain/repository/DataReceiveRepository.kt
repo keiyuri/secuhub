@@ -12,6 +12,32 @@ import org.springframework.transaction.annotation.Transactional
 interface DataReceiveRepository : JpaRepository<DataReceive, Long> {
 
     /**
+     * 같은 상태가 이어질 때 당일 마지막 상태 행을 최신 값으로 고친다. 최초 수신 시각(`rcv_date`)은 유지한다.
+     * 값이 같으면 MariaDB가 `ON UPDATE`를 실행하지 않으므로 `mod_date`를 직접 적는다.
+     *
+     * @return 고친 행 수. 0이면 행이 없으므로 새로 저장해야 한다.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+        value = """
+        UPDATE tb_data_rcv
+           SET rcv_header = :header, rcv_data = :data, rcv_data_info = :dataInfo, rcv_data_lane = :dataLane,
+               rcv_tail = :tail, mod_date = CURRENT_TIMESTAMP(3)
+         WHERE rcv_id = :rcvId
+        """,
+        nativeQuery = true,
+    )
+    fun updateStatus(
+        @Param("rcvId") rcvId: Long,
+        @Param("header") header: String,
+        @Param("data") data: String,
+        @Param("dataInfo") dataInfo: String,
+        @Param("dataLane") dataLane: String,
+        @Param("tail") tail: String,
+    ): Int
+
+    /**
      * D5 데이터 보관 정책(2026-08-12) — `rcv_date`(`yyyyMMddHHmm`) 기준 컷오프보다 오래된 원시 수신
      * 패킷을 배치 단위로 삭제한다. 표준 JPQL `DELETE`는 `LIMIT`을 지원하지 않아 네이티브 쿼리로
      * 작성했다 — 대상 행이 수백만 건일 수 있는 고빈도 적재 테이블이라, 한 트랜잭션에서 전부 지우면

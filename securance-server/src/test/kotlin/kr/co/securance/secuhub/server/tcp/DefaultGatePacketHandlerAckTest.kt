@@ -103,6 +103,13 @@ class DefaultGatePacketHandlerAckTest {
         }
 
         var analysisCount = 0
+
+        val updates = mutableListOf<ByteArray>()
+
+        override fun persistStatusUpdate(state: GateConnectionState, raw: ByteArray, laneNo: Int): kotlinx.coroutines.Deferred<Long?> {
+            updates += raw
+            return kotlinx.coroutines.CompletableDeferred(1L)
+        }
     }
 
     /** 제어 명령 ACK 알림만 기록하는 디스패처 대역. */
@@ -439,4 +446,76 @@ class DefaultGatePacketHandlerAckTest {
             "192.168.0.10", kotlinx.coroutines.Dispatchers.Default, queueCapacity = 10,
         ),
     )
+
+    /** 시험이 시간을 직접 넘기는 시계. */
+    private class ManualClock(var now: java.time.Instant) : java.time.Clock() {
+        override fun getZone(): java.time.ZoneId = java.time.ZoneId.systemDefault()
+        override fun withZone(zone: java.time.ZoneId?): java.time.Clock = this
+        override fun instant(): java.time.Instant = now
+    }
+
+    private fun clockAt(hour: Int, minute: Int) = ManualClock(
+        java.time.LocalDateTime.of(2026, 12, 24, hour, minute).atZone(java.time.ZoneId.systemDefault()).toInstant(),
+    )
+
+    private fun handler(registry: GateConnectionRegistryImpl, persister: GatePacketPersister, clock: java.time.Clock) =
+        DefaultGatePacketHandler(
+            registry, persister, RecordingDispatcher(), mock(GateLogService::class.java), mock(OprStatusPersister::class.java),
+            ServerModeConfig(), clock,
+        )
+
+    @Test
+    fun `통행처럼 이벤트가 아닌 변화는 새 행 없이 간격마다 한 번 갱신한다`() = runBlocking {
+        val persister = CountingPersister()
+        val clock = clockAt(10, 0)
+        val handler = handler(RecordingRegistry(), persister, clock)
+        val state = newState()
+
+        // 센서 값 1·2는 이상이 아니라 감지 여부라 지날 때마다 바뀐다(모두 0이면 미연결 레인으로 읽힌다).
+        handler.handle(state, decoded(statusPacket(listOf(1), marker = 1)))
+        repeat(30) { handler.handle(state, decoded(statusPacket(listOf(1), marker = (1 + it % 2).toByte()))) }
+        assertEquals(1, persister.receiveCount)
+        assertEquals(0, persister.updates.size)
+
+        clock.now = clock.now.plusSeconds(6 * 60)
+        val latest = statusPacket(listOf(1), marker = 1)
+        handler.handle(state, decoded(latest))
+        handler.handle(state, decoded(latest))
+
+        assertEquals(1, persister.receiveCount)
+        assertEquals(1, persister.updates.size)
+        assertTrue(latest.contentEquals(persister.updates.single()))
+        state.actor.close()
+    }
+
+    @Test
+    fun `연결이 끊기면 밀린 상태를 한 번 저장한다`() = runBlocking {
+        val persister = CountingPersister()
+        val registry = RecordingRegistry()
+        val handler = handler(registry, persister, clockAt(10, 0))
+        val state = newState()
+        registry.register(state)
+        handler.handle(state, decoded(statusPacket(listOf(1), marker = 1)))
+        handler.handle(state, decoded(statusPacket(listOf(1), marker = 2)))
+
+        registry.closeConnection(state.dtlIp, updateNetState = false)
+        state.flushStatusSave()
+
+        assertEquals(1, persister.updates.size)
+    }
+
+    @Test
+    fun `저장에 실패해 직전 패킷이 비워지면 같은 상태도 다시 새 행으로 저장한다`() = runBlocking {
+        val persister = CountingPersister()
+        val handler = handler(RecordingRegistry(), persister, clockAt(10, 0))
+        val state = newState()
+        val packet = decoded(statusPacket(listOf(1)))
+        handler.handle(state, packet)
+
+        state.lastStatusPacket = null
+        handler.handle(state, packet)
+
+        assertEquals(2, persister.receiveCount)
+        state.actor.close()
+    }
 }

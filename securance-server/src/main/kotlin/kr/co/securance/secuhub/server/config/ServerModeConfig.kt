@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.server.config
 
+import kr.co.securance.secuhub.server.db.StatusSaveRule
 import org.springframework.boot.context.properties.ConfigurationProperties
 
 /** 백엔드↔게이트 TCP 연결 방향(계획서 3.1절). 어느 쪽이 소켓을 여는지를 결정하며, [DispatchMode]와는 독립적인 축이다. */
@@ -73,8 +74,15 @@ data class ServerModeConfig(
      * 담당 — [kr.co.securance.secuhub.server.tcp.GateTcpServer.registerDisposeGuard] 참고).
      */
     val writeTimeoutSeconds: Long = 15,
+
+    /** 통행 수·개폐처럼 이벤트가 아닌 상태 변화를 모아 DB에 갱신하는 간격(분, 3~10). */
+    val statusSaveIntervalMinutes: Long = StatusSaveRule.DEFAULT_INTERVAL_MINUTES,
 ) {
     init {
+        require(statusSaveIntervalMinutes in StatusSaveRule.MIN_INTERVAL_MINUTES..StatusSaveRule.MAX_INTERVAL_MINUTES) {
+            "securance.server.status-save-interval-minutes는 3~10이어야 합니다: $statusSaveIntervalMinutes"
+        }
+
         // 코드 리뷰 지적(2026-08-28): actorDispatcherParallelism은 사용처(GateTcpServer/GateTcpClient)에서
         // coerceAtLeast(1)로 방어되지만 dbWriterShards에는 동일한 방어가 없었다. 0으로 잘못 설정해도
         // 기동 자체는 성공(빈 샤드 리스트)해, 운영자가 첫 게이트 패킷이 들어와 GateDbWriteQueue의

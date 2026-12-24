@@ -131,7 +131,8 @@ CREATE TABLE tb_data_rcv (
     rcv_data    CLOB NULL,
     rcv_data_info VARCHAR(150) NULL,
     rcv_data_lane CLOB NULL,
-    rcv_tail    VARCHAR(20) NULL
+    rcv_tail    VARCHAR(20) NULL,
+    mod_date    TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 );
 
 -- `DataSendRepositoryTest`(@DataJpaTest) 전용 최소 스키마. [DataSend] 엔티티가 NOT NULL로 매핑한

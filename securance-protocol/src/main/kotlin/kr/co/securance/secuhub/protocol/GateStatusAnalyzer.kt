@@ -148,6 +148,7 @@ object GateStatusAnalyzer {
         val descFireAlarm: String get() = descGateStatus[6] // desc_gate_status07
         val descMainMotorError: String get() = descGateStatus[9] // desc_gate_status10
         val descSlaveMotorError: String get() = descGateStatus[10] // desc_gate_status11
+        val descEmergency: String get() = descGateStatus[11] // desc_gate_status12
     }
 
     /** [LaneStatusAnalysis.rawFields] — 필드별 원본 hex. [StatusOffset]과 1:1 대응한다. */

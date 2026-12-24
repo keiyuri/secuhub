@@ -205,11 +205,11 @@ class QueuedControlAndResolutionTest {
         service.resolveByResetCommand("192.168.0.10", 2, SpeedGateControlCommand.RESET_MOTOR, "operator1")
 
         verify(repository).resolveMotorErrors(
-            anyString(), anyInt(), anyString(), anyString(), anyString(), anyNonNull<LocalDateTime>(),
+            anyString(), anyInt(), anyString(), anyString(), anyString(), anyNonNull<LocalDateTime>(), org.mockito.ArgumentMatchers.anyBoolean(),
         )
         // 다른 분류까지 함께 해제하면 실제로 고장 난 센서가 정상으로 보인다.
         verify(repository, never()).resolveSensorErrors(
-            anyString(), anyInt(), anyString(), anyString(), anyString(), anyNonNull<LocalDateTime>(),
+            anyString(), anyInt(), anyString(), anyString(), anyString(), anyNonNull<LocalDateTime>(), org.mockito.ArgumentMatchers.anyBoolean(),
         )
         verify(repository, never()).resolveAllErrors(
             anyString(), anyInt(), anyString(), anyString(), anyString(), anyNonNull<LocalDateTime>(),
@@ -269,5 +269,37 @@ class QueuedControlAndResolutionTest {
         verify(repository, never()).resolveAllErrors(
             anyString(), anyInt(), anyString(), anyString(), anyString(), anyNonNull<LocalDateTime>(),
         )
+    }
+
+    @Test
+    fun `자동 해제는 화재 비상 행을 남기고 운영자 리셋은 남기지 않는다`() {
+        val keep = mutableListOf<Boolean>()
+        val repository = mock(DataReceiveAnalysisRepository::class.java) { invocation ->
+            if (invocation.method.name == "resolveMotorErrors") keep += invocation.getArgument<Boolean>(6)
+            if (invocation.method.returnType == Int::class.javaPrimitiveType) 0 else null
+        }
+        val service = GateFaultResolutionService(repository)
+
+        service.resolveByRecovery("192.168.0.10", 1, GateFaultCategory.MOTOR)
+        service.resolveByResetCommand("192.168.0.10", 1, SpeedGateControlCommand.RESET_MOTOR, "admin")
+
+        assertEquals(listOf(true, false), keep)
+    }
+
+    @Test
+    fun `시스템 리셋만 화재 비상을 확인하거나 해제한다`() {
+        val calls = mutableListOf<String>()
+        val repository = mock(DataReceiveAnalysisRepository::class.java) { invocation ->
+            if (invocation.method.name.endsWith("FireEmergency")) calls += invocation.method.name
+            if (invocation.method.returnType == Int::class.javaPrimitiveType) 1 else null
+        }
+        val service = GateFaultResolutionService(repository)
+
+        service.resolveByResetCommand("192.168.0.10", 1, SpeedGateControlCommand.RESET_MOTOR, "admin")
+        assertEquals(emptyList<String>(), calls)
+
+        val resolved = service.resolveByResetCommand("192.168.0.10", 1, SpeedGateControlCommand.RESET_SYSTEM, "admin")
+        assertEquals(listOf("resolveEndedFireEmergency", "confirmFireEmergency"), calls)
+        assertEquals(2, resolved)
     }
 }

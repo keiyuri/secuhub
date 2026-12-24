@@ -96,6 +96,7 @@ data class EventSearchFilter(
                 cb.equal(root.get<String>("analDataObjectCode"), "4E"),
                 cb.isTrue(root.get("hasErrorEvent")),
                 cb.notEqual(cb.trim(root.get<String>("descGateStatus07")), ""),
+                cb.notEqual(cb.trim(root.get<String>("descGateStatus12")), ""),
             ),
             cb.exists(active),
         )
@@ -191,7 +192,9 @@ class EventReportController(
                     // "유형" 컬럼도 같은 이유로 anal_tp를 내보낸다(analType은 항상 'B').
                     it.analDate, it.analTp, it.dtlIp, it.dtlLaneNo,
                     it.descFireAlarm, it.descMainMotorError, it.descSlaveMotorError,
-                    it.resolveYn, it.resolveUser, it.resolveDate?.toString(), faultText(it),
+                    // 미해결 화재·비상 행의 처리자·시각은 "확인한 운영자"와 "신호가 꺼진 시각"이라 해결로 보이면 안 된다.
+                    it.resolveYn, it.resolveUser.takeIf { _ -> it.resolveYn == "Y" },
+                    it.resolveDate?.takeIf { _ -> it.resolveYn == "Y" }?.toString(), faultText(it),
                 )
             },
         )

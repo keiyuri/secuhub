@@ -527,6 +527,40 @@ class GatePacketPersisterTest {
     }
 
     @Test
+    fun `장애 중 개폐만 바뀌면 같은 장애로 보고 새 행을 만들지 않는다`() {
+        val saves = java.util.concurrent.CopyOnWriteArrayList<DataReceiveAnalysis>()
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java) { invocation ->
+            when {
+                invocation.method.name == "save" -> invocation.getArgument<DataReceiveAnalysis>(0).also { saves += it }
+                invocation.method.name.startsWith("findTop20") -> saves.distinct().reversed()
+                else -> null
+            }
+        }
+        val persister = newPersister(analysisRepository)
+        val state = newState("192.168.0.207")
+
+        // 모터 장애와, 채널을 알 수 없는 장애(ERROR CHECK만 3) 둘 다 확인한다.
+        for (motor in listOf(3, 0)) {
+            saves.clear()
+            for ((index, open) in listOf(0, 1, 0).withIndex()) {
+                persister.persistStatusAnalysis(
+                    state,
+                    statusPacket(
+                        laneBlock(laneNo = 1, errCheck = GateStatusAnalyzer.ErrorCheck.ERROR).also {
+                            it[offsets.MAIN_MOTOR_ERROR] = motor.toByte()
+                            it[offsets.OPEN_CLOSE] = open.toByte()
+                        },
+                    ),
+                )
+                val deadline = System.currentTimeMillis() + 5_000
+                while (saves.size < index + 1 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+            }
+            assertEquals(3, saves.size)
+            assertEquals(1, saves.distinct().size, "모터 값 $motor")
+        }
+    }
+
+    @Test
     fun `다른 장애가 남아 있어도 화재와 비상이 꺼진 것을 따로 표시한다`() {
         // 표시하지 않으면 같은 날 화재가 다시 났을 때 기존 미해결 행의 시각만 갱신돼 팝업이 뜨지 않는다.
         val marks = java.util.concurrent.CopyOnWriteArrayList<Pair<Boolean, Boolean>>()

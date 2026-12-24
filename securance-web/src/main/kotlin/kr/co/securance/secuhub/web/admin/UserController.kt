@@ -3,6 +3,8 @@ package kr.co.securance.secuhub.web.admin
 import org.springframework.security.access.AccessDeniedException
 import kr.co.securance.secuhub.web.security.AccessScope
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import kr.co.securance.secuhub.web.security.BCRYPT_MAX_BYTES
+import kr.co.securance.secuhub.web.security.MaxUtf8Bytes
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
@@ -212,6 +214,7 @@ data class UserForm(
         regexp = "^$|^(?=.*[A-Za-z])(?=.*\\d).{8,64}$",
         message = "비밀번호는 영문자와 숫자를 포함해 8자 이상 64자 이하여야 합니다",
     )
+    @field:MaxUtf8Bytes(BCRYPT_MAX_BYTES, message = "비밀번호가 너무 깁니다. 한글이 섞이면 더 짧게 정하세요")
     var password: String = "",
     @field:NotBlank(message = "이름은 필수입니다")
     // DB `tb_users.user_nm`이 varchar(20)이라(2026-09-09 실측), 화면 검증에서 미리 막지 않으면

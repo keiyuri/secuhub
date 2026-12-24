@@ -103,6 +103,25 @@ class GateStatusAnalyzerTest {
     }
 
     @Test
+    fun `보드와 모터 장애는 개폐나 이벤트가 함께 와도 PLM으로 분류된다`() {
+        // 기준 프로시저(usp_process_analysis_v4)는 센서·보드·모터 장애를 이벤트·개폐보다 먼저 본다.
+        val faults = listOf(offsets.SUB_BOARD_ERROR, offsets.MAIN_MOTOR_ERROR, offsets.SUB_MOTOR_ERROR)
+        val others = listOf(
+            offsets.OPEN_CLOSE, offsets.BACK_RUSH, offsets.TAIL_GATING, offsets.WAITING, offsets.ANTI_PASS,
+            offsets.REMOCON, offsets.FIRE_ALARM, offsets.AC_POWER_RESET, offsets.AC_POWER_FAIL, offsets.EMERGENCY,
+        )
+        for (fault in faults) for (other in others) {
+            val packet = statusPacket(laneBlock(1) { this[fault] = 3; this[other] = 1 })
+
+            assertEquals(
+                GateStatusAnalyzer.AnalysisType.PLM,
+                GateStatusAnalyzer.analyze(packet).single().analysisType,
+                "장애 오프셋 $fault, 함께 온 오프셋 $other",
+            )
+        }
+    }
+
+    @Test
     fun `화재 경보는 EVT로 분류되고 status07에 기록된다`() {
         val packet = statusPacket(laneBlock(1) { this[offsets.FIRE_ALARM] = 1 })
 
@@ -127,6 +146,23 @@ class GateStatusAnalyzerTest {
         assertEquals(GateStatusAnalyzer.AnalysisType.PLM, result.analysisType)
         // 분류가 PLM이어도 이벤트 설명은 그대로 남는다(트리거의 desc_* 컬럼과 동일).
         assertEquals("BACK RUSH(역방향 진입) 발생", result.descGateStatus[0])
+    }
+
+    @Test
+    fun `화재와 비상과 전원과 리모컨은 문이 열려 있어도 EVT로 분류된다`() {
+        // 화재·비상이 나면 문이 열린다. STA로 저장하면 EVT만 읽는 GateClient 장애 목록에서 비상이 빠진다.
+        val events = listOf(
+            offsets.FIRE_ALARM, offsets.EMERGENCY, offsets.AC_POWER_RESET, offsets.AC_POWER_FAIL, offsets.REMOCON,
+        )
+        for (event in events) {
+            val packet = statusPacket(laneBlock(1) { this[event] = 1; this[offsets.OPEN_CLOSE] = 1 })
+
+            assertEquals(
+                GateStatusAnalyzer.AnalysisType.EVT,
+                GateStatusAnalyzer.analyze(packet).single().analysisType,
+                "이벤트 오프셋 $event",
+            )
+        }
     }
 
     @Test

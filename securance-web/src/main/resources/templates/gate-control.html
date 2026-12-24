@@ -27,9 +27,8 @@
               <label class="form-label" for="gateSelect">대상 게이트 / 레인</label>
               <select class="form-select" id="gateSelect">
                 <option th:each="gate : ${gates}"
-                        th:value="${gate.dtlIp} + '|' + ${gate.dtlLaneNo}"
-                        th:text="${gate.dtlIp} + ' · 레인 ' + ${gate.dtlLaneNo}
-                                 + (${gate.laneConfirmed} ? '' : ' (레인 미확인)')">게이트</option>
+                        th:value="${gate.gateKey} + '|' + ${gate.dtlLaneNo}"
+                        th:text="${gate.label}">게이트</option>
               </select>
               <div class="form-text">
                 '레인 미확인'은 아직 상태 패킷(0x4D)을 받지 못해 이 소켓이 담당하는 레인을
@@ -117,12 +116,12 @@
         showResult('danger', '대상 게이트를 선택하세요.');
         return;
       }
-      const [dtlIp, dtlLaneNo] = target.value.split('|');
+      const [gateKey, dtlLaneNo] = target.value.split('|');
       const command = kind === 'reset'
         ? document.getElementById('resetSelect').value
         : document.getElementById('commandSelect').value;
 
-      const params = new URLSearchParams({ dtlIp, dtlLaneNo, command });
+      const params = new URLSearchParams({ gateKey, dtlLaneNo, command });
       if (kind === 'command') {
         const security = document.getElementById('securitySelect').value;
         if (security) params.append('securityMode', security);

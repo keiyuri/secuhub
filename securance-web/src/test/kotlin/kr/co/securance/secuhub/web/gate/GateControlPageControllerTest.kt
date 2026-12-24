@@ -91,4 +91,11 @@ class GateControlPageControllerTest {
         val gates = model.getAttribute("gates") as List<ConnectedGateView>
         assertEquals(listOf("192.168.0.1"), gates.map { it.dtlIp })
     }
+
+    @Test
+    fun `가린 IP가 같은 장비도 이름으로 구분된다`() {
+        val gate = ConnectedGateView("10.1.0.5", 1, 1, laneConfirmed = true, dtlName = "정문")
+        assertEquals("정문 · *.*.0.5 · 레인 1", gate.label)
+        assertEquals("*.*.0.5 · 레인 1 (레인 미확인)", gate.copy(laneConfirmed = false, dtlName = " ").label)
+    }
 }

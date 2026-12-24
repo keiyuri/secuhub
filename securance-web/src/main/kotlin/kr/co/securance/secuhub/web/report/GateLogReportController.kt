@@ -2,10 +2,12 @@ package kr.co.securance.secuhub.web.report
 
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.servlet.http.HttpServletResponse
+import kr.co.securance.secuhub.common.util.IpMaskingUtil
 import kr.co.securance.secuhub.domain.entity.GateLog
 import kr.co.securance.secuhub.domain.repository.GateLogRepository
 import kr.co.securance.secuhub.protocol.LogEventCodec
 import kr.co.securance.secuhub.web.common.ExcelExportService
+import kr.co.securance.secuhub.web.common.gateIpMatches
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
@@ -41,7 +43,7 @@ data class GateLogSearchFilter(
         val predicates = buildList {
             add(cb.greaterThanOrEqualTo(root.get("eventTime"), fromDate.atStartOfDay()))
             add(cb.lessThan(root.get("eventTime"), toDate.plusDays(1).atStartOfDay()))
-            if (!dtlIp.isNullOrBlank()) add(cb.equal(root.get<String>("dtlIp"), dtlIp))
+            if (!dtlIp.isNullOrBlank()) add(cb.gateIpMatches(root, dtlIp))
             dtlLaneNo?.let { add(cb.equal(root.get<Int>("dtlLaneNo"), it)) }
             eventType?.let { add(cb.equal(root.get<Int>("eventType"), it)) }
         }
@@ -143,7 +145,7 @@ class GateLogReportController(
             ),
             rows = rows.map {
                 listOf(
-                    it.eventTime.toString(), it.dtlIp, it.dtlLaneNo, GateLogEventTypeLabels.label(it.eventType),
+                    it.eventTime.toString(), IpMaskingUtil.display(it.dtlIp), it.dtlLaneNo, GateLogEventTypeLabels.label(it.eventType),
                     it.code, it.errCode, it.operationMode, it.doorStatus, it.functionCode,
                     it.userData1, it.userData2,
                 )

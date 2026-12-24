@@ -27,7 +27,7 @@ describe('장애 알림 팝업의 리셋 실행', () => {
 
   function alert(fields) {
     socketListeners.message({
-      data: JSON.stringify({ type: 'ALERT', dtlIp: '10.0.0.1', dtlLaneNo: 1, ...fields }),
+      data: JSON.stringify({ type: 'ALERT', dtlIp: '*.*.0.1', gateKey: 'k1', dtlLaneNo: 1, ...fields }),
     });
   }
 
@@ -46,7 +46,7 @@ describe('장애 알림 팝업의 리셋 실행', () => {
   test('확인하면 모터 리셋을 전송한다', () => {
     vi.stubGlobal('confirm', vi.fn(() => true));
     document.querySelector('.rt-alert-reset').click();
-    expect(fetch.mock.calls[0][1].body).toContain('command=RESET_MOTOR');
+    expect(fetch.mock.calls[0][1].body).toContain('gateKey=k1&dtlLaneNo=1&command=RESET_MOTOR');
   });
 
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -88,7 +88,7 @@ describe('장애 알림 팝업의 리셋 실행', () => {
   test('장치명이 없으면 가린 IP와 레인을 보여 준다', () => {
     close();
     alert({ alertType: 'FAULT', motorFault: true, deviceName: '' });
-    expect(document.querySelector('.rt-alert-device').textContent).toBe('*.0.0.1 · 레인 1');
+    expect(document.querySelector('.rt-alert-device').textContent).toBe('*.*.0.1 · 레인 1');
   });
 
   test('모터 장애가 아닌 장애에는 리셋 버튼을 숨긴다', () => {
@@ -119,18 +119,18 @@ describe('장애 알림 팝업의 리셋 실행', () => {
     alert({ alertType: 'FIRE', dtlLaneNo: 2 });
     expect(title()).toBe('화재 경고');
     close();
-    expect([title(), device()]).toEqual(['게이트 장애 알림', '*.0.0.1 · 레인 1']);
+    expect([title(), device()]).toEqual(['게이트 장애 알림', '*.*.0.1 · 레인 1']);
     close();
-    expect(device()).toBe('*.0.0.1 · 레인 3');
+    expect(device()).toBe('*.*.0.1 · 레인 3');
   });
 
   test('열린 화재 팝업은 다른 화재나 장애로 바뀌지 않는다', () => {
     alert({ alertType: 'FIRE', dtlLaneNo: 2 });
     alert({ alertType: 'FIRE', dtlLaneNo: 4 });
     alert({ alertType: 'FAULT', dtlLaneNo: 5 });
-    expect(device()).toBe('*.0.0.1 · 레인 2');
+    expect(device()).toBe('*.*.0.1 · 레인 2');
     close();
-    expect(device()).toBe('*.0.0.1 · 레인 4');
+    expect(device()).toBe('*.*.0.1 · 레인 4');
   });
 
   test('팝업이 닫히는 중에 온 화재는 다 닫힌 뒤에 보여 준다', () => {
@@ -138,7 +138,7 @@ describe('장애 알림 팝업의 리셋 실행', () => {
     document.getElementById('rt-alert-modal').dispatchEvent(new Event('hide.bs.modal'));
     alert({ alertType: 'FIRE', dtlLaneNo: 2 });
     close();
-    expect([title(), device()]).toEqual(['화재 경고', '*.0.0.1 · 레인 2']);
+    expect([title(), device()]).toEqual(['화재 경고', '*.*.0.1 · 레인 2']);
   });
 
   test('늦게 온 리셋 결과는 다른 팝업에 적지 않고 보낸 팝업에 보여 준다', async () => {
@@ -278,13 +278,13 @@ describe('상태 배너와 요약 값', () => {
   test('목록의 DB 값은 이스케이프하고 장치명이 없으면 가린 IP를 쓴다', () => {
     push({ activities: [
       { dtlIp: '10.0.0.1', dtlLaneNo: 1, deviceName: '<img src=x>', occurredAt: 't', fault: true, typeName: '화재 경보', resolved: false },
-      { dtlIp: '10.0.0.2', dtlLaneNo: 2, deviceName: '', occurredAt: 't', fault: false, typeName: '뒤따름', resolved: false },
+      { dtlIp: '*.*.0.2', dtlLaneNo: 2, deviceName: '', occurredAt: 't', fault: false, typeName: '뒤따름', resolved: false },
     ] });
     const body = document.getElementById('rt-activities');
     expect(body.querySelector('img')).toBeNull();
     const rows = [...body.rows].map((row) => [...row.cells].map((c) => c.textContent));
     expect(rows[0][3]).toBe('장애 화재 경보');
     expect(rows[0][4]).toBe('미해결');
-    expect(rows[1]).toEqual(['t', '*.0.0.2', '2', '이벤트 뒤따름', '-']);
+    expect(rows[1]).toEqual(['t', '*.*.0.2', '2', '이벤트 뒤따름', '-']);
   });
 });

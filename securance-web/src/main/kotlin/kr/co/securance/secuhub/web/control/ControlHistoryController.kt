@@ -3,6 +3,7 @@ package kr.co.securance.secuhub.web.control
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import kr.co.securance.secuhub.domain.entity.DataSend
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
+import kr.co.securance.secuhub.web.common.gateIpMatches
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
@@ -37,7 +38,7 @@ data class ControlHistoryFilter(
         val predicates = buildList {
             add(cb.greaterThanOrEqualTo(root.get("sndDate"), "${fromDate.format(DAY)}000000"))
             add(cb.lessThanOrEqualTo(root.get("sndDate"), "${toDate.format(DAY)}235959"))
-            if (!dtlIp.isNullOrBlank()) add(cb.equal(root.get<String>("dtlIp"), dtlIp))
+            if (!dtlIp.isNullOrBlank()) add(cb.gateIpMatches(root, dtlIp))
             if (!sndTypeCd.isNullOrBlank()) add(cb.equal(root.get<String>("sndTypeCd"), sndTypeCd))
             if (!sndYn.isNullOrBlank()) add(cb.equal(root.get<String>("sndYn"), sndYn))
             if (!chkYn.isNullOrBlank()) add(cb.equal(root.get<String>("chkYn"), chkYn))

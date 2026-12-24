@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.web.common.IpDisplayUtil
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.anyList
@@ -30,7 +31,7 @@ import org.springframework.test.web.servlet.post
  * 중복 선언 시 "Found multiple @SpringBootConfiguration" 충돌).
  */
 @WebMvcTest(GateResetController::class)
-@Import(GateResetController::class)
+@Import(GateResetController::class, IpDisplayUtil::class)
 class GateResetControllerTest {
 
     @Autowired
@@ -107,6 +108,7 @@ class GateResetControllerTest {
         }.andExpect { status { isOk() } }.andReturn().response.contentAsString
 
         assert(html.contains("모드 경고"))
+        assert(html.contains("*.*.0.11") && !html.contains("192.168.0.11")) { "그리드는 가린 IP만 보여 준다" }
         assert(html.contains("name=\"confirmMode\" value=\"192.168.0.12/1,192.168.0.13/1\""))
         val checked = Regex("<input[^>]*class=\"reset-row\"[^>]*>").findAll(html).map { it.value.contains("checked") }.toList()
         assert(checked == listOf(false, true)) { "선택 상태: $checked" }

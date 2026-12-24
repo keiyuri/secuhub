@@ -2,6 +2,8 @@ package kr.co.securance.secuhub.web.gate
 
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
 import kr.co.securance.secuhub.server.control.GateLastModeLookup
+import kr.co.securance.secuhub.common.util.IpMaskingUtil
+import kr.co.securance.secuhub.web.common.GateKey
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import java.time.LocalDateTime
@@ -41,7 +43,7 @@ class LastModeGuard(
         }
 
         val doubtful = unknown + stored + pending
-        val keys = doubtful.map { (ip, no) -> "$ip/$no" }
+        val keys = doubtful.map { (ip, no) -> "${GateKey.of(ip)}/$no" }
         if (confirmed.containsAll(keys)) return null
 
         val message = buildString {
@@ -56,7 +58,7 @@ class LastModeGuard(
     private fun StringBuilder.appendLanes(reason: String, lanes: List<Pair<String, Int>>) {
         if (lanes.isEmpty()) return
         append("\n- ").append(reason).append(": ").append(lanes.size).append("개 — ")
-        append(lanes.take(MAX_LISTED).joinToString { (ip, no) -> "$ip (Lane $no)" })
+        append(lanes.take(MAX_LISTED).joinToString { (ip, no) -> "${IpMaskingUtil.display(ip)} (Lane $no)" })
         if (lanes.size > MAX_LISTED) append(" 외")
     }
 

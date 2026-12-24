@@ -133,7 +133,7 @@
               <select name="dtlId" class="form-select form-select-sm" onchange="this.form.submit()">
                 <option value="">전체</option>
                 <option th:each="dtl : ${detailsForGrp}" th:value="${dtl.dtlId}"
-                        th:text="'레인 ' + ${dtl.dtlLaneNo} + ' / ' + ${dtl.dtlIp}"
+                        th:text="'레인 ' + ${dtl.dtlLaneNo} + ' / ' + ${dtl.dtlName} + ' / ' + ${@ipDisplay.mask(dtl.dtlIp)}"
                         th:selected="${dtl.dtlId == selectedDtlId}"></option>
               </select>
             </div>

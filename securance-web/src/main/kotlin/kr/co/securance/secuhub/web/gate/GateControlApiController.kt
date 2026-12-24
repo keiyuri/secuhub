@@ -7,6 +7,7 @@ import kr.co.securance.secuhub.server.control.GateControlRequest
 import kr.co.securance.secuhub.server.control.GateControlResult
 import kr.co.securance.secuhub.server.control.GateControlService as ServerGateControlService
 import kr.co.securance.secuhub.server.control.GateFaultResolutionService
+import kr.co.securance.secuhub.web.common.GateKey
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -54,13 +55,14 @@ class GateControlApiController(
     /** 운영 모드/도어 개폐 등 일반 제어 명령. */
     @PostMapping("/command")
     fun command(
-        @RequestParam dtlIp: String,
+        @RequestParam gateKey: String,
         @RequestParam dtlLaneNo: Int,
         @RequestParam command: SpeedGateControlCommand,
         @RequestParam(required = false) securityMode: SpeedGateSecurityMode?,
         @AuthenticationPrincipal user: UserDetails?,
         @RequestParam(defaultValue = "false") confirmFire: Boolean = false,
     ): ResponseEntity<GateControlResponse> {
+        val dtlIp = GateKey.ipOf(gateKey) ?: return unknownGate()
         // 범위 밖 레인의 화재 여부가 경고 문구로 새지 않도록 범위를 먼저 본다.
         outOfScope(dtlIp, dtlLaneNo)?.let { return it }
         val warning = if (confirmFire) null else fireGuard.warning(command.legacyCode, listOf(dtlIp to dtlLaneNo))
@@ -84,7 +86,7 @@ class GateControlApiController(
      */
     @PostMapping("/reset")
     fun reset(
-        @RequestParam dtlIp: String,
+        @RequestParam gateKey: String,
         @RequestParam dtlLaneNo: Int,
         @RequestParam command: SpeedGateControlCommand,
         @AuthenticationPrincipal user: UserDetails?,
@@ -96,6 +98,7 @@ class GateControlApiController(
             )
         }
 
+        val dtlIp = GateKey.ipOf(gateKey) ?: return unknownGate()
         // 범위 밖 레인의 연결·모드 상태가 경고 문구로 새지 않도록 범위를 먼저 본다.
         outOfScope(dtlIp, dtlLaneNo)?.let { return it }
         val warning = if (confirmMode) null else lastModeGuard.warning(listOf(dtlIp to dtlLaneNo))
@@ -130,6 +133,10 @@ class GateControlApiController(
         )
     }
 
+    /** 서버를 다시 시작하기 전에 연 화면이거나 만들어 낸 키다. */
+    private fun unknownGate(): ResponseEntity<GateControlResponse> = ResponseEntity.badRequest()
+        .body(GateControlResponse(GateControlResult.REJECTED, "게이트를 확인할 수 없습니다. 화면을 새로고침한 뒤 다시 시도하세요."))
+
     private fun outOfScope(dtlIp: String, dtlLaneNo: Int): ResponseEntity<GateControlResponse>? {
         val lanes = scopeProvider.allowedLanes() ?: return null
         if (dtlIp to dtlLaneNo in lanes) return null
@@ -144,7 +151,7 @@ class GateControlApiController(
         securityMode: SpeedGateSecurityMode?,
         user: UserDetails?,
     ): ResponseEntity<GateControlResponse> {
-        // 화면의 트리가 걸러져 있어도 API는 임의의 IP를 받으므로 여기서 다시 확인한다.
+        // 화면의 트리가 걸러져 있어도 API는 임의의 레인을 받으므로 여기서 다시 확인한다.
         outOfScope(dtlIp, dtlLaneNo)?.let { return it }
         val result = gateControlService.send(
             GateControlRequest(

@@ -5,6 +5,7 @@ import kr.co.securance.secuhub.server.control.GateControlRequest
 import kr.co.securance.secuhub.server.control.GateControlResult
 import kr.co.securance.secuhub.server.control.GateControlService as ServerGateControlService
 import kr.co.securance.secuhub.server.control.GateFaultResolutionService
+import kr.co.securance.secuhub.web.common.GateKey
 import kr.co.securance.secuhub.web.common.WebConfig
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import kr.co.securance.secuhub.web.security.GateControlReauthService
@@ -84,11 +85,28 @@ class GateControlApiControllerTest {
 
     @Test
     @WithMockUser
+    fun `발급하지 않은 게이트 키는 보내지 않고 400으로 응답한다`() {
+        for (path in listOf("command" to "OPEN", "reset" to "RESET_MOTOR")) {
+            mockMvc.post("/api/gate-control/${path.first}") {
+                param("gateKey", "192.168.0.10")
+                param("dtlLaneNo", "1")
+                param("command", path.second)
+                with(csrf())
+            }.andExpect {
+                status { isBadRequest() }
+                jsonPath("$.result") { value("REJECTED") }
+            }
+        }
+        Mockito.verifyNoInteractions(gateControlService)
+    }
+
+    @Test
+    @WithMockUser
     fun `SENT 결과는 200으로 응답한다`() {
         `when`(gateControlService.send(anyRequest())).thenReturn(GateControlResult.SENT)
 
         mockMvc.post("/api/gate-control/command") {
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "OPEN")
             with(csrf())
@@ -104,7 +122,7 @@ class GateControlApiControllerTest {
         `when`(gateControlService.send(anyRequest())).thenReturn(GateControlResult.QUEUED)
 
         mockMvc.post("/api/gate-control/command") {
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "OPEN")
             with(csrf())
@@ -120,7 +138,7 @@ class GateControlApiControllerTest {
         `when`(gateControlService.send(anyRequest())).thenReturn(GateControlResult.NOT_CONNECTED)
 
         mockMvc.post("/api/gate-control/command") {
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "OPEN")
             with(csrf())
@@ -135,7 +153,7 @@ class GateControlApiControllerTest {
         `when`(fireGuard.warning("CL", listOf("192.168.0.10" to 1))).thenReturn("화재 경고")
 
         mockMvc.post("/api/gate-control/command") {
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "CLOSE")
             with(csrf())
@@ -147,7 +165,7 @@ class GateControlApiControllerTest {
     }
 
     private fun postReset(confirmMode: Boolean) = mockMvc.post("/api/gate-control/reset") {
-        param("dtlIp", "192.168.0.10")
+        param("gateKey", GateKey.of("192.168.0.10"))
         param("dtlLaneNo", "1")
         param("command", "RESET_SYSTEM")
         if (confirmMode) param("confirmMode", "true")
@@ -190,7 +208,7 @@ class GateControlApiControllerTest {
         )
 
         mockMvc.post("/api/gate-control/command") {
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "OPEN")
             session = stale
@@ -208,7 +226,7 @@ class GateControlApiControllerTest {
         `when`(gateControlService.send(anyRequest())).thenReturn(GateControlResult.REJECTED)
 
         mockMvc.post("/api/gate-control/command") {
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "OPEN")
             with(csrf())
@@ -221,7 +239,7 @@ class GateControlApiControllerTest {
     @WithMockUser
     fun `리셋이 아닌 명령으로 reset 엔드포인트를 호출하면 400과 REJECTED를 반환하고 장애 해제를 시도하지 않는다`() {
         mockMvc.post("/api/gate-control/reset") {
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "OPEN")
             with(csrf())
@@ -247,7 +265,7 @@ class GateControlApiControllerTest {
         ).thenReturn(3)
 
         mockMvc.post("/api/gate-control/reset") {
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "RESET_SYSTEM")
             with(csrf())
@@ -264,7 +282,7 @@ class GateControlApiControllerTest {
         `when`(gateControlService.send(anyRequest())).thenReturn(GateControlResult.QUEUED)
 
         mockMvc.post("/api/gate-control/reset") {
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "RESET_SYSTEM")
             with(csrf())
@@ -286,7 +304,7 @@ class GateControlApiControllerTest {
         ).thenThrow(RuntimeException("DB 장애"))
 
         mockMvc.post("/api/gate-control/reset") {
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "RESET_SYSTEM")
             with(csrf())
@@ -307,7 +325,7 @@ class GateControlApiControllerTest {
 
         mockMvc.post("/api/gate-control/command") {
             with(csrf())
-            param("dtlIp", "192.168.0.10")
+            param("gateKey", GateKey.of("192.168.0.10"))
             param("dtlLaneNo", "1")
             param("command", "CLOSE")
         }.andExpect { status { isForbidden() } }

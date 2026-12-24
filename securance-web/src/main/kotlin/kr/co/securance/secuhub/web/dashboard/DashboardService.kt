@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.dashboard
 
+import kr.co.securance.secuhub.common.util.IpMaskingUtil
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DashboardLane
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
@@ -143,7 +144,7 @@ class DashboardService(
         val fault = FaultType.isFault(row)
         val events = EventType.of(row).joinToString(", ") { it.label }
         return ActivityRow(
-            dtlIp = row.dtlIp,
+            dtlIp = IpMaskingUtil.display(row.dtlIp),
             dtlLaneNo = row.dtlLaneNo,
             // 분석을 끈 장치는 장치 목록에 없다. 팝업처럼 분석 행에 남은 이름을 쓴다.
             deviceName = names[row.dtlIp to row.dtlLaneNo].orEmpty().ifEmpty { textOf(row.descGateName) },

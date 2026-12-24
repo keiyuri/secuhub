@@ -3,6 +3,7 @@ package kr.co.securance.secuhub.web.realtime
 import tools.jackson.databind.ObjectMapper
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
+import kr.co.securance.secuhub.web.common.GateKey
 import kr.co.securance.secuhub.web.dashboard.DashboardService
 import kr.co.securance.secuhub.web.dashboard.DashboardSummary
 import kr.co.securance.secuhub.web.dashboard.DashboardView
@@ -321,10 +322,11 @@ class DashboardPushServiceTest {
         rows.add(0, analysis(11L, dtlIp = "192.168.0.11"))
         repeat(5) { service.pushNewAlerts() }
 
-        assertEquals(
-            listOf("192.168.0.12", "192.168.0.11"),
-            sent.map { ObjectMapper().readTree(it).get("dtlIp").asString() },
-        )
+        val alerts = sent.map { ObjectMapper().readTree(it) }
+        assertEquals(listOf("*.*.0.12", "*.*.0.11"), alerts.map { it.get("dtlIp").asString() })
+        // 팝업의 리셋은 키로 대상을 가리킨다. 원본 IP는 어디에도 싣지 않는다.
+        assertEquals(listOf("192.168.0.12", "192.168.0.11"), alerts.map { GateKey.ipOf(it.get("gateKey").asString()) })
+        assertEquals(false, sent.any { "192.168" in it })
     }
 
     @Test

@@ -71,7 +71,7 @@ class DashboardRenderingTest {
         assertContains(html, "■ 장애")
         assertContains(html, "text-bg-danger")
         assertContains(html, Regex("id=\"rt-people-remaining\"[^>]*>5<"))
-        assertContains(html, "*.0.2.1")
+        assertContains(html, "*.*.2.1")
         assertFalse(html.contains("192.0.2.1"), "장치명이 없을 때도 IP 원본을 화면에 내보내지 않는다")
         assertContains(html, "정문 2")
         assertContains(html, ">이벤트</span>")

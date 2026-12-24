@@ -1,8 +1,10 @@
 package kr.co.securance.secuhub.web.realtime
 
 import tools.jackson.databind.ObjectMapper
+import kr.co.securance.secuhub.common.util.IpMaskingUtil
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
+import kr.co.securance.secuhub.web.common.GateKey
 import kr.co.securance.secuhub.web.dashboard.DashboardService
 import kr.co.securance.secuhub.web.dashboard.FaultType
 import kr.co.securance.secuhub.web.dashboard.textOf
@@ -89,7 +91,8 @@ class DashboardPushService(
                     // 판정해야 한다. 이 오류로 모터 장애까지 전부 "화재 경고"로 표시되고 있었다.
                     "alertType" to if (textOf(error.descFireAlarm).isNotEmpty()) "FIRE" else "FAULT",
                     "deviceName" to textOf(error.descGateName),
-                    "dtlIp" to error.dtlIp,
+                    "dtlIp" to IpMaskingUtil.display(error.dtlIp),
+                    "gateKey" to GateKey.of(error.dtlIp),
                     // 리셋 버튼(#1/#17 팝업)이 /api/gate-control/reset 호출에 필요로 한다(2026-08-11 B3).
                     "dtlLaneNo" to error.dtlLaneNo,
                     // 팝업의 모터 리셋은 모터를 실제로 움직인다 — 모터 장애일 때만 버튼을 내놓게 한다.

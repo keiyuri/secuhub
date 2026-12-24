@@ -6,6 +6,7 @@ import jakarta.persistence.criteria.CriteriaBuilder
 import jakarta.persistence.criteria.CriteriaQuery
 import jakarta.persistence.criteria.Predicate
 import jakarta.persistence.criteria.Root
+import kr.co.securance.secuhub.common.util.IpMaskingUtil
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.entity.GateDetail
 import kr.co.securance.secuhub.domain.entity.GateGroup
@@ -16,6 +17,7 @@ import kr.co.securance.secuhub.web.dashboard.DashboardService
 import kr.co.securance.secuhub.web.dashboard.FaultType
 import kr.co.securance.secuhub.web.gate.GateGroupService
 import kr.co.securance.secuhub.web.gate.GateLocationService
+import kr.co.securance.secuhub.web.common.gateIpMatches
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
@@ -62,7 +64,7 @@ data class EventSearchFilter(
                 locId?.let { add(cb.equal(root.get<Long>("locId"), it)) }
                 grpId?.let { add(cb.equal(root.get<Long>("grpId"), it)) }
             }
-            if (!dtlIp.isNullOrBlank()) add(cb.equal(root.get<String>("dtlIp"), dtlIp))
+            if (!dtlIp.isNullOrBlank()) add(cb.gateIpMatches(root, dtlIp))
             // 버그 수정(2026-08-14): "유형"(NOR/EVT/PLM/STA) 필터는 파티션 키 컬럼 anal_tp를 봐야
             // 한다 — 이름이 비슷한 anal_type은 레거시가 항상 'B'만 채우는 무관한 컬럼이라, 이 조건을
             // analType으로 걸면 필터를 하나라도 선택하는 순간 결과가 항상 0건이었다
@@ -190,7 +192,7 @@ class EventReportController(
             rows = rows.map {
                 listOf(
                     // "유형" 컬럼도 같은 이유로 anal_tp를 내보낸다(analType은 항상 'B').
-                    it.analDate, it.analTp, it.dtlIp, it.dtlLaneNo,
+                    it.analDate, it.analTp, IpMaskingUtil.display(it.dtlIp), it.dtlLaneNo,
                     it.descFireAlarm, it.descMainMotorError, it.descSlaveMotorError,
                     // 미해결 화재·비상 행의 처리자·시각은 "확인한 운영자"와 "신호가 꺼진 시각"이라 해결로 보이면 안 된다.
                     it.resolveYn, it.resolveUser.takeIf { _ -> it.resolveYn == "Y" },

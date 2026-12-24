@@ -90,7 +90,7 @@
   }
 
   function placeCells(row) {
-    return cell(row.occurredAt, 'text-nowrap') + cell(row.deviceName || maskIp(row.dtlIp)) + cell(row.dtlLaneNo);
+    return cell(row.occurredAt, 'text-nowrap') + cell(row.deviceName || row.dtlIp) + cell(row.dtlLaneNo);
   }
 
   var renderedHtml = {};
@@ -162,7 +162,7 @@
   var closing = false; // 닫히는 동안에는 bootstrap이 show()를 무시하므로 새 알림을 대기시킨다.
 
   function alertKey(payload) {
-    return [payload.alertType, payload.dtlIp, payload.dtlLaneNo].join('|');
+    return [payload.alertType, payload.gateKey, payload.dtlLaneNo].join('|');
   }
 
   function showAlertModal(payload) {
@@ -192,9 +192,9 @@
     modalEl.querySelector('.modal-title').textContent = isFire ? '화재 경고' : '게이트 장애 알림';
     modalEl.querySelector('.modal-header').className = 'modal-header ' + (isFire ? 'bg-danger text-white' : 'bg-warning');
     // 팝업에서 리셋을 보내므로 어느 장치의 몇 번 레인인지 알 수 있어야 한다.
-    var target = (payload.deviceName || maskIp(payload.dtlIp) || '-') + ' · 레인 ' + payload.dtlLaneNo;
+    var target = (payload.deviceName || payload.dtlIp || '-') + ' · 레인 ' + payload.dtlLaneNo;
     modalEl.querySelector('.rt-alert-device').textContent = target;
-    modalEl.querySelector('.rt-alert-ip').textContent = maskIp(payload.dtlIp) || '-';
+    modalEl.querySelector('.rt-alert-ip').textContent = payload.dtlIp || '-';
     modalEl.querySelector('.rt-alert-desc').textContent = payload.description || '-';
     modalEl.querySelector('.rt-alert-date').textContent = formatDate(payload.analDate) || '-';
 
@@ -236,7 +236,7 @@
   }
 
   function sendResetCommand(payload, target, reauthPassword, confirmMode) {
-    if (!payload.dtlIp || payload.dtlLaneNo === undefined || payload.dtlLaneNo === null) {
+    if (!payload.gateKey || payload.dtlLaneNo === undefined || payload.dtlLaneNo === null) {
       setReset(payload, false, 'text-danger', '리셋 대상 정보가 없습니다.');
       return;
     }
@@ -247,7 +247,7 @@
     var headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
     if (csrfToken && csrfHeader) headers[csrfHeader.content] = csrfToken.content;
 
-    var body = { dtlIp: payload.dtlIp, dtlLaneNo: payload.dtlLaneNo, command: command };
+    var body = { gateKey: payload.gateKey, dtlLaneNo: payload.dtlLaneNo, command: command };
     if (reauthPassword) body.reauthPassword = reauthPassword;
     if (confirmMode) body.confirmMode = 'true';
     var params = new URLSearchParams(body);
@@ -289,15 +289,6 @@
     if (value === null || value === undefined) return '';
     return String(value)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
-
-  // 대시보드 표시 전용 IP 마스킹(gate-tree.js maskIp/securance-common IpMaskingUtil.leftMask(hide=1)과
-  // 동일한 규칙) — 대역(앞 옥텟)을 가리고 장비 식별용 뒤 옥텟은 남긴다. sendResetCommand는 payload.dtlIp
-  // 원본을 그대로 쓰므로 마스킹은 화면 표시(테이블/모달 텍스트)에만 영향을 준다.
-  var IP_MASK_REGEX = /^\d{1,3}\.((?:\d{1,3}\.){2}\d{1,3})$/;
-  function maskIp(ip) {
-    if (!ip) return ip;
-    return String(ip).replace(IP_MASK_REGEX, '*.$1');
   }
 
   if (bannerEl) {

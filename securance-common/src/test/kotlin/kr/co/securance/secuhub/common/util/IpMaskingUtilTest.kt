@@ -55,4 +55,18 @@ class IpMaskingUtilTest {
         assertEquals("192.168.0.120", IpMaskingUtil.rightMask("192.168.0.120", hide = 0))
         assertEquals("192.168.0.120", IpMaskingUtil.leftMask("192.168.0.120", hide = 4))
     }
+
+    @Test
+    fun `화면 표시용은 앞 두 옥텟을 가리고 두 번 가려도 같다`() {
+        assertEquals("*.*.0.120", IpMaskingUtil.display(" 192.168.0.120 "))
+        assertEquals("*.*.0.120", IpMaskingUtil.display("*.*.0.120"))
+    }
+
+    @Test
+    fun `화면 표시용은 IPv4가 아닌 값을 그대로 내보내지 않는다`() {
+        assertEquals("*", IpMaskingUtil.display("fe80::1"))
+        assertEquals("*", IpMaskingUtil.display("gate-01"))
+        assertEquals("", IpMaskingUtil.display(null))
+        assertEquals("", IpMaskingUtil.display("  "))
+    }
 }

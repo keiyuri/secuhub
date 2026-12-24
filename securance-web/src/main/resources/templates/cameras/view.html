@@ -30,7 +30,7 @@
   <div class="camera-controls card" th:unless="${#lists.isEmpty(gates)}">
     <div class="card-body">
       <span class="camera-lane" th:each="gate : ${gates}" hidden
-            th:attr="data-name=${gate.name},data-dtl-ip=${gate.dtlIp},data-lane=${gate.laneNo},data-reverse=${gate.reverseCapable}"></span>
+            th:attr="data-name=${gate.name},data-gate-key=${gate.gateKey},data-lane=${gate.laneNo},data-reverse=${gate.reverseCapable}"></span>
       <label class="form-label" for="cameraTarget">제어 대상</label>
       <select class="form-select form-select-sm camera-target mb-2" id="cameraTarget">
         <option value="" th:if="${#lists.size(gates) > 1}" th:text="'전체 (' + ${#lists.size(gates)} + '대)'"></option>

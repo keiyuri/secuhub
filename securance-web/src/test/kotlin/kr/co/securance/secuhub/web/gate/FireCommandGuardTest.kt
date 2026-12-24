@@ -1,6 +1,7 @@
 package kr.co.securance.secuhub.web.gate
 
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -20,7 +21,9 @@ class FireCommandGuardTest {
     @Test
     fun `화재 레인에 폐쇄 명령을 보내면 경고한다`() {
         burning(arrayOf("10.0.0.1", 1))
-        assertNotNull(guard.warning("CLMM", targets))
+        val warning = guard.warning("CLMM", targets)
+        assertNotNull(warning)
+        assertEquals(true, warning!!.contains("*.*.0.1 (Lane 1)"))
     }
 
     @Test

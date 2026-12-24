@@ -1,6 +1,7 @@
 package kr.co.securance.secuhub.web.gate
 
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
+import kr.co.securance.secuhub.common.util.IpMaskingUtil
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import java.time.LocalDateTime
@@ -32,7 +33,7 @@ class FireCommandGuard(private val analysisRepository: DataReceiveAnalysisReposi
 
         val hit = targets.filter { (ip, lane) -> ip.trim() to lane in burning }
         if (hit.isEmpty()) return null
-        val lanes = hit.take(MAX_LISTED).joinToString { (ip, lane) -> "${ip.trim()} (Lane $lane)" }
+        val lanes = hit.take(MAX_LISTED).joinToString { (ip, lane) -> "${IpMaskingUtil.display(ip)} (Lane $lane)" }
         val more = if (hit.size > MAX_LISTED) " 외" else ""
         return "화재가 해제되지 않은 레인 ${hit.size}개가 대상에 있습니다: $lanes$more. 게이트가 닫히거나 동작이 바뀔 수 있습니다."
     }

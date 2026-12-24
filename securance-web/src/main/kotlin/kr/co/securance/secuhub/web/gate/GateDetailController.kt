@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
+import kr.co.securance.secuhub.common.util.IpMaskingUtil
 import kr.co.securance.secuhub.domain.entity.GateDetail
 import kr.co.securance.secuhub.domain.entity.GateGroup
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
@@ -96,6 +97,7 @@ class GateDetailService(
     fun create(form: GateDetailForm) {
         val grpId = requireNotNull(form.grpId) { "그룹을 선택하세요" }
         val dtlType = requireNotNull(form.dtlType) { "게이트 타입을 선택하세요" }
+        requireFullIp(form.dtlIp)
         requireGroup(grpId)
         val group = groupRepository.findById(grpId).orElseThrow {
             NoSuchElementException("그룹을 찾을 수 없습니다: $grpId")
@@ -124,6 +126,8 @@ class GateDetailService(
         val detail = detailRepository.findById(dtlId).orElseThrow {
             NoSuchElementException("게이트 상세를 찾을 수 없습니다: $dtlId")
         }
+        // 수정 화면에는 가린 IP가 들어 있다. 손대지 않고 저장하면 등록된 IP를 그대로 둔다.
+        val dtlIp = if (form.dtlIp == IpMaskingUtil.display(detail.dtlIp)) detail.dtlIp else requireFullIp(form.dtlIp)
         if (detail.group.grpId != grpId) {
             val group = groupRepository.findById(grpId).orElseThrow {
                 NoSuchElementException("그룹을 찾을 수 없습니다: $grpId")
@@ -131,7 +135,7 @@ class GateDetailService(
             detail.group = group
             detail.location = group.location
         }
-        detail.dtlIp = form.dtlIp
+        detail.dtlIp = dtlIp
         detail.dtlLaneNo = form.dtlLaneNo
         detail.dtlType = dtlType
         detail.connectType = form.connectType
@@ -140,6 +144,9 @@ class GateDetailService(
         detail.analysisYn = form.analysisYn
     }
 
+    private fun requireFullIp(ip: String): String =
+        if (IpMaskingUtil.displayedSuffix(ip) == null) ip else throw MaskedIpException()
+
     @Transactional
     fun delete(dtlId: Long) {
         requireDetail(dtlId)
@@ -147,12 +154,15 @@ class GateDetailService(
     }
 }
 
+/** 앞자리를 가린 IP로는 어느 장비인지 알 수 없어 저장하지 않는다. */
+class MaskedIpException : IllegalArgumentException("IP를 등록하거나 바꾸려면 전체 주소를 입력하세요")
+
 data class GateDetailForm(
     @field:NotNull(message = "그룹을 선택하세요")
     var grpId: Long? = null,
     @field:NotBlank(message = "IP는 필수입니다")
     @field:Pattern(
-        regexp = "^$|^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)$",
+        regexp = "^$|^\\*\\.\\*\\.\\d{1,3}\\.\\d{1,3}$|^((25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1?\\d?\\d)$",
         message = "IPv4 주소 형식이어야 합니다",
     )
     var dtlIp: String = "",
@@ -202,7 +212,7 @@ class GateDetailController(
             "form",
             GateDetailForm(
                 grpId = detail.group.grpId,
-                dtlIp = detail.dtlIp,
+                dtlIp = IpMaskingUtil.display(detail.dtlIp),
                 dtlLaneNo = detail.dtlLaneNo,
                 dtlType = detail.dtlType,
                 connectType = detail.connectType,
@@ -283,6 +293,9 @@ class GateDetailController(
             true
         } catch (ex: DataIntegrityViolationException) {
             binding.rejectValue("dtlIp", "duplicate", "같은 IP와 레인 번호가 이미 등록되어 있습니다")
+            false
+        } catch (ex: MaskedIpException) {
+            binding.rejectValue("dtlIp", "masked", ex.message.orEmpty())
             false
         }
 

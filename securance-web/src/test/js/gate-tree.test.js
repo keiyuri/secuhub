@@ -35,22 +35,8 @@ describe('escapeHtml', () => {
   });
 });
 
-describe('maskIp', () => {
-  test('대역(앞 옥텟)만 가리고 장비 식별용 뒤 옥텟은 남긴다', () => {
-    const { maskIp } = loadGateTree();
-    expect(maskIp('192.168.0.120')).toBe('*.168.0.120');
-  });
-
-  test('null/undefined/빈 문자열은 그대로 반환한다', () => {
-    const { maskIp } = loadGateTree();
-    expect(maskIp(null)).toBe(null);
-    expect(maskIp(undefined)).toBe(undefined);
-    expect(maskIp('')).toBe('');
-  });
-});
-
 describe('renderDetail/renderGroup/renderLocation', () => {
-  test('레인 이름이 없으면 마스킹된 dtlIp를 라벨로 쓰고, 게이트 이름은 이스케이프한다', () => {
+  test('레인 이름이 없으면 서버가 가린 dtlIp를 라벨로 쓰고, 게이트 이름은 이스케이프한다', () => {
     const { renderDetail } = loadGateTree();
     // 코드 리뷰 지적(2026-08-28): 게이트 타입은 이제 그룹이 아니라 레인(dtl) 자신의 값이다
     // (GateGroup.gateTypeCode 삭제) — data-gate-type은 d.dtlType에서 나와야 한다.
@@ -65,16 +51,15 @@ describe('renderDetail/renderGroup/renderLocation', () => {
     expect(html).toContain('text-success'); // online=true → 초록 상태 아이콘
   });
 
-  test('제어 요청에 쓰이는 data-dtl-ip 속성은 마스킹하지 않고 원본 IP를 유지한다', () => {
+  test('제어 대상은 게이트 키로 담고 IP는 서버가 가린 값을 그대로 보여 준다', () => {
     const { renderDetail } = loadGateTree();
     const html = renderDetail(
       {},
       { gateTypeCode: 1 },
-      { dtlId: 1, dtlIp: '192.168.0.1', dtlLaneNo: 1, online: true },
+      { dtlId: 1, dtlIp: '*.*.0.1', gateKey: 'k1', dtlLaneNo: 1, online: true },
     );
-    expect(html).toContain('data-dtl-ip="192.168.0.1"');
-    // 화면 표시용 라벨/괄호 부분은 마스킹된 IP를 쓴다.
-    expect(html).toContain('*.168.0.1');
+    expect(html).toContain('data-gate-key="k1"');
+    expect(html).toContain('(*.*.0.1 / 레인 1)');
   });
 
   test('오프라인 레인은 빨간 상태 아이콘을 쓴다', () => {
@@ -117,9 +102,9 @@ describe('sendBulkSequentialByIp', () => {
     }
 
     const targets = [
-      { dtlIp: '10.0.0.1', dtlLaneNo: 1 },
-      { dtlIp: '10.0.0.1', dtlLaneNo: 2 }, // 같은 IP — 레인1이 끝나야 시작
-      { dtlIp: '10.0.0.2', dtlLaneNo: 1 }, // 다른 IP — 즉시 시작
+      { dtlIp: '10.0.0.1', gateKey: '10.0.0.1', dtlLaneNo: 1 },
+      { dtlIp: '10.0.0.1', gateKey: '10.0.0.1', dtlLaneNo: 2 }, // 같은 IP — 레인1이 끝나야 시작
+      { dtlIp: '10.0.0.2', gateKey: '10.0.0.2', dtlLaneNo: 1 }, // 다른 IP — 즉시 시작
     ];
 
     sendBulkSequentialByIp(targets, sendFn);
@@ -157,9 +142,9 @@ describe('sendBulkOperationCommand', () => {
     });
 
     const targets = [
-      { dtlIp: '10.0.0.1', dtlLaneNo: 1 },
-      { dtlIp: '10.0.0.2', dtlLaneNo: 1 },
-      { dtlIp: '10.0.0.3', dtlLaneNo: 1 },
+      { dtlIp: '10.0.0.1', gateKey: '10.0.0.1', dtlLaneNo: 1 },
+      { dtlIp: '10.0.0.2', gateKey: '10.0.0.2', dtlLaneNo: 1 },
+      { dtlIp: '10.0.0.3', gateKey: '10.0.0.3', dtlLaneNo: 1 },
     ];
 
     const promises = await gateTree.sendBulkOperationCommand(targets, 'OPEN');
@@ -184,8 +169,8 @@ describe('sendBulkOperationCommand', () => {
     global.window.prompt = vi.fn(() => null); // 사용자가 취소.
 
     const targets = [
-      { dtlIp: '10.0.0.1', dtlLaneNo: 1 },
-      { dtlIp: '10.0.0.2', dtlLaneNo: 1 },
+      { dtlIp: '10.0.0.1', gateKey: '10.0.0.1', dtlLaneNo: 1 },
+      { dtlIp: '10.0.0.2', gateKey: '10.0.0.2', dtlLaneNo: 1 },
     ];
 
     const result = await gateTree.sendBulkOperationCommand(targets, 'CLOSE');
@@ -206,8 +191,8 @@ describe('sendBulkOperationCommand', () => {
     });
 
     const targets = [
-      { dtlIp: '10.0.0.1', dtlLaneNo: 1 },
-      { dtlIp: '10.0.0.2', dtlLaneNo: 1 },
+      { dtlIp: '10.0.0.1', gateKey: '10.0.0.1', dtlLaneNo: 1 },
+      { dtlIp: '10.0.0.2', gateKey: '10.0.0.2', dtlLaneNo: 1 },
     ];
 
     const promises = await gateTree.sendBulkOperationCommand(targets, 'NORMAL');
@@ -460,7 +445,7 @@ describe('reportBulkCommandResult', () => {
     await reportBulkCommandResult(
       [Promise.resolve({ ok: true, status: 200, body: {} }), Promise.resolve({ ok: true, status: 200, body: {} })],
       '그룹 "1층"',
-      [{ dtlIp: '10.0.0.1', dtlLaneNo: 1 }, { dtlIp: '10.0.0.2', dtlLaneNo: 1 }],
+      [{ dtlIp: '10.0.0.1', gateKey: '10.0.0.1', dtlLaneNo: 1 }, { dtlIp: '10.0.0.2', gateKey: '10.0.0.2', dtlLaneNo: 1 }],
     );
 
     expect(el.textContent).toContain('2/2대 성공');
@@ -510,7 +495,7 @@ describe('setupContextMenu', () => {
   }
 
   function makeDtlNode() {
-    const attrs = { 'data-dtl-id': '42', 'data-dtl-ip': '10.0.0.5', 'data-dtl-lane': '1', 'data-gate-type': '1' };
+    const attrs = { 'data-dtl-id': '42', 'data-dtl-ip': '*.*.0.5', 'data-gate-key': 'k5', 'data-dtl-name': '정문 5', 'data-dtl-lane': '1', 'data-gate-type': '1' };
     const classes = new Set(['gt-dtl']);
     return {
       // [mains 병합 시 보완] showContextMenuForNode가 selectNode(node)를 먼저 호출하도록
@@ -563,13 +548,13 @@ describe('setupContextMenu', () => {
     const confirm = vi.fn(() => false);
     const post = vi.fn(() => new Promise(() => {}));
     triggerAction(action, { confirm, post });
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('10.0.0.5 / 레인 1'));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('정문 5 · *.*.0.5 / 레인 1'));
     expect(post).not.toHaveBeenCalled();
   });
 
   test('모터 리셋을 확인하면 RESET_MOTOR를 전송한다', () => {
     const post = vi.fn(() => new Promise(() => {}));
     triggerAction('reset-motor', { confirm: () => true, post });
-    expect(post.mock.calls[0][3]).toBe('RESET_MOTOR');
+    expect(post.mock.calls[0].slice(1, 4)).toEqual(['k5', '1', 'RESET_MOTOR']);
   });
 });

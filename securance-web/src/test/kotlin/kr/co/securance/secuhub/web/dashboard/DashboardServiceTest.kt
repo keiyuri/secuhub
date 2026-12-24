@@ -171,7 +171,7 @@ class DashboardServiceTest {
 
         val (fire, power, event) = service.loadDashboard().activities.orEmpty()
 
-        assertEquals(ActivityRow(IP, 1, "정문 1", "2026-12-24 11:05", true, "화재 경보", "FIRE ALARM", true), fire)
+        assertEquals(ActivityRow("*.*.0.1", 1, "정문 1", "2026-12-24 11:05", true, "화재 경보", "FIRE ALARM", true), fire)
         assertEquals("전원·기타" to false, power.typeName to power.resolved)
         assertEquals(Triple(false, "역방향 진입, 뒤따름", ""), Triple(event.fault, event.typeName, event.deviceName))
     }

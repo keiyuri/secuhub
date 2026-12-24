@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import kr.co.securance.secuhub.web.gate.CameraAddressService
 import kr.co.securance.secuhub.web.gate.CameraRow
+import kr.co.securance.secuhub.web.common.GateKey
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import org.slf4j.LoggerFactory
@@ -35,6 +36,7 @@ data class CameraGate(
 ) {
     /** 역방향 개방은 Flap 게이트(gate_type_code=2)만 지원한다. */
     val reverseCapable: Boolean get() = type == 2
+    val gateKey: String get() = GateKey.of(dtlIp)
 }
 
 @Service

@@ -96,6 +96,24 @@ class ControlHistoryFilterTest {
     }
 
     @Test
+    fun `가린 IP를 지정하면 뒤 두 자리가 같은 IP만 조회된다`() {
+        val target = entityManager.persistAndFlush(sample(sndDate = "20260814120000", dtlIp = "192.168.0.10"))
+        entityManager.persistAndFlush(sample(sndDate = "20260814130000", dtlIp = "192.168.10.10"))
+        entityManager.persistAndFlush(sample(sndDate = "20260814140000", dtlIp = "192.168.0.110"))
+        entityManager.clear()
+
+        val result = search(
+            ControlHistoryFilter(
+                dtlIp = " *.*.0.10 ",
+                fromDate = LocalDate.of(2026, 8, 14),
+                toDate = LocalDate.of(2026, 8, 14),
+            ),
+        )
+
+        assertEquals(listOf(target.sndId), result.content.map { it.sndId })
+    }
+
+    @Test
     fun `sndYn과 chkYn을 함께 지정하면 두 조건 모두 만족하는 행만 조회된다`() {
         val pending = entityManager.persistAndFlush(
             sample(sndDate = "20260814120000", sndYn = "N", chkYn = "N"),

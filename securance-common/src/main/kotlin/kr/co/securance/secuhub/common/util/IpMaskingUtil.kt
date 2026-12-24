@@ -19,6 +19,21 @@ object IpMaskingUtil {
     private val LEFT_MASK_REGEX_2 = Regex("""^(?:\d{1,3}\.){2}(\d{1,3}\.\d{1,3})$""")
     private val LEFT_MASK_REGEX_3 = Regex("""^(?:\d{1,3}\.){3}(\d{1,3})$""")
 
+    private val DISPLAY_MASKED = Regex("""^\*\.\*\.(\d{1,3}\.\d{1,3})$""")
+
+    /**
+     * 화면·API·엑셀에 내보내는 게이트 IP. 형식은 GateControl(`LeftIPMasking(ip, 2)`)과 같은 `*.*.0.120`이고,
+     * SecurePro처럼 IPv4가 아닌 값은 통째로 가리며 이미 가린 값은 그대로 둔다.
+     */
+    fun display(ip: String?): String {
+        val value = ip?.trim().orEmpty()
+        if (value.isEmpty() || DISPLAY_MASKED.matches(value)) return value
+        return if (LEFT_MASK_REGEX_2.matches(value)) leftMask(value, hide = 2).orEmpty() else "*"
+    }
+
+    /** [display]로 가린 값이면 남은 뒤 두 옥텟(`0.120`)을, 아니면 null을 돌려준다. */
+    fun displayedSuffix(value: String?): String? = value?.trim()?.let { DISPLAY_MASKED.find(it)?.groupValues?.get(1) }
+
     /**
      * 오른쪽(뒤쪽) 옥텟을 마스킹한다.
      * hide=1: `192.168.0.*` / hide=2: `192.168.*.*` / hide=3: `192.*.*.*`

@@ -3,6 +3,8 @@ package kr.co.securance.secuhub.web.gate
 import kr.co.securance.secuhub.protocol.SpeedGateControlCommand
 import kr.co.securance.secuhub.protocol.SpeedGateSecurityMode
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistry
+import kr.co.securance.secuhub.common.util.IpMaskingUtil
+import kr.co.securance.secuhub.web.common.GateKey
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import org.springframework.stereotype.Controller
 import org.springframework.ui.Model
@@ -22,7 +24,18 @@ data class ConnectedGateView(
     val locId: Long? = null,
     val grpId: Long? = null,
     val dtlId: Long? = null,
-)
+    val dtlName: String? = null,
+) {
+    val gateKey: String get() = GateKey.of(dtlIp)
+
+    /** 앞자리를 가리면 IP·레인이 같아 보이는 장비가 있어 이름을 앞에 둔다. */
+    val label: String
+        get() = listOfNotNull(
+            dtlName?.trim()?.ifEmpty { null },
+            IpMaskingUtil.display(dtlIp),
+            "레인 $dtlLaneNo",
+        ).joinToString(" · ") + if (laneConfirmed) "" else " (레인 미확인)"
+}
 
 /**
  * 게이트 제어/리셋 화면(계획서 5.5절, 2차 스프린트 5번 항목).
@@ -56,6 +69,7 @@ class GateControlPageController(
                         locId = laneInfo?.locId,
                         grpId = laneInfo?.grpId,
                         dtlId = laneInfo?.dtlId,
+                        dtlName = laneInfo?.dtlName,
                     )
                 }
             }

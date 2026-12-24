@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.common.util.IpMaskingUtil
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.Max
@@ -312,7 +313,7 @@ class GateControlController(
         gateControlService.sendModeChange(dtlId, form.userMode, form.secuMode, currentUsername())
         redirectAttributes.addFlashAttribute(
             "message",
-            "모드 변경 명령을 전송 대기열에 등록했습니다. IP=${detail.dtlIp}, 레인=${detail.dtlLaneNo}",
+            "모드 변경 명령을 전송 대기열에 등록했습니다. IP=${IpMaskingUtil.display(detail.dtlIp)}, 레인=${detail.dtlLaneNo}",
         )
         return "redirect:/gates/details?grpId=${detail.group.grpId}"
     }
@@ -342,7 +343,7 @@ class GateControlController(
         gateControlService.sendMotorSetup(dtlId, form.toMain(), form.toSub(), isInit = (mode == "INIT"), requestedBy = currentUsername())
         redirectAttributes.addFlashAttribute(
             "message",
-            "모터 설정 명령을 전송 대기열에 등록했습니다. IP=${detail.dtlIp}, 레인=${detail.dtlLaneNo}",
+            "모터 설정 명령을 전송 대기열에 등록했습니다. IP=${IpMaskingUtil.display(detail.dtlIp)}, 레인=${detail.dtlLaneNo}",
         )
         return "redirect:/gates/details?grpId=${detail.group.grpId}"
     }
@@ -385,7 +386,7 @@ class GateControlController(
         gateControlService.sendFastGateMotorSetup(dtlId, form.toParams(), currentUsername())
         redirectAttributes.addFlashAttribute(
             "message",
-            "Fast Gate 모터 설정 명령을 전송 대기열에 등록했습니다. IP=${detail.dtlIp}, 레인=${detail.dtlLaneNo}",
+            "Fast Gate 모터 설정 명령을 전송 대기열에 등록했습니다. IP=${IpMaskingUtil.display(detail.dtlIp)}, 레인=${detail.dtlLaneNo}",
         )
         return "redirect:/gates/details?grpId=${detail.group.grpId}"
     }

@@ -38,7 +38,7 @@ data class FaultStat(val code: String, val name: String, val total: Long, val re
 /** 이벤트 유형 1개의 최근 7일 건수. */
 data class EventStat(val code: String, val name: String, val count: Long)
 
-/** 장애 또는 이벤트 1건. [deviceName]이 비어 있으면 화면은 IP를 가려서 보여 준다. */
+/** 장애 또는 이벤트 1건. [dtlIp]는 가린 값이며, 화면은 [deviceName]이 비어 있을 때 보여 준다. */
 data class ActivityRow(
     val dtlIp: String,
     val dtlLaneNo: Int,

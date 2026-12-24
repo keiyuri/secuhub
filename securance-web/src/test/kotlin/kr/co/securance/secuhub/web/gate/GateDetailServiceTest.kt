@@ -2,14 +2,18 @@ package kr.co.securance.secuhub.web.gate
 
 import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.domain.entity.GateDetail
+import kr.co.securance.secuhub.domain.entity.GateGroup
+import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.GateGroupRepository
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /**
  * 코드 리뷰 지적(2026-08-20) 회귀 방지 테스트 — "예외 없이 모든 목록 조회에 사용/분석 필터를
@@ -81,5 +85,35 @@ class GateDetailServiceTest {
         val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java), scopeProviderOf())
 
         assertEquals(emptyList(), service.findByGroupForSchedule(null))
+    }
+
+    private fun updateWith(ip: String): GateDetail {
+        val detailRepository = mock(GateDetailRepository::class.java)
+        val location = GateLocation(locId = 1L, locName = "L")
+        val group = GateGroup(grpId = 1L, location = location, grpName = "G")
+        val detail = GateDetail(dtlId = 5L, location = location, group = group, dtlIp = "192.168.0.10", dtlLaneNo = 1, dtlType = 1)
+        `when`(detailRepository.findById(5L)).thenReturn(Optional.of(detail))
+        val service = GateDetailService(detailRepository, mock(GateGroupRepository::class.java), scopeProviderOf())
+        try {
+            service.update(5L, GateDetailForm(grpId = 1L, dtlIp = ip, dtlLaneNo = 2, dtlType = 1))
+        } catch (ex: MaskedIpException) {
+            assertEquals("192.168.0.10" to 1, detail.dtlIp to detail.dtlLaneNo, "거부한 수정은 아무 값도 바꾸지 않는다")
+            throw ex
+        }
+        return detail
+    }
+
+    @Test
+    fun `수정 화면이 돌려보낸 가린 IP는 등록된 IP를 그대로 둔다`() {
+        val detail = updateWith("*.*.0.10")
+        assertEquals("192.168.0.10" to 2, detail.dtlIp to detail.dtlLaneNo)
+        assertEquals("10.1.0.10", updateWith("10.1.0.10").dtlIp)
+    }
+
+    @Test
+    fun `가린 채로 바꾼 IP는 저장하지 않는다`() {
+        assertFailsWith<MaskedIpException> { updateWith("*.*.0.11") }
+        val service = GateDetailService(mock(GateDetailRepository::class.java), mock(GateGroupRepository::class.java), scopeProviderOf())
+        assertFailsWith<MaskedIpException> { service.create(GateDetailForm(grpId = 1L, dtlIp = "*.*.0.11", dtlType = 1)) }
     }
 }

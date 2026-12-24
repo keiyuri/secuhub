@@ -1,5 +1,7 @@
 package kr.co.securance.secuhub.web.gate
 
+import kr.co.securance.secuhub.common.util.IpMaskingUtil
+import kr.co.securance.secuhub.web.common.GateKey
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.GateGroupRepository
@@ -13,10 +15,11 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
 
-/** 트리 리프(레인) — 우클릭 제어 메뉴가 필요로 하는 값(dtlId/dtlIp/dtlLaneNo)까지 그대로 노출한다. */
+/** 트리 리프(레인) — 우클릭 제어 메뉴가 필요로 하는 값까지 노출한다. [dtlIp]는 가린 값이고 제어 대상은 [gateKey]로 가리킨다. */
 data class GateTreeDetailNode(
     val dtlId: Long,
     val dtlIp: String,
+    val gateKey: String,
     val dtlLaneNo: Int,
     val dtlName: String?,
     val dtlType: Int,
@@ -122,7 +125,8 @@ class GateTreeService(
                         .map { d ->
                             GateTreeDetailNode(
                                 dtlId = requireNotNull(d.dtlId),
-                                dtlIp = d.dtlIp,
+                                dtlIp = IpMaskingUtil.display(d.dtlIp),
+                                gateKey = GateKey.of(d.dtlIp),
                                 dtlLaneNo = d.dtlLaneNo,
                                 dtlName = d.dtlName,
                                 dtlType = d.dtlType,

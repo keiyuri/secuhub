@@ -14,7 +14,7 @@
 
   <div class="card card-outline card-primary" style="max-width: 720px;">
     <div class="card-header">
-      <h3 class="card-title">모터 설정 — <span th:text="${detail.dtlIp}">IP</span> / 레인 <span th:text="${detail.dtlLaneNo}">0</span></h3>
+      <h3 class="card-title">모터 설정 — <span th:text="${@ipDisplay.mask(detail.dtlIp)}">IP</span> / 레인 <span th:text="${detail.dtlLaneNo}">0</span></h3>
     </div>
     <div class="card-body">
       <p class="text-muted" th:text="${detail.dtlName}">게이트 이름</p>

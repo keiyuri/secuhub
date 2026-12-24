@@ -87,7 +87,7 @@ describe('재생기', () => {
 });
 
 describe('게이트 명령', () => {
-  const lanes = [{ name: '1번', dtlIp: '10.0.0.1', laneNo: '1' }, { name: '2번', dtlIp: '10.0.0.1', laneNo: '2' }];
+  const lanes = [{ name: '1번', gateKey: 'k1', laneNo: '1' }, { name: '2번', gateKey: 'k1', laneNo: '2' }];
   const ok = { ok: true, body: { result: 'SENT' } };
 
   it('재인증 비밀번호는 한 번만 묻고 모든 레인에 쓴다', async () => {

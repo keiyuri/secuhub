@@ -74,7 +74,7 @@
           </tr>
           <tr th:each="row : ${result.content}">
             <td th:text="${row.sndDate}">일시</td>
-            <td th:text="${row.dtlIp}">IP</td>
+            <td th:text="${@ipDisplay.mask(row.dtlIp)}">IP</td>
             <td th:text="${row.dtlLaneNo}">0</td>
             <td th:text="${row.sndTypeCd}">명령</td>
             <td th:text="${row.sndYn}">N</td>
@@ -85,7 +85,7 @@
               <span th:case="*" th:text="${row.chkYn}">-</span>
             </td>
             <td th:text="${row.sndUser}">-</td>
-            <td th:text="${row.sndServer}">-</td>
+            <td th:text="${@ipDisplay.mask(row.sndServer)}">-</td>
           </tr>
         </tbody>
       </table>

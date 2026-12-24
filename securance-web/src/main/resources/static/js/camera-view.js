@@ -246,7 +246,7 @@
     var lanes = Array.prototype.map.call(panel.querySelectorAll('.camera-lane'), function (el) {
       return {
         name: el.getAttribute('data-name'),
-        dtlIp: el.getAttribute('data-dtl-ip'),
+        gateKey: el.getAttribute('data-gate-key'),
         laneNo: el.getAttribute('data-lane'),
         reverse: el.getAttribute('data-reverse') === 'true',
       };
@@ -263,7 +263,7 @@
     }
 
     function post(lane, command, password, confirmFire) {
-      var params = new URLSearchParams({ dtlIp: lane.dtlIp, dtlLaneNo: lane.laneNo, command: command });
+      var params = new URLSearchParams({ gateKey: lane.gateKey, dtlLaneNo: lane.laneNo, command: command });
       if (password) params.append('reauthPassword', password);
       if (confirmFire) params.append('confirmFire', 'true');
       var headers = { 'Content-Type': 'application/x-www-form-urlencoded' };

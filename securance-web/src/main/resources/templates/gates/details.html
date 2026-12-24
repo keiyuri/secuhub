@@ -70,7 +70,7 @@
               </tr>
               <tr th:each="dtl : ${details}">
                 <td th:text="${dtl.dtlLaneNo}">0</td>
-                <td th:text="${dtl.dtlIp}">IP</td>
+                <td th:text="${@ipDisplay.mask(dtl.dtlIp)}">IP</td>
                 <td th:text="${gateTypeNames.get(dtl.dtlType)} ?: ${dtl.dtlType}">1</td>
                 <td th:text="${dtl.dtlName}">이름</td>
                 <td th:text="${dtl.useYn} ? '사용' : '미사용'">사용</td>
@@ -126,6 +126,7 @@
               <label class="form-label">IP</label>
               <input type="text" class="form-control" th:field="*{dtlIp}"
                      th:classappend="${#fields.hasErrors('dtlIp')} ? 'is-invalid'"/>
+              <div class="form-text" th:if="${editingId != null}">앞자리는 가려서 보여 줍니다. 그대로 저장하면 IP는 바뀌지 않고, 바꾸려면 전체 주소를 입력하세요.</div>
               <div class="invalid-feedback" th:if="${#fields.hasErrors('dtlIp')}" th:errors="*{dtlIp}"></div>
             </div>
             <div class="mb-3">

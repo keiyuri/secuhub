@@ -5,6 +5,7 @@ import kr.co.securance.secuhub.web.gate.CameraRow
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import kr.co.securance.secuhub.web.security.AccessScope
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import kr.co.securance.secuhub.web.common.GateKey
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.not
@@ -78,7 +79,8 @@ class CameraViewRenderingTest {
                         containsString("data-stream-url=\"/cameras/group/10/stream\""),
                         containsString("data-keepalive-url=\"/cameras/keepalive\""),
                         containsString("data-keepalive-idle-minutes=\"0\""),
-                        containsString("data-dtl-ip=\"10.1.0.1\""),
+                        containsString("data-gate-key=\"${GateKey.of("10.1.0.1")}\""),
+                        not(containsString("10.1.0.1")),
                         containsString("data-reverse=\"true\""),
                         containsString("전체 (2대)"),
                         containsString("/js/camera-view.js"),

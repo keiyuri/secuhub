@@ -54,7 +54,7 @@
               <td><input type="checkbox" class="reset-row" name="dtlIds" th:value="${row.dtlId}"
                          th:checked="${checkedDtlIds != null and #lists.contains(checkedDtlIds, row.dtlId)}"/></td>
               <td th:text="${row.dtlLaneNo}">0</td>
-              <td th:text="${row.dtlIp}">IP</td>
+              <td th:text="${@ipDisplay.mask(row.dtlIp)}">IP</td>
               <td th:text="${row.dtlName}">이름</td>
               <td>
                 <span th:if="${row.online}" class="badge text-bg-success">온라인</span>

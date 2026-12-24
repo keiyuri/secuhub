@@ -69,22 +69,13 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  // 트리뷰 표시 전용 IP 마스킹(securance-common IpMaskingUtil.leftMask(hide=1)과 동일한 규칙) —
-  // 대역(앞 옥텟)을 가려 화면 노출을 줄이되, 장비 식별에 쓰는 뒤 옥텟은 남긴다. 제어 요청은
-  // data-dtl-ip 속성의 원본 IP를 그대로 쓰므로(postGateControl 등) 마스킹은 표시에만 영향을 준다.
-  var IP_MASK_REGEX = /^\d{1,3}\.((?:\d{1,3}\.){2}\d{1,3})$/;
-  function maskIp(ip) {
-    if (!ip) return ip;
-    return String(ip).replace(IP_MASK_REGEX, '*.$1');
-  }
-
   function statusIcon(online) {
     return '<i class="bi bi-circle-fill gt-status ' + (online ? 'text-success' : 'text-danger') + '"' +
       ' title="' + (online ? '온라인' : '오프라인') + '"></i>';
   }
 
   function renderDetail(loc, grp, d) {
-    var label = d.dtlName ? escapeHtml(d.dtlName) : escapeHtml(maskIp(d.dtlIp));
+    var label = d.dtlName ? escapeHtml(d.dtlName) : escapeHtml(d.dtlIp);
     // data-gate-type: 우클릭 메뉴가 "역방향 개방" 항목의 표시 여부를 판단하는 데 쓴다(Flap=2에서만
     // 표시 — SR_Speed_Client ContextMenu_Init의 iGateType==2 분기와 동일).
     //
@@ -97,14 +88,16 @@
     // (아래 applySelectionHighlight 참고 — <details> open/close를 expandState로 기억하는 것과
     // 같은 이유).
     //
-    // data-dtl-ip는 제어 요청에 쓰이는 원본 IP이므로 마스킹하지 않는다 — 화면에 보이는 텍스트만 가린다.
+    // dtlIp는 서버가 이미 가린 표시용 값이다. 제어 요청은 data-gate-key로 대상을 가리킨다.
     return '<li class="gt-dtl" data-node-key="dtl-' + d.dtlId + '" data-dtl-id="' + d.dtlId +
       '" data-dtl-ip="' + escapeHtml(d.dtlIp) +
+      '" data-gate-key="' + escapeHtml(d.gateKey) +
+      '" data-dtl-name="' + escapeHtml(d.dtlName) +
       '" data-dtl-lane="' + d.dtlLaneNo + '" data-online="' + d.online +
       '" data-gate-type="' + d.dtlType + '">' +
       statusIcon(d.online) +
       ' <span class="gt-dtl-label">' + label + '</span>' +
-      ' <span class="text-muted small">(' + escapeHtml(maskIp(d.dtlIp)) + ' / 레인 ' + d.dtlLaneNo + ')</span>' +
+      ' <span class="text-muted small">(' + escapeHtml(d.dtlIp) + ' / 레인 ' + d.dtlLaneNo + ')</span>' +
       '</li>';
   }
 
@@ -186,9 +179,9 @@
 
   // 리셋(/api/gate-control/reset)과 일반 운영 명령(/api/gate-control/command, 개방/폐쇄/복구/FREE/
   // 역방향 개방)은 둘 다 GateControlReauthInterceptor가 같은 방식으로 재인증을 요구하므로
-  // (dtlIp/dtlLaneNo/command + 선택적 reauthPassword) 요청 조립·응답 파싱 로직을 공유한다.
-  function postGateControl(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire, confirmMode) {
-    var payload = { dtlIp: dtlIp, dtlLaneNo: dtlLaneNo, command: command };
+  // (gateKey/dtlLaneNo/command + 선택적 reauthPassword) 요청 조립·응답 파싱 로직을 공유한다.
+  function postGateControl(path, gateKey, dtlLaneNo, command, reauthPassword, confirmFire, confirmMode) {
+    var payload = { gateKey: gateKey, dtlLaneNo: dtlLaneNo, command: command };
     if (reauthPassword) payload.reauthPassword = reauthPassword;
     if (confirmFire) payload.confirmFire = 'true';
     if (confirmMode) payload.confirmMode = 'true';
@@ -228,16 +221,21 @@
     resultToastTimer = setTimeout(function () { el.style.display = 'none'; }, 4000);
   }
 
+  // 앞자리를 가리면 IP·레인이 같아 보이는 장비가 있어, 명령을 보낼 대상은 이름과 함께 보여 준다.
+  function targetLabelOf(t) {
+    return (t.dtlName ? t.dtlName + ' · ' : '') + t.dtlIp + ' / 레인 ' + t.dtlLaneNo;
+  }
+
   // 명령 전송 Promise에 결과 표시를 일괄로 연결한다 — 성공(2xx)/실패(4xx·5xx) 모두 r.ok/r.body를
   // 검사해 표시하고, 네트워크·JSON 파싱 실패(catch)도 동일하게 사용자에게 노출한다.
-  function reportCommandResult(promise, dtlIp, dtlLaneNo) {
+  function reportCommandResult(promise, label) {
     return promise
       .then(function (r) {
         var described = describeResult(r);
-        showResultToast(dtlIp + ' / 레인 ' + dtlLaneNo, described.ok, described.text);
+        showResultToast(label, described.ok, described.text);
       })
       .catch(function (err) {
-        showResultToast(dtlIp + ' / 레인 ' + dtlLaneNo, false, '요청 실패: ' + err);
+        showResultToast(label, false, '요청 실패: ' + err);
       });
   }
 
@@ -251,11 +249,11 @@
   // 오류로 reject) 같은 IP의 다음 요청까지 막히면 안 되므로, 체인 연결에는 항상 resolve하는
   // sendFn 결과의 사본을 쓰고, 호출부에는 원래의(성공/실패가 살아있는) Promise를 그대로 돌려준다.
   function sendBulkSequentialByIp(targets, sendFn) {
-    var chains = {}; // dtlIp -> 그 IP의 마지막 요청이 완료(성공/실패 무관)됐음을 나타내는 Promise
+    var chains = {}; // gateKey(물리 장비마다 하나) -> 그 IP의 마지막 요청이 완료(성공/실패 무관)됐음을 나타내는 Promise
     return targets.map(function (t) {
-      var wait = chains[t.dtlIp] || Promise.resolve();
-      var result = wait.then(function () { return sendFn(t.dtlIp, t.dtlLaneNo); });
-      chains[t.dtlIp] = result.then(function () {}, function () {});
+      var wait = chains[t.gateKey] || Promise.resolve();
+      var result = wait.then(function () { return sendFn(t.gateKey, t.dtlLaneNo); });
+      chains[t.gateKey] = result.then(function () {}, function () {});
       return result;
     });
   }
@@ -279,7 +277,7 @@
       var text = okCount + '/' + results.length + '대 성공';
       if (okCount < results.length) {
         var failedLabels = results
-          .map(function (r, i) { return (!r.ok && targets[i]) ? (targets[i].dtlIp + '/레인' + targets[i].dtlLaneNo) : null; })
+          .map(function (r, i) { return (!r.ok && targets[i]) ? targetLabelOf(targets[i]) : null; })
           .filter(Boolean);
         var shown = failedLabels.slice(0, FAILED_LABEL_LIMIT).join(', ');
         if (failedLabels.length > FAILED_LABEL_LIMIT) shown += ' 외 ' + (failedLabels.length - FAILED_LABEL_LIMIT) + '건';
@@ -312,8 +310,8 @@
       if (blocked.length === 0) return promises;
       var message = results[blocked[0]].body.message + '\n대상 ' + blocked.length + '대에도 명령을 보내시겠습니까?';
       if (!window.confirm(message)) return promises;
-      var resent = sendBulkSequentialByIp(blocked.map(function (i) { return targets[i]; }), function (dtlIp, dtlLaneNo) {
-        return postGateControl('/api/gate-control/command', dtlIp, dtlLaneNo, command, password, true);
+      var resent = sendBulkSequentialByIp(blocked.map(function (i) { return targets[i]; }), function (gateKey, dtlLaneNo) {
+        return postGateControl('/api/gate-control/command', gateKey, dtlLaneNo, command, password, true);
       });
       var merged = promises.slice();
       blocked.forEach(function (index, n) { merged[index] = resent[n]; });
@@ -326,19 +324,19 @@
     var password;
     var first = targets[0];
     var rest = targets.slice(1);
-    var firstPromise = postGateControl('/api/gate-control/command', first.dtlIp, first.dtlLaneNo, command);
+    var firstPromise = postGateControl('/api/gate-control/command', first.gateKey, first.dtlLaneNo, command);
     return firstPromise.then(function (r) {
       if (r.body && r.body.reauthRequired) {
         password = window.prompt('게이트 제어 재인증 — 비밀번호를 입력하세요.');
         if (!password) return null;
         // 첫 대상도 아직 실행되지 않았으므로 targets 전체를 비밀번호와 함께 다시 보낸다.
-        return sendBulkSequentialByIp(targets, function (dtlIp, dtlLaneNo) {
-          return postGateControl('/api/gate-control/command', dtlIp, dtlLaneNo, command, password);
+        return sendBulkSequentialByIp(targets, function (gateKey, dtlLaneNo) {
+          return postGateControl('/api/gate-control/command', gateKey, dtlLaneNo, command, password);
         });
       }
       // 재인증 불필요 — 첫 대상은 이미 전송·응답까지 끝났으니 그 결과를 그대로 쓰고 나머지만 보낸다.
-      var restPromises = sendBulkSequentialByIp(rest, function (dtlIp, dtlLaneNo) {
-        return postGateControl('/api/gate-control/command', dtlIp, dtlLaneNo, command);
+      var restPromises = sendBulkSequentialByIp(rest, function (gateKey, dtlLaneNo) {
+        return postGateControl('/api/gate-control/command', gateKey, dtlLaneNo, command);
       });
       return [Promise.resolve(r)].concat(restPromises);
     }, function () {
@@ -353,8 +351,8 @@
       // 처리되어 운영자가 식별할 수 있다(집단 프롬프트를 다시 띄우지는 않는다 — "프롬프트 1회"
       // 원칙 유지). 첫 대상의 원래 reject는 감추지 않고 결과 배열에 그대로 보존해, 실제 적용
       // 여부가 불명확한 상태로 reportBulkCommandResult가 "요청 실패"로 명시하게 한다.
-      var restPromises = sendBulkSequentialByIp(rest, function (dtlIp, dtlLaneNo) {
-        return postGateControl('/api/gate-control/command', dtlIp, dtlLaneNo, command);
+      var restPromises = sendBulkSequentialByIp(rest, function (gateKey, dtlLaneNo) {
+        return postGateControl('/api/gate-control/command', gateKey, dtlLaneNo, command);
       });
       return [firstPromise].concat(restPromises);
     }).then(function (promises) {
@@ -373,37 +371,37 @@
   // sendResetCommand와 동일한 패턴(재인증 필요 시 비밀번호 프롬프트로 단 한 번만 자동 재시도)으로
   // 구현한다. 두 엔드포인트(command/reset)는 경로만 다르고 재시도 로직이 완전히 같으므로,
   // postGateControl과 같은 이유로 공유 헬퍼(sendWithReauth)로 뽑아 중복을 없앤다.
-  function sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire, confirmMode) {
-    return postGateControl(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire, confirmMode)
+  function sendWithReauth(path, gateKey, dtlLaneNo, command, reauthPassword, confirmFire, confirmMode) {
+    return postGateControl(path, gateKey, dtlLaneNo, command, reauthPassword, confirmFire, confirmMode)
       .then(function (r) {
         if (r.body && r.body.reauthRequired && !reauthPassword) {
           var password = window.prompt('게이트 제어 재인증 — 비밀번호를 입력하세요.');
           if (!password) return { ok: false, status: r.status, body: { message: '재인증이 취소되어 전송하지 않았습니다.' } };
-          return sendWithReauth(path, dtlIp, dtlLaneNo, command, password, confirmFire, confirmMode);
+          return sendWithReauth(path, gateKey, dtlLaneNo, command, password, confirmFire, confirmMode);
         }
         if (r.body && r.body.fireConfirmRequired && !confirmFire) {
           if (!window.confirm(r.body.message + '\n그래도 명령을 보내시겠습니까?')) {
             return { ok: false, status: r.status, body: { message: '화재 확인이 취소되어 전송하지 않았습니다.' } };
           }
-          return sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword, true, confirmMode);
+          return sendWithReauth(path, gateKey, dtlLaneNo, command, reauthPassword, true, confirmMode);
         }
         // 마지막 모드를 믿기 어려운 레인의 리셋은 닫아 둔 게이트를 카드 통행으로 바꿀 수 있어 확인받는다.
         if (r.body && r.body.modeConfirmRequired && !confirmMode) {
           if (!window.confirm(r.body.message + '\n\n그래도 리셋 명령을 보내시겠습니까?')) {
             return { ok: false, status: r.status, body: { message: '모드 확인이 취소되어 전송하지 않았습니다.' } };
           }
-          return sendWithReauth(path, dtlIp, dtlLaneNo, command, reauthPassword, confirmFire, true);
+          return sendWithReauth(path, gateKey, dtlLaneNo, command, reauthPassword, confirmFire, true);
         }
         return r;
       });
   }
 
-  function sendCommandWithReauth(dtlIp, dtlLaneNo, command, reauthPassword) {
-    return sendWithReauth('/api/gate-control/command', dtlIp, dtlLaneNo, command, reauthPassword);
+  function sendCommandWithReauth(gateKey, dtlLaneNo, command, reauthPassword) {
+    return sendWithReauth('/api/gate-control/command', gateKey, dtlLaneNo, command, reauthPassword);
   }
 
-  function sendResetWithReauth(dtlIp, dtlLaneNo, command, reauthPassword) {
-    return sendWithReauth('/api/gate-control/reset', dtlIp, dtlLaneNo, command, reauthPassword);
+  function sendResetWithReauth(gateKey, dtlLaneNo, command, reauthPassword) {
+    return sendWithReauth('/api/gate-control/reset', gateKey, dtlLaneNo, command, reauthPassword);
   }
 
   function setupContextMenu(container) {
@@ -436,10 +434,12 @@
           type: nodeType,
           dtlId: node.getAttribute('data-dtl-id'),
           dtlIp: node.getAttribute('data-dtl-ip'),
+          gateKey: node.getAttribute('data-gate-key'),
+          dtlName: node.getAttribute('data-dtl-name'),
           dtlLaneNo: node.getAttribute('data-dtl-lane'),
           gateType: node.getAttribute('data-gate-type'),
         };
-        if (header) header.textContent = target.dtlIp + ' / 레인 ' + target.dtlLaneNo;
+        if (header) header.textContent = targetLabelOf(target);
       } else if (node.classList.contains('gt-grp')) {
         nodeType = 'grp';
         target = {
@@ -453,6 +453,8 @@
           dtlList: Array.prototype.map.call(node.querySelectorAll('.gt-dtl'), function (el) {
             return {
               dtlIp: el.getAttribute('data-dtl-ip'),
+              gateKey: el.getAttribute('data-gate-key'),
+              dtlName: el.getAttribute('data-dtl-name'),
               dtlLaneNo: el.getAttribute('data-dtl-lane'),
               gateType: el.getAttribute('data-gate-type'),
             };
@@ -468,6 +470,8 @@
           dtlList: Array.prototype.map.call(node.querySelectorAll('.gt-dtl'), function (el) {
             return {
               dtlIp: el.getAttribute('data-dtl-ip'),
+              gateKey: el.getAttribute('data-gate-key'),
+              dtlName: el.getAttribute('data-dtl-name'),
               dtlLaneNo: el.getAttribute('data-dtl-lane'),
               gateType: el.getAttribute('data-gate-type'),
             };
@@ -657,10 +661,10 @@
         // 리셋은 여전히 DTL 전용이라 selected는 항상 단일 게이트다(메뉴 필터가 이미 보장).
         // 리셋은 장비가 실제로 움직인다 — 위 운영 명령과 같이 확인 후에만 보낸다.
         var resetMessage = action === 'reset-motor' ? '모터 리셋을 보냅니다. 게이트가 움직일 수 있습니다.' : '시스템 리셋을 보냅니다.';
-        if (!window.confirm(selected.dtlIp + ' / 레인 ' + selected.dtlLaneNo + '\n\n' + resetMessage + '\n\n계속하시겠습니까?')) return;
+        if (!window.confirm(targetLabelOf(selected) + '\n\n' + resetMessage + '\n\n계속하시겠습니까?')) return;
         reportCommandResult(
-          sendResetWithReauth(selected.dtlIp, selected.dtlLaneNo, RESET_COMMANDS[action]),
-          selected.dtlIp, selected.dtlLaneNo,
+          sendResetWithReauth(selected.gateKey, selected.dtlLaneNo, RESET_COMMANDS[action]),
+          targetLabelOf(selected),
         );
         return;
       }
@@ -681,7 +685,7 @@
         }
 
         var targetLabel = !isBulk
-          ? (selected.dtlIp + ' / 레인 ' + selected.dtlLaneNo)
+          ? targetLabelOf(selected)
           : (selected.type === 'loc' ? '위치 "' + selected.locName + '"' : '그룹 "' + selected.grpName + '"')
             + ' 하위 게이트 ' + bulkTargets.length + '대';
 
@@ -692,8 +696,8 @@
 
         if (!isBulk) {
           reportCommandResult(
-            sendCommandWithReauth(selected.dtlIp, selected.dtlLaneNo, OPERATION_COMMANDS[action]),
-            selected.dtlIp, selected.dtlLaneNo,
+            sendCommandWithReauth(selected.gateKey, selected.dtlLaneNo, OPERATION_COMMANDS[action]),
+            targetLabelOf(selected),
           );
         } else {
           // [Codex 적대적 리뷰 수정: high] 재인증은 대상 전체에 대해 딱 한 번만 확인한다
@@ -821,7 +825,6 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       escapeHtml: escapeHtml,
-      maskIp: maskIp,
       renderDetail: renderDetail,
       renderGroup: renderGroup,
       renderLocation: renderLocation,

@@ -175,9 +175,9 @@ server:
   servlet:
     session:
       # 세션 쿠키 보안 속성(적대적 리뷰 지적) — 전부 미설정이었다. `secure`는 여기서 강제하지 않는다:
-      # 이 프로젝트는 현재 TLS 종료 지점(리버스 프록시 등) 없이 평문 HTTP로 배포되므로(README에
-      # HTTPS 안내 없음), secure=true를 강제하면 브라우저가 쿠키를 아예 보내지 않아 로그인 자체가
-      # 깨진다 — TLS를 앞단에 두게 되면 `server.servlet.session.cookie.secure=true`를 반드시 켤 것.
+      # 기본값은 평문 HTTP라, secure=true를 강제하면 브라우저가 쿠키를 아예 보내지 않아 로그인 자체가
+      # 깨진다 — HTTPS로 여는 서버에서는 `server.servlet.session.cookie.secure=true`를 반드시 켤 것
+      # (리눅스 서버는 deploy/linux/application.yml.example에서 켠다).
       timeout: 30m
       cookie:
         http-only: true

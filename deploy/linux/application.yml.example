@@ -1,6 +1,15 @@
 # /etc/securehub/application.yml — 이 서버에서만 다른 값. 비밀값은 securehub.env에 둔다.
 server:
   port: 28045
+  # 인증서와 키를 이 위치에 두면 28045가 HTTPS로만 열린다. 바꾼 뒤에는 서비스를 다시 시작한다.
+  ssl:
+    certificate: file:/etc/securehub/tls/server.crt
+    certificate-private-key: file:/etc/securehub/tls/server.key
+  servlet:
+    session:
+      cookie:
+        # 로그인 쿠키를 HTTPS로만 보낸다. HTTP로 되돌릴 때는 ssl과 함께 지워야 로그인된다.
+        secure: true
 
 securance:
   server:

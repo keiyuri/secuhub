@@ -184,6 +184,9 @@ class SecurityConfig {
             // 클릭재킹 방어는 유지하면서 동일 출처 iframe만 허용하도록 SAMEORIGIN으로 좁힌다.
             headers {
                 frameOptions { sameOrigin = true }
+                // HSTS는 포트를 가리지 않고 호스트 전체에 1년간 적용된다. 같은 서버에 HTTP로만 여는
+                // 다른 화면이 있어, 켜면 그 화면이 브라우저에서 막힌다.
+                httpStrictTransportSecurity { disable() }
             }
             sessionManagement {
                 sessionCreationPolicy = SessionCreationPolicy.IF_REQUIRED

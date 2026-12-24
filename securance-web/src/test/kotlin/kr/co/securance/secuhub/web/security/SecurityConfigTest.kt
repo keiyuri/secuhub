@@ -86,6 +86,15 @@ class SecurityConfigTest {
     }
 
     @Test
+    fun `HTTPS 응답에도 HSTS 헤더를 보내지 않는다`() {
+        // HSTS는 포트를 가리지 않아, 켜면 같은 호스트의 다른 HTTP 화면까지 브라우저에서 막힌다.
+        mockMvc.get("/login") { secure = true }.andExpect {
+            status { isOk() }
+            header { doesNotExist("Strict-Transport-Security") }
+        }
+    }
+
+    @Test
     fun `정적 리소스 경로는 인증 없이 접근할 수 있다`() {
         mockMvc.get("/vendor/probe").andExpect { status { isOk() } }
         mockMvc.get("/js/probe").andExpect { status { isOk() } }

@@ -15,6 +15,7 @@ import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.protocol.FastGateMotorCodec
 import kr.co.securance.secuhub.protocol.GateControlCommandBuilder
 import kr.co.securance.secuhub.protocol.SpeedGateControlCommand
+import kr.co.securance.secuhub.server.control.GateLastModeLookup
 import kr.co.securance.secuhub.server.control.SND_SERVER_CD
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import org.springframework.security.core.context.SecurityContextHolder
@@ -51,6 +52,7 @@ class GateControlService(
     private val detailRepository: GateDetailRepository,
     private val dataSendRepository: DataSendRepository,
     private val scopeProvider: AccessScopeProvider,
+    private val lastModeLookup: GateLastModeLookup,
 ) {
     @Transactional(readOnly = true)
     fun findDetailOrNull(dtlId: Long): GateDetail? =
@@ -73,11 +75,17 @@ class GateControlService(
      * 항상 null을 반환했고, 그 결과 이 화면(#3 GateReset)으로 리셋해도 장비 ACK 후 자동 장애
      * 해제가 전혀 동작하지 않았다(2026-08-12 B7 수정 — 물리 전송 자체는 `sndRaw`만 쓰므로
      * 영향받지 않았지만, 자동 해제 기능만 조용히 죽어 있었다).
+     *
+     * 닫아 둔 게이트가 리셋으로 열리지 않도록 마지막 보고 모드를 함께 싣는다([GateLastModeLookup]).
      */
     @Transactional
     fun sendReset(dtlId: Long, requestedBy: String): Boolean {
         val detail = findDetailOrNull(dtlId) ?: return false
-        val packet = GateControlCommandBuilder.buildModeChangeCommand(detail.dtlLaneNo, "AC")
+        val packet = GateControlCommandBuilder.buildModeChangeCommand(
+            detail.dtlLaneNo,
+            "AC",
+            lastMode = lastModeLookup.find(detail.dtlIp, detail.dtlLaneNo),
+        )
         // sndDataTp="RESET_GATE"는 QueuedGateControlService.legacyDataTypeOf(GateFaultCategory.ALL)와
         // 동일한 값이다 — 같은 "시스템 전체 리셋" 동작이므로 두 진입 경로의 이력 표기를 맞춘다.
         enqueue(detail, packet, SpeedGateControlCommand.RESET_SYSTEM.legacyCode, requestedBy, dataTp = "RESET_GATE")
@@ -140,6 +148,10 @@ class GateControlService(
                 sndDate = LocalDateTime.now().format(SND_DATE_FORMAT),
                 dtlIp = detail.dtlIp,
                 dtlLaneNo = detail.dtlLaneNo,
+                dtlType = detail.dtlType,
+                dtlId = detail.dtlId ?: 0,
+                locId = detail.location.locId ?: 0,
+                grpId = detail.group.grpId ?: 0,
                 sndUser = requestedBy,
                 // 컬럼 누락 수정(2026-09-08, 운영 DB 실측) — reg_user/snd_server_cd 참고는 DataSend.kt 필드 KDoc.
                 regUser = requestedBy,

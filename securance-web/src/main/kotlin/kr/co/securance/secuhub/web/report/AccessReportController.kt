@@ -43,7 +43,7 @@ class AccessReportService(
         val to = "${toDate.format(DAY)}2359"
         val rows = oprStatusRepository.findByLocIdAndGrpIdAndIdOprDateBetween(
             locId, grpId, from, to,
-            PageRequest.of(page, PAGE_SIZE, Sort.by(Sort.Direction.DESC, "id.oprDate", "id.oprSeq")),
+            PageRequest.of(page, PAGE_SIZE, SORT),
         )
         val totals = oprStatusRepository.sumAccessTotals(locId, grpId, from, to)
         return AccessReportResult(
@@ -65,7 +65,7 @@ class AccessReportService(
         scopeProvider.require(locId, grpId)
         return oprStatusRepository.findByLocIdAndGrpIdAndIdOprDateBetween(
             locId, grpId, "${fromDate.format(DAY)}0000", "${toDate.format(DAY)}2359",
-            PageRequest.of(0, MAX_EXPORT_ROWS, Sort.by(Sort.Direction.DESC, "id.oprDate", "id.oprSeq")),
+            PageRequest.of(0, MAX_EXPORT_ROWS, SORT),
         )
     }
 
@@ -73,6 +73,11 @@ class AccessReportService(
         const val PAGE_SIZE = 30
         const val MAX_EXPORT_ROWS = 10_000
         private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd")
+
+        // opr_seq는 항상 1이라 같은 분의 여러 레인은 순서가 정해지지 않는다. 기본 키 나머지(IP·레인)까지
+        // 정렬해야 페이지를 넘길 때 행이 겹치거나 빠지지 않는다.
+        private val SORT: Sort = Sort.by(Sort.Direction.DESC, "id.oprDate", "id.oprSeq")
+            .and(Sort.by(Sort.Direction.ASC, "id.dtlIp", "id.dtlLaneNo"))
     }
 }
 

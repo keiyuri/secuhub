@@ -109,7 +109,7 @@ class GateConnectionState(
      * 참고). 유일하게 신뢰할 수 있는 단서는 "이 소켓은 TCP라 순서가 보장되고, 장비는 받은 순서대로
      * 처리·응답한다"는 가정뿐이다 — 이 큐가 그 가정을 코드로 표현한다.
      *
-     * 물리 전송 성공 시점([kr.co.securance.secuhub.server.connection.GateConnectionRegistryImpl.sendToLane])에
+     * 소켓에 쓰기 직전([kr.co.securance.secuhub.server.connection.GateConnectionRegistryImpl.sendToLane])에
      * [recordSentLane]으로 채우고, ACK 수신 시점([kr.co.securance.secuhub.server.tcp.DefaultGatePacketHandler])에
      * [pollSentLane]으로 하나씩 꺼내 상관시킨다. 이전에는 ACK의 대상 레인을 항상 [primaryLaneInfo]
      * (사실상 "대표 레인 고정")로 귀속시켜, 다중 레인 소켓에서 레인 2로 보낸 명령의 ACK가 레인 1의
@@ -121,7 +121,7 @@ class GateConnectionState(
 
     private data class SentCommand(val laneNo: Int, val objectCode: Byte, val sentAtNanos: Long)
 
-    /** 물리 전송 성공 직후 호출 — 큐가 무한히 자라지 않도록 상한을 둔다. */
+    /** 소켓에 쓰기 직전에 호출 — 큐가 무한히 자라지 않도록 상한을 둔다. */
     @Synchronized
     fun recordSentLane(
         dtlLaneNo: Int,

@@ -51,7 +51,8 @@ class DefaultGatePacketHandlerAckTest {
         val sentPackets = mutableListOf<ByteArray>()
         val onlineLanes = mutableListOf<Int>()
 
-        override fun sendRaw(state: GateConnectionState, packet: ByteArray): Boolean {
+        override fun sendRaw(state: GateConnectionState, packet: ByteArray, beforeWrite: () -> Unit): Boolean {
+            beforeWrite()
             sentPackets += packet
             return true
         }

@@ -8,6 +8,7 @@ import kr.co.securance.secuhub.domain.repository.DataSendRepository
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.GateLaneInfo
 import kr.co.securance.secuhub.domain.repository.NetStateRepository
+import kr.co.securance.secuhub.domain.repository.OprStatusRepository
 import kr.co.securance.secuhub.protocol.GateProtocolCodecRegistry
 import kr.co.securance.secuhub.protocol.SpeedFlapGateProtocolCodec
 import kr.co.securance.secuhub.protocol.SpeedGateControlCommand
@@ -67,6 +68,8 @@ class QueuedControlAndResolutionTest {
         return registry
     }
 
+    private fun lastModeLookup() = GateLastModeLookup(registryWith(null), mock(OprStatusRepository::class.java))
+
     @Suppress("UNCHECKED_CAST")
     private fun <T> anyNonNull(): T {
         org.mockito.Mockito.any<T>()
@@ -78,7 +81,7 @@ class QueuedControlAndResolutionTest {
     @Test
     fun `QUEUED 모드는 전송하지 않고 tb_data_snd에 대기 상태로 적재한다`() {
         val repository = mock(DataSendRepository::class.java)
-        val service = QueuedGateControlService(registryWith("192.168.0.10"), repository, codecRegistry)
+        val service = QueuedGateControlService(registryWith("192.168.0.10"), repository, codecRegistry, lastModeLookup(), mock(GateDetailRepository::class.java))
 
         val result = service.send(
             GateControlRequest("192.168.0.10", 1, SpeedGateControlCommand.OPEN, requestedBy = "operator1"),
@@ -113,7 +116,7 @@ class QueuedControlAndResolutionTest {
     fun `장비가 접속되어 있지 않아도 명령을 접수한다`() {
         // 재접속 후 이어서 전송되는 것이 QUEUED 모드의 존재 이유다.
         val repository = mock(DataSendRepository::class.java)
-        val service = QueuedGateControlService(registryWith(null), repository, codecRegistry)
+        val service = QueuedGateControlService(registryWith(null), repository, codecRegistry, lastModeLookup(), mock(GateDetailRepository::class.java))
 
         val result = service.send(GateControlRequest("192.168.0.99", 1, SpeedGateControlCommand.CLOSE))
 
@@ -122,9 +125,29 @@ class QueuedControlAndResolutionTest {
     }
 
     @Test
+    fun `접속하지 않은 장비의 명령에도 등록된 유형과 위치를 저장한다`() {
+        val repository = mock(DataSendRepository::class.java)
+        val details = mock(GateDetailRepository::class.java)
+        org.mockito.Mockito.`when`(details.findLaneInfoByDtlIp("192.168.0.99")).thenReturn(
+            listOf(
+                GateLaneInfo(locId = 7, grpId = 3, dtlId = 41, dtlLaneNo = 1, dtlType = 1, analysisYn = true),
+                GateLaneInfo(locId = 7, grpId = 5, dtlId = 42, dtlLaneNo = 2, dtlType = 2, analysisYn = true),
+            ),
+        )
+        val service = QueuedGateControlService(registryWith(null), repository, codecRegistry, lastModeLookup(), details)
+
+        service.send(GateControlRequest("192.168.0.99", 2, SpeedGateControlCommand.OPEN))
+
+        val captor = ArgumentCaptor.forClass(DataSend::class.java)
+        verify(repository).save(captor.capture())
+        val row = captor.value
+        assertEquals(listOf<Any?>(2, 42L, 7L, 5L), listOf(row.dtlType, row.dtlId, row.locId, row.grpId))
+    }
+
+    @Test
     fun `보안 등급을 지정하면 패킷 본문에 인코딩된다`() {
         val repository = mock(DataSendRepository::class.java)
-        val service = QueuedGateControlService(registryWith("192.168.0.10"), repository, codecRegistry)
+        val service = QueuedGateControlService(registryWith("192.168.0.10"), repository, codecRegistry, lastModeLookup(), mock(GateDetailRepository::class.java))
 
         service.send(
             GateControlRequest(
@@ -152,7 +175,7 @@ class QueuedControlAndResolutionTest {
     @Test
     fun `리셋 명령은 레거시 snd_data_tp 문자열을 함께 남긴다`() {
         val repository = mock(DataSendRepository::class.java)
-        val service = QueuedGateControlService(registryWith("192.168.0.10"), repository, codecRegistry)
+        val service = QueuedGateControlService(registryWith("192.168.0.10"), repository, codecRegistry, lastModeLookup(), mock(GateDetailRepository::class.java))
 
         service.send(GateControlRequest("192.168.0.10", 1, SpeedGateControlCommand.RESET_MOTOR))
 

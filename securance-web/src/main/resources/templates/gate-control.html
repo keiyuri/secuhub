@@ -149,6 +149,12 @@
             postGateCommand(kind, headers, params);
             return;
           }
+          // 마지막 모드를 믿기 어려운 레인의 리셋도 확인해야만 보낸다.
+          if (body.modeConfirmRequired && window.confirm(body.message + '\n\n그래도 리셋 명령을 보내시겠습니까?')) {
+            params.set('confirmMode', 'true');
+            postGateCommand(kind, headers, params);
+            return;
+          }
           // 202(QUEUED)는 접수 성공이므로 ok=true다. 4xx/5xx만 경고로 표시한다.
           showResult(ok ? 'success' : 'danger',
             '[' + status + '] ' + (body.message || '') + ' (결과: ' + (body.result || '-') + ')');

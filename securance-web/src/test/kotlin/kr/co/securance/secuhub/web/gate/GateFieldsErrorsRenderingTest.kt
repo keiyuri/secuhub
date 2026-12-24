@@ -6,15 +6,18 @@ import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import org.hamcrest.Matchers.containsString
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.context.annotation.Import
 import org.springframework.security.test.context.support.WithMockUser
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
+import org.springframework.test.web.servlet.post
 
 // 같은 패키지의 GateControlApiControllerTest가 이미 @SpringBootConfiguration 최소 설정
 // (TestGateControlWebApp)을 두고 있다 — @WebMvcTest는 패키지 기준으로 위로 올라가며 찾으므로
@@ -104,6 +107,38 @@ class GateFieldsErrorsRenderingTest {
             with(csrf())
         }.andExpect {
             status { isOk() }
+        }
+    }
+
+    @Test
+    @WithMockUser
+    fun `이미 등록된 IP와 레인을 등록하거나 그렇게 수정하면 500 대신 입력 화면에 이유를 보여 준다`() {
+        `when`(menuProvider.menu()).thenReturn(emptyList())
+        `when`(locationService.findAllActive()).thenReturn(emptyList())
+        `when`(groupService.findAllActiveByLocation(null)).thenReturn(emptyList())
+        `when`(gateTypeCodeService.gateTypes()).thenReturn(emptyList())
+        `when`(gateTypeCodeService.gateTypeNames()).thenReturn(emptyMap())
+        `when`(detailService.findAllForManagement(1L, false)).thenReturn(emptyList())
+        val form = GateDetailForm(
+            grpId = 1L, dtlIp = "10.0.0.1", dtlLaneNo = 1, dtlType = 1, dtlName = "레인", useYn = true, analysisYn = true,
+        )
+        doThrow(DataIntegrityViolationException("duplicate")).`when`(detailService).create(form)
+        doThrow(DataIntegrityViolationException("duplicate")).`when`(detailService).update(7L, form)
+
+        for (url in listOf("/gates/details", "/gates/details/7")) {
+            mockMvc.post(url) {
+                param("grpId", "1")
+                param("dtlIp", "10.0.0.1")
+                param("dtlLaneNo", "1")
+                param("dtlType", "1")
+                param("dtlName", "레인")
+                param("useYn", "true")
+                param("analysisYn", "true")
+                with(csrf())
+            }.andExpect {
+                status { isOk() }
+                content { string(containsString("이미 등록되어 있습니다")) }
+            }
         }
     }
 

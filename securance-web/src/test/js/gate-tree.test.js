@@ -253,6 +253,24 @@ describe('sendCommandWithReauth/sendResetWithReauth', () => {
     expect(result).toEqual({ ok: true, status: 200, body: { message: 'ok' } });
   });
 
+  test.each([[true, 2, true], [false, 1, false]])('리셋의 모드 확인 응답이 %s이면 %i번 보낸다', async (answer, count, ok) => {
+    const gateTree = loadGateTree();
+    const confirmed = [];
+    gateTree.__setPostGateControl((path, dtlIp, dtlLaneNo, command, password, confirmFire, confirmMode) => {
+      confirmed.push(confirmMode);
+      return Promise.resolve(confirmMode
+        ? { ok: true, status: 202, body: { message: 'ok' } }
+        : { ok: false, status: 409, body: { modeConfirmRequired: true, message: '모드 경고' } });
+    });
+    global.window.confirm = vi.fn(() => answer);
+
+    const result = await gateTree.sendResetWithReauth('10.0.0.1', 1, 'RESET_SYSTEM');
+
+    expect(global.window.confirm).toHaveBeenCalledWith(expect.stringContaining('모드 경고'));
+    expect(confirmed).toHaveLength(count);
+    expect(result.ok).toBe(ok);
+  });
+
   test('재인증이 필요하면 비밀번호를 프롬프트로 받아 한 번만 자동 재시도한다', async () => {
     const gateTree = loadGateTree();
     const calls = [];

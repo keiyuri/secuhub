@@ -296,6 +296,50 @@ class GateConnectionRegistryImplTest {
     }
 
     @Test
+    fun `sendToLane은 소켓에 쓰기 전에 레인을 기록해 바로 도착한 ACK도 그 레인으로 상관된다`() {
+        val registry = newRegistry()
+        val outbound = mock(NettyOutbound::class.java)
+        val laneSeenByAck = mutableListOf<Int?>()
+        lateinit var state: GateConnectionState
+        doAnswer {
+            // 쓰기와 동시에 장비가 응답한 상황 — 이때 기록이 없으면 대표 레인의 ACK로 처리된다.
+            laneSeenByAck += state.pollSentLane()
+            outbound
+        }.`when`(outbound).sendByteArray(anyKt())
+        `when`(outbound.then()).thenReturn(Mono.empty())
+        state = GateConnectionState(
+            dtlIp = "192.168.0.17",
+            gateTypeCode = 1,
+            codec = FakeCodec,
+            connection = mock(Connection::class.java),
+            outbound = outbound,
+            // 제출한 스레드에서 바로 실행해 순서를 고정한다.
+            actor = GateConnectionActor("192.168.0.17", Dispatchers.Unconfined, queueCapacity = 10),
+        )
+        state.replaceLaneNumbers(listOf(1, 2))
+        registry.register(state)
+
+        assertTrue(registry.sendToLane("192.168.0.17", 2, byteArrayOf(0x01)))
+
+        assertEquals(listOf<Int?>(2), laneSeenByAck)
+        assertNull(state.pollSentLane(), "처리한 명령의 기록이 남으면 다음 ACK가 옛 항목에 걸린다")
+    }
+
+    @Test
+    fun `sendToLane은 거부되거나 추적하지 않는 전송을 기록하지 않는다`() {
+        val registry = newRegistry()
+        val state = newState("192.168.0.18")
+        state.replaceLaneNumbers(listOf(1))
+        registry.register(state)
+
+        assertTrue(registry.sendToLane("192.168.0.18", 1, byteArrayOf(0x01), trackForAck = false))
+        state.actor.close()
+        assertFalse(registry.sendToLane("192.168.0.18", 1, byteArrayOf(0x01)))
+
+        assertNull(state.pollSentLane())
+    }
+
+    @Test
     fun `sendToLane은 등록되지 않은 IP면 false를 반환한다`() {
         val registry = newRegistry()
 
@@ -485,6 +529,25 @@ class GateConnectionRegistryImplTest {
         runBlocking { capturedTask!!.onDropOrFinalFailure!!.invoke() }
 
         assertEquals(setOf(1, 2), state.onlineLanesRecorded)
+    }
+
+    @Test
+    fun `연결이 하나일 때 끊기는 순간에 목록을 읽어도 예외가 나지 않는다`() {
+        val registry = newRegistry()
+        val state = newState("192.168.0.62")
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val churn = kotlin.concurrent.thread {
+            repeat(20_000) {
+                registry.register(state)
+                runBlocking { registry.closeConnection("192.168.0.62", updateNetState = false) }
+            }
+            done.set(true)
+        }
+        try {
+            while (!done.get()) registry.allConnections()
+        } finally {
+            churn.join()
+        }
     }
 
     @Test

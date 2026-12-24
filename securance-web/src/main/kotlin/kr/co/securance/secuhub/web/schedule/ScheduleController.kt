@@ -17,6 +17,7 @@ import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.GateTimeZoneRepository
 import kr.co.securance.secuhub.protocol.GateControlCommandBuilder
 import kr.co.securance.secuhub.protocol.TimeZoneCommandBuilder
+import kr.co.securance.secuhub.server.control.GateLastModeLookup
 import kr.co.securance.secuhub.server.control.SND_SERVER_CD
 import kr.co.securance.secuhub.web.gate.GateDetailService
 import kr.co.securance.secuhub.web.gate.GateGroupService
@@ -145,18 +146,33 @@ class TimeZoneService(
     @Transactional
     fun syncAll(requestedBy: String): Int {
         scopeProvider.requireUnrestricted()
-        val list = findAllActive()
-        for (tz in list) {
-            broadcastToAllGates(HexCodec.fromHex(tz.timezoneHexData), requestedBy)
+        // 먼저 전부 만들어, 잘못된 행이 하나라도 있으면 아무것도 보내지 않는다.
+        val definitions = findAllActive().map { it to TimeZoneDefinition.dataOf(it) }
+        for ((tz, data) in definitions) {
+            val stale = !TimeZoneDefinition.matchesSent(tz)
+            // 보낸 곳이 없는데 저장값을 맞추면, 장비에 없는 정의로 예약을 적용하게 된다.
+            check(broadcastToAllGates(data, requestedBy) > 0) { "전송할 게이트가 없습니다." }
+            if (stale) {
+                val id = requireNotNull(tz.timezoneId)
+                // 원본 클라이언트도 같은 행을 고치므로, 읽은 뒤 바뀐 행은 덮어쓰지 않고 전체를 되돌린다.
+                check(timeZoneRepository.updateSentHex(id, HexCodec.toHex(data), tz.timezoneHexData) == 1) {
+                    "타임존 ${id}이(가) 동기화하는 동안 수정되었습니다. 다시 시도하세요."
+                }
+            }
         }
-        return list.size
+        return definitions.size
     }
 
-    private fun broadcastToAllGates(timezoneData: ByteArray, requestedBy: String) {
+    /** 장비에 보낸 정의가 화면에 보이는 값과 달라, 동기화 전에는 적용할 수 없는 타임존 ID. */
+    fun staleIds(timezones: List<GateTimeZone>): List<Long> =
+        timezones.filterNot(TimeZoneDefinition::matchesSent).mapNotNull { it.timezoneId }.sorted()
+
+    /** @return 전송 등록한 레인 수. */
+    private fun broadcastToAllGates(timezoneData: ByteArray, requestedBy: String): Int {
         val packet = GateControlCommandBuilder.buildTimeSyncCommand(timezoneData)
         val hex = HexCodec.toHex(packet)
         val targets = detailRepository.findByUseYnTrueOrderByDtlIp()
-        if (targets.isEmpty()) return
+        if (targets.isEmpty()) return 0
         val now = LocalDateTime.now().format(SND_DATE_FORMAT)
         dataSendRepository.saveAll(
             targets.map { detail ->
@@ -164,6 +180,10 @@ class TimeZoneService(
                     sndDate = now,
                     dtlIp = detail.dtlIp,
                     dtlLaneNo = detail.dtlLaneNo,
+                    dtlType = detail.dtlType,
+                    dtlId = detail.dtlId ?: 0,
+                    locId = detail.location.locId ?: 0,
+                    grpId = detail.group.grpId ?: 0,
                     sndUser = requestedBy,
                     // 컬럼 누락 수정(2026-09-08, 운영 DB 실측) — reg_user/snd_server_cd 참고는 DataSend.kt 필드 KDoc.
                     regUser = requestedBy,
@@ -173,6 +193,7 @@ class TimeZoneService(
                 )
             },
         )
+        return targets.size
     }
 
     private companion object {
@@ -309,6 +330,8 @@ class ScheduleApplyService(
     private val detailRepository: GateDetailRepository,
     private val dataSendRepository: DataSendRepository,
     private val scopeProvider: AccessScopeProvider,
+    private val lastModeLookup: GateLastModeLookup,
+    private val timeZoneRepository: GateTimeZoneRepository,
 ) {
     /**
      * 예약 모드 명령은 `analysisYn`(분석/제어 대상) 여부와 무관하게 적용 대상이다 — 레거시
@@ -351,22 +374,36 @@ class ScheduleApplyService(
         val combined = userMode + secuMode
 
         val timeDataUser = form.userTimezoneId?.let {
-            TimeZoneCommandBuilder.buildScheduleReference(USER_MODE_SLOTS[userMode] ?: 0x01, it.toInt())
+            TimeZoneCommandBuilder.buildScheduleReference(USER_MODE_SLOTS[userMode] ?: 0x01, requireSent(it))
         }
         val timeDataSecu = form.secuTimezoneId?.let {
-            TimeZoneCommandBuilder.buildScheduleReference(SECU_MODE_SLOTS[secuMode] ?: 0x00, it.toInt())
+            TimeZoneCommandBuilder.buildScheduleReference(SECU_MODE_SLOTS[secuMode] ?: 0x00, requireSent(it))
         }
 
         insertBulk(gates, combined, timeDataUser, timeDataSecu, requestedBy)
         return gates.size
     }
 
-    /** 레거시 `cbSchdRst` 체크박스 — 대상 게이트에 "NA+NA"(변경 없음) 명령을 다시 보내 예약을 해제한다. */
+    /** 장비는 타임존을 번호로만 참조하므로, 그 번호에 다른 정의가 있을 수 있으면 적용하지 않는다. */
+    private fun requireSent(timezoneId: Long): Int {
+        val tz = timeZoneRepository.findById(timezoneId).orElse(null)?.takeIf { it.useYn }
+        check(tz != null) { "선택한 타임존을 찾을 수 없습니다." }
+        check(!TimeZoneDefinition.isEmpty(tz)) { "'${tz.timezoneName}' 타임존에는 요일을 고른 구간이 없습니다." }
+        check(TimeZoneDefinition.matchesSent(tz)) {
+            "'${tz.timezoneName}' 타임존은 아직 장비에 보내지 않았거나, 보낸 값이 화면에 보이는 값과 다릅니다. [전체 게이트 동기화]를 먼저 실행하세요."
+        }
+        return timezoneId.toInt()
+    }
+
+    /**
+     * 레거시 `cbSchdRst` 체크박스 — 대상 게이트에 "NA+NA" 명령을 다시 보내 예약을 해제한다.
+     * 본문에 "변경 없음" 값이 없어 그대로 보내면 닫아 둔 게이트가 카드 통행으로 바뀌므로 마지막 모드를 함께 싣는다.
+     */
     @Transactional
     fun resetMode(locId: Long?, grpId: Long?, dtlId: Long?, requestedBy: String): Int {
         val gates = targets(locId, grpId, dtlId)
         if (gates.isEmpty()) return 0
-        insertBulk(gates, "NANA", null, null, requestedBy)
+        insertBulk(gates, GateControlCommandBuilder.SCHEDULE_RELEASE_TYPE, null, null, requestedBy)
         return gates.size
     }
 
@@ -381,11 +418,20 @@ class ScheduleApplyService(
         val rows = gates.map { detail ->
             val packet = GateControlCommandBuilder.buildModeChangeCommand(
                 detail.dtlLaneNo, combined, timeDataUser, timeDataSecu,
+                lastMode = if (combined == GateControlCommandBuilder.SCHEDULE_RELEASE_TYPE) {
+                    lastModeLookup.find(detail.dtlIp, detail.dtlLaneNo)
+                } else {
+                    null
+                },
             )
             DataSend(
                 sndDate = now,
                 dtlIp = detail.dtlIp,
                 dtlLaneNo = detail.dtlLaneNo,
+                dtlType = detail.dtlType,
+                dtlId = detail.dtlId ?: 0,
+                locId = detail.location.locId ?: 0,
+                grpId = detail.group.grpId ?: 0,
                 sndUser = requestedBy,
                 // 컬럼 누락 수정(2026-09-08, 운영 DB 실측) — reg_user/snd_server_cd 참고는 DataSend.kt 필드 KDoc.
                 regUser = requestedBy,
@@ -438,6 +484,7 @@ class ScheduleController(
     private val detailService: GateDetailService,
     private val menuProvider: MenuProvider,
     private val fireGuard: kr.co.securance.secuhub.web.gate.FireCommandGuard,
+    private val lastModeGuard: kr.co.securance.secuhub.web.gate.LastModeGuard,
 ) {
     @GetMapping
     fun index(
@@ -449,7 +496,9 @@ class ScheduleController(
     ): String {
         model.addAttribute("menu", menuProvider.menu())
         model.addAttribute("pageTitle", "스케줄/타임존 관리")
-        model.addAttribute("timezones", timeZoneService.findAllActive())
+        val timezones = timeZoneService.findAllActive()
+        model.addAttribute("timezones", timezones)
+        model.addAttribute("staleTimezoneIds", timeZoneService.staleIds(timezones).joinToString(", "))
         val editing = editId?.let { timeZoneService.formOf(it) }
         model.addAttribute("editingId", editId.takeIf { editing != null })
         model.addAttribute("timezoneForm", editing ?: TimeZoneForm())
@@ -526,7 +575,12 @@ class ScheduleController(
 
     @PostMapping("/timezones/sync")
     fun syncTimezones(redirectAttributes: RedirectAttributes): String {
-        val count = timeZoneService.syncAll(currentUsername())
+        val count = try {
+            timeZoneService.syncAll(currentUsername())
+        } catch (ex: IllegalStateException) {
+            redirectAttributes.addFlashAttribute("errorMessage", ex.message)
+            return "redirect:/schedule"
+        }
         redirectAttributes.addFlashAttribute("message", "등록된 타임존 ${count}건을 전체 게이트에 재전송했습니다.")
         return "redirect:/schedule"
     }
@@ -546,7 +600,13 @@ class ScheduleController(
             redirectAttributes.addFlashAttribute("applyForm", form)
             return redirectTo(form.locId, form.grpId, form.dtlId)
         }
-        val count = scheduleApplyService.applyMode(form, currentUsername())
+        val count = try {
+            scheduleApplyService.applyMode(form, currentUsername())
+        } catch (ex: IllegalStateException) {
+            redirectAttributes.addFlashAttribute("errorMessage", ex.message)
+            redirectAttributes.addFlashAttribute("applyForm", form)
+            return redirectTo(form.locId, form.grpId, form.dtlId)
+        }
         redirectAttributes.addFlashAttribute(
             "message",
             if (count > 0) "예약 모드 명령을 게이트 ${count}대에 전송 대기열로 등록했습니다." else "대상 게이트가 없습니다(위치를 선택하세요).",
@@ -559,8 +619,15 @@ class ScheduleController(
         @ModelAttribute("applyForm") form: ScheduleApplyForm,
         redirectAttributes: RedirectAttributes,
         @RequestParam(defaultValue = "false") confirmFire: Boolean = false,
+        @RequestParam(required = false) confirmMode: List<String>? = null,
     ): String {
-        if (!confirmFire && blockedByFire("NANA", form, redirectAttributes)) {
+        val lanes = lanesOf(form)
+        val fireWarning = fireGuard.warning(GateControlCommandBuilder.SCHEDULE_RELEASE_TYPE, lanes)
+        val modeWarning = lastModeGuard.warning(lanes, confirmMode.orEmpty())
+        if ((fireWarning != null && !confirmFire) || modeWarning != null) {
+            // 이미 확인한 경고도 함께 다시 보여 준다. 하나만 보이면 다음 전송에서 다른 확인이 빠져 끝없이 되돌아온다.
+            redirectAttributes.addFlashAttribute("fireWarning", fireWarning)
+            redirectAttributes.addFlashAttribute("modeWarning", lastModeGuard.warning(lanes))
             return redirectTo(form.locId, form.grpId, form.dtlId)
         }
         val count = scheduleApplyService.resetMode(form.locId, form.grpId, form.dtlId, currentUsername())
@@ -572,11 +639,13 @@ class ScheduleController(
     }
 
     private fun blockedByFire(code: String, form: ScheduleApplyForm, redirectAttributes: RedirectAttributes): Boolean {
-        val targets = scheduleApplyService.targets(form.locId, form.grpId, form.dtlId).map { it.dtlIp to it.dtlLaneNo }
-        val warning = fireGuard.warning(code, targets) ?: return false
+        val warning = fireGuard.warning(code, lanesOf(form)) ?: return false
         redirectAttributes.addFlashAttribute("fireWarning", warning)
         return true
     }
+
+    private fun lanesOf(form: ScheduleApplyForm): List<Pair<String, Int>> =
+        scheduleApplyService.targets(form.locId, form.grpId, form.dtlId).map { it.dtlIp to it.dtlLaneNo }
 
     private fun redirectTo(locId: Long?, grpId: Long?, dtlId: Long?): String {
         val params = buildList {

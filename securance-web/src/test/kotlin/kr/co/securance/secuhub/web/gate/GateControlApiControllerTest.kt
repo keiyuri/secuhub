@@ -68,6 +68,9 @@ class GateControlApiControllerTest {
     private lateinit var fireGuard: FireCommandGuard
 
     @MockitoBean
+    private lateinit var lastModeGuard: LastModeGuard
+
+    @MockitoBean
     private lateinit var reauthService: GateControlReauthService
 
     @MockitoBean
@@ -141,6 +144,39 @@ class GateControlApiControllerTest {
             jsonPath("$.fireConfirmRequired") { value(true) }
         }
         Mockito.verifyNoInteractions(gateControlService)
+    }
+
+    private fun postReset(confirmMode: Boolean) = mockMvc.post("/api/gate-control/reset") {
+        param("dtlIp", "192.168.0.10")
+        param("dtlLaneNo", "1")
+        param("command", "RESET_SYSTEM")
+        if (confirmMode) param("confirmMode", "true")
+        with(csrf())
+    }
+
+    @Test
+    @WithMockUser
+    fun `마지막 모드를 믿기 어려운 리셋은 확인받기 전에는 보내지 않는다`() {
+        `when`(lastModeGuard.warning(listOf("192.168.0.10" to 1)))
+            .thenReturn(LastModeGuard.Warning("모드 경고", listOf("192.168.0.10/1")))
+        `when`(gateControlService.send(anyRequest())).thenReturn(GateControlResult.QUEUED)
+
+        postReset(confirmMode = false).andExpect {
+            status { isConflict() }
+            jsonPath("$.modeConfirmRequired") { value(true) }
+            jsonPath("$.message") { value("모드 경고") }
+        }
+        Mockito.verifyNoInteractions(gateControlService)
+
+        postReset(confirmMode = true).andExpect { status { isAccepted() } }
+    }
+
+    @Test
+    @WithMockUser(roles = ["CONTROL"])
+    fun `권한 범위 밖 레인은 모드 상태를 알려 주지 않고 거부한다`() {
+        `when`(scopeProvider.allowedLanes()).thenReturn(setOf("192.168.0.99" to 1))
+        postReset(confirmMode = false).andExpect { status { isForbidden() } }
+        Mockito.verifyNoInteractions(lastModeGuard)
     }
 
     // 인터셉터가 게이트 명령 경로에 실제로 등록돼 있는지까지 확인한다.

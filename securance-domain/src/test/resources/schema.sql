@@ -309,3 +309,17 @@ CREATE TABLE tb_app_setting (
     mod_user      VARCHAR(50)  NOT NULL,
     mod_date      TIMESTAMP    NOT NULL
 );
+
+CREATE TABLE tb_time (
+    timezone_id       BIGINT AUTO_INCREMENT PRIMARY KEY,
+    timezone_name     VARCHAR(100) NOT NULL,
+    timezone_desc     VARCHAR(200),
+    timezone_fr1 VARCHAR(20), timezone_to1 VARCHAR(20), timezone_day1 VARCHAR(100),
+    timezone_fr2 VARCHAR(20), timezone_to2 VARCHAR(20), timezone_day2 VARCHAR(100),
+    timezone_fr3 VARCHAR(20), timezone_to3 VARCHAR(20), timezone_day3 VARCHAR(100),
+    timezone_fr4 VARCHAR(20), timezone_to4 VARCHAR(20), timezone_day4 VARCHAR(100),
+    timezone_hex_data VARCHAR(255) NOT NULL,
+    use_yn            VARCHAR(1) NOT NULL DEFAULT 'Y',
+    reg_user          VARCHAR(20),
+    reg_date          TIMESTAMP NOT NULL
+);

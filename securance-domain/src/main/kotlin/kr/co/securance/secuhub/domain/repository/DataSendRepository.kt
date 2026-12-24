@@ -32,6 +32,23 @@ interface DataSendRepository : JpaRepository<DataSend, Long>, JpaSpecificationEx
     )
     fun findPendingCommands(pageable: Pageable): List<DataSend>
 
+    /**
+     * [from](`yyyyMMddHHmmss`) 뒤에 모드를 바꾸는 명령이 등록된 레인. 각 원소는 `[dtl_ip, dtl_lane_no]`다.
+     *
+     * 모드 명령의 표기는 등록한 곳마다 다르다: 화면은 `snd_type_cd='MODE_*'`, 제어 API는 `snd_data_tp='CONTROL'`,
+     * 원본 클라이언트는 `snd_data_tp`가 `MODE_*`/`REMOTE_*`다(`REMOTE_`의 리셋 코드는 모드 변경이 아니다).
+     */
+    @Query(
+        """
+        SELECT DISTINCT s.dtlIp, s.dtlLaneNo FROM DataSend s
+        WHERE s.sndDate >= :from
+          AND (s.sndTypeCd LIKE 'MODE%' OR s.sndDataTp = 'CONTROL' OR s.sndDataTp LIKE 'MODE%'
+               OR (s.sndDataTp LIKE 'REMOTE%'
+                   AND s.sndDataTp NOT IN ('REMOTE_AC', 'REMOTE_OS', 'REMOTE_SS', 'REMOTE_MT', 'REMOTE_MB')))
+        """,
+    )
+    fun findLanesWithModeChangeSince(@Param("from") from: String): List<Array<Any?>>
+
     /** 전송은 됐으나 장비 ACK를 아직 못 받은 명령(`snd_yn='Y' AND chk_yn='N'`). */
     @Query(
         """

@@ -8,6 +8,8 @@ import kr.co.securance.secuhub.domain.repository.DataSendRepository
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.protocol.FastGateMotorCodec
 import kr.co.securance.secuhub.protocol.GateControlCommandBuilder
+import kr.co.securance.secuhub.protocol.GateLastMode
+import kr.co.securance.secuhub.server.control.GateLastModeLookup
 import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -26,6 +28,7 @@ import kotlin.test.assertTrue
  */
 class GateControlServiceTest {
 
+    private val lastModeLookup = mock(GateLastModeLookup::class.java)
     private val location = mock(GateLocation::class.java)
     private val group = mock(GateGroup::class.java)
 
@@ -43,7 +46,7 @@ class GateControlServiceTest {
     fun `존재하지 않는 dtlId는 큐에 아무것도 적재하지 않고 false를 반환한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup)
         `when`(detailRepository.findById(99L)).thenReturn(Optional.empty())
 
         val resetResult = service.sendReset(99L, "admin")
@@ -67,9 +70,10 @@ class GateControlServiceTest {
         // 리포트 호환을 유지한다.
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup)
         val d = detail()
         `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
+        `when`(lastModeLookup.find(d.dtlIp, d.dtlLaneNo)).thenReturn(GateLastMode(0x06, 2))
 
         assertTrue(service.sendReset(1L, "admin"))
 
@@ -81,8 +85,8 @@ class GateControlServiceTest {
         assertEquals(d.dtlLaneNo, captor.value.dtlLaneNo)
         assertEquals("admin", captor.value.sndUser)
 
-        // AC는 buildModeChangeCommand의 System Reset 분기(offset 20에 0x01)로 이어진다.
-        val expected = GateControlCommandBuilder.buildModeChangeCommand(d.dtlLaneNo, "AC")
+        // 닫힘 모드를 유지한 채, AC는 buildModeChangeCommand의 System Reset 분기(offset 20에 0x01)로 이어진다.
+        val expected = GateControlCommandBuilder.buildModeChangeCommand(d.dtlLaneNo, "AC", lastMode = GateLastMode(0x06, 2))
         assertEquals(kr.co.securance.secuhub.common.util.HexCodec.toHex(expected), captor.value.sndRaw)
     }
 
@@ -90,7 +94,7 @@ class GateControlServiceTest {
     fun `sendModeChange는 빈 값이면 기본 모드(CC+LM)로 대체한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup)
         val d = detail()
         `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
 
@@ -105,7 +109,7 @@ class GateControlServiceTest {
     fun `sendModeChange는 대소문자를 정규화해 저장한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup)
         val d = detail()
         `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
 
@@ -120,7 +124,7 @@ class GateControlServiceTest {
     fun `sendMotorSetup은 isInit 여부에 따라 typeCd를 MOTOR_INIT MOTOR_CHANGE로 구분한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup)
         val d = detail()
         `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
         val params = GateControlCommandBuilder.MotorParams(initSpeed = 10, initCount = 20)
@@ -137,7 +141,7 @@ class GateControlServiceTest {
     fun `sendFastGateMotorSetup은 FAST_MOTOR_SET 타입으로 FastGateMotorCodec 패킷을 적재한다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup)
         val d = detail(dtlId = 1L, laneNo = 5)
         `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
         val stage = FastGateMotorCodec.MotorStage(position = 10, rpm = 20, compensation = 30)
@@ -164,7 +168,7 @@ class GateControlServiceTest {
     fun `sendFastGateMotorSetup도 존재하지 않는 dtlId면 false를 반환하고 큐에 적재하지 않는다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf())
+        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup)
         `when`(detailRepository.findById(99L)).thenReturn(Optional.empty())
         val stage = FastGateMotorCodec.MotorStage(0, 0, 0)
         val axis = FastGateMotorCodec.MotorAxis(stage, stage, stage)

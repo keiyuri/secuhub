@@ -25,7 +25,7 @@ import java.util.concurrent.TimeoutException
 
 /**
  * [GateConnectionRegistry]의 기본 구현. [kr.co.securance.secuhub.server.tcp.GateTcpServer]/
- * `GateTcpClient`(CLIENT 모드, 후속 구현)가 커넥션을 등록/해제하는 데도 사용한다.
+ * `GateTcpClient`(CLIENT 모드)가 커넥션을 등록/해제하는 데도 사용한다.
  *
  * 커넥션 키는 소켓 포트가 아니라 **디바이스 IP**다 — 재연결 시 소스 포트가 바뀌어도 하나의
  * 논리적 커넥션으로 취급해 레이스 컨디션을 원천 차단한다(계획서 3.3절).
@@ -113,7 +113,8 @@ class GateConnectionRegistryImpl(
         }
     }
 
-    override fun allConnections(): Collection<GateConnectionState> = connections.values.toList()
+    // toList()는 원소가 하나면 iterator().next()를 부르므로, 그 연결이 막 끊기면 NoSuchElementException이 난다.
+    override fun allConnections(): Collection<GateConnectionState> = ArrayList(connections.values)
 
     override fun findConnection(dtlIp: String): GateConnectionState? = connections[dtlIp]
 
@@ -157,10 +158,13 @@ class GateConnectionRegistryImpl(
      * 레거시 H-4 버그(ACK를 DB 워커 스레드에서 직접 `Socket.Send`로 내보내 DB 지연이 그대로
      * 통신 지연으로 번지던 문제)의 재발 방지 지점이다 — **모든 송신은 반드시 이 경로를 통한다.**
      * 레인 소유 검사를 하지 않으므로, 레인이 특정되지 않는 ACK 회신 등에 쓴다.
+     *
+     * @param beforeWrite 소켓에 쓰기 직전에 액터 안에서 실행한다. 전송이 거부되면 실행하지 않는다.
      */
-    fun sendRaw(state: GateConnectionState, packet: ByteArray): Boolean =
+    fun sendRaw(state: GateConnectionState, packet: ByteArray, beforeWrite: () -> Unit = {}): Boolean =
         try {
             state.actor.submit {
+                beforeWrite()
                 awaitWrite(state, packet)
             }
             true
@@ -192,17 +196,15 @@ class GateConnectionRegistryImpl(
     override fun sendToLane(dtlIp: String, dtlLaneNo: Int, packet: ByteArray, trackForAck: Boolean): Boolean {
         val state = connections[dtlIp] ?: return false
         if (!state.ownsLane(dtlLaneNo) && state.hasAuthoritativeLaneInfo) return false
-        val accepted = sendRaw(state, packet)
         // ACK 프레임 자체엔 대상 레인 정보가 없으므로, 나중에 도착할 ACK를 이 레인과 상관시킬 수
         // 있도록 전송 순서를 기록해 둔다(Codex 리뷰 P1 — GateConnectionState.recordSentLane 참고).
         // trackForAck=false(상태 폴링 등)인 전송은 기록하지 않는다 — 상관관계가 필요 없는 전송이
         // 이 큐에 섞이면 뒤이어 도착한 제어 명령 ACK가 엉뚱한 레인으로 잘못 귀속된다.
-        if (accepted && trackForAck) {
-            val objectCode = packet.getOrNull(SpeedGateProtocolConstants.HeaderOffset.OBJECT_CODE)
-                ?: SpeedGateProtocolConstants.ObjectCode.GATE_SETTING
-            state.recordSentLane(dtlLaneNo, objectCode)
-        }
-        return accepted
+        if (!trackForAck) return sendRaw(state, packet)
+        val objectCode = packet.getOrNull(SpeedGateProtocolConstants.HeaderOffset.OBJECT_CODE)
+            ?: SpeedGateProtocolConstants.ObjectCode.GATE_SETTING
+        // 제출한 뒤에 기록하면 ACK가 먼저 도착했을 때 대표 레인의 응답으로 처리된다.
+        return sendRaw(state, packet) { state.recordSentLane(dtlLaneNo, objectCode) }
     }
 
     /**

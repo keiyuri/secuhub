@@ -93,6 +93,7 @@ class GateResetController(
     private val groupService: GateGroupService,
     private val gateControlService: GateControlService,
     private val menuProvider: MenuProvider,
+    private val lastModeGuard: LastModeGuard,
 ) {
     @GetMapping
     fun list(
@@ -122,6 +123,7 @@ class GateResetController(
         @RequestParam(required = false) grpId: Long?,
         @RequestParam(required = false, name = "dtlIds") dtlIds: List<Long>?,
         redirectAttributes: RedirectAttributes,
+        @RequestParam(required = false) confirmMode: List<String>?,
     ): String {
         val requested = dtlIds.orEmpty()
         if (requested.isEmpty()) {
@@ -133,6 +135,15 @@ class GateResetController(
         // 섞여 들어와도 서버가 그대로 처리하지 않도록, 요청된 grpId에 속한 dtlId만 실제 대상으로 삼는다.
         val targets = gateResetGridService.filterByGroupMembership(grpId, requested)
         val rejected = requested - targets.toSet()
+
+        // 하나라도 확인이 필요하면 아무 레인에도 보내지 않고, 선택을 유지한 채 되돌아가 묻는다.
+        val lanes = targets.mapNotNull { gateControlService.findDetailOrNull(it) }.map { it.dtlIp to it.dtlLaneNo }
+        val warning = lastModeGuard.warning(lanes, confirmMode.orEmpty())
+        if (warning != null) {
+            redirectAttributes.addFlashAttribute("modeWarning", warning)
+            redirectAttributes.addFlashAttribute("checkedDtlIds", targets)
+            return "redirect:/gates/reset?locId=${locId ?: ""}&grpId=${grpId ?: ""}"
+        }
 
         val requestedBy = currentUsername()
         val failed = targets.filterNot { gateControlService.sendReset(it, requestedBy) }

@@ -226,7 +226,10 @@ class GateDetailController(
             populateCommon(model, form.grpId, showInactive)
             return "gates/details"
         }
-        detailService.create(form)
+        if (!saved(binding) { detailService.create(form) }) {
+            populateCommon(model, form.grpId, showInactive)
+            return "gates/details"
+        }
         redirectAttributes.addFlashAttribute("message", "게이트 상세(레인)가 등록되었습니다.")
         return "redirect:/gates/details" + queryString(form.grpId, showInactive)
     }
@@ -245,7 +248,11 @@ class GateDetailController(
             model.addAttribute("editingId", dtlId)
             return "gates/details"
         }
-        detailService.update(dtlId, form)
+        if (!saved(binding) { detailService.update(dtlId, form) }) {
+            populateCommon(model, form.grpId, showInactive)
+            model.addAttribute("editingId", dtlId)
+            return "gates/details"
+        }
         redirectAttributes.addFlashAttribute("message", "게이트 상세(레인) 정보가 수정되었습니다.")
         return "redirect:/gates/details" + queryString(form.grpId, showInactive)
     }
@@ -268,6 +275,16 @@ class GateDetailController(
         }
         return "redirect:/gates/details" + queryString(grpId, showInactive)
     }
+
+    /** 같은 그룹의 IP·레인은 DB 유일 키라 저장할 때 드러난다. 500 대신 입력값을 남긴 채 이유를 보여 준다. */
+    private fun saved(binding: BindingResult, save: () -> Unit): Boolean =
+        try {
+            save()
+            true
+        } catch (ex: DataIntegrityViolationException) {
+            binding.rejectValue("dtlIp", "duplicate", "같은 IP와 레인 번호가 이미 등록되어 있습니다")
+            false
+        }
 
     private fun queryString(grpId: Long?, showInactive: Boolean): String {
         val params = buildList {

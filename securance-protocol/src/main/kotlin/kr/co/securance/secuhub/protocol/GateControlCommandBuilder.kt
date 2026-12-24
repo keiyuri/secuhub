@@ -118,6 +118,9 @@ object GateControlCommandBuilder {
         return body + tail
     }
 
+    /** 예약 해제 명령 코드(운영 "NA" + 보안 "NA"). */
+    const val SCHEDULE_RELEASE_TYPE = "NANA"
+
     /**
      * #12 GateModeChange 명령을 만든다(레거시 `GenerateCmdBody`, 93바이트 바디).
      *
@@ -131,12 +134,14 @@ object GateControlCommandBuilder {
      * @param timeDataUser 사용자 시간대 3바이트(스케줄 미선택 시 null — Phase 5 TimeZone 엔티티
      *   도입 전까지는 항상 null로 호출된다).
      * @param timeDataSecu 보안 시간대 3바이트(위와 동일).
+     * @param lastMode 리셋(AC 등)과 예약 해제([SCHEDULE_RELEASE_TYPE])에만 쓰는 마지막 보고 모드([GateLastMode]).
      */
     fun buildModeChangeCommand(
         laneNo: Int,
         controlType: String,
         timeDataUser: ByteArray? = null,
         timeDataSecu: ByteArray? = null,
+        lastMode: GateLastMode? = null,
     ): ByteArray {
         require(laneNo in 0..255) { "레인 번호는 0~255 범위여야 합니다: $laneNo" }
         val body = ByteArray(93)
@@ -182,7 +187,13 @@ object GateControlCommandBuilder {
         }
 
         // 리셋 바이트 배치는 [SpeedGateControlCommand] 한 곳에서만 정의한다.
-        SpeedGateControlCommand.ofLegacyCode(ctrlTp1)?.resetBytes?.forEach { (offset, value) -> body[offset] = value }
+        SpeedGateControlCommand.ofLegacyCode(ctrlTp1)?.takeIf { it.isReset }?.let { reset ->
+            reset.resetBytes.forEach { (offset, value) -> body[offset] = value }
+        }
+        // 리셋과 예약 해제는 모드를 바꾸는 명령이 아니므로 장비의 마지막 모드를 다시 싣는다.
+        if (SpeedGateControlCommand.ofLegacyCode(ctrlTp1)?.isReset == true || normalizedControlType == SCHEDULE_RELEASE_TYPE) {
+            lastMode?.applyTo(body)
+        }
 
         return buildPacket(CMD1_SEND_DATA, CMD2_WRITE, OBJECT_MODE, body)
     }

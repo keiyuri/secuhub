@@ -79,4 +79,16 @@ class SecurityUserDetailsServiceTest {
         assertEquals("\$2a\$10\$newBcryptHash", entity.passwordHash, "엔티티 자체의 passwordHash도 갱신되어야 한다")
         verify(repository).save(entity)
     }
+
+    @Test
+    fun `로그인 도중 비밀번호가 바뀌었으면 옛 비밀번호의 해시로 되돌리지 않는다`() {
+        val entity = fakeUser(passwordHash = "changed-by-admin")
+        val repository = mock(AppUserRepository::class.java)
+        `when`(repository.findById("tester")).thenReturn(Optional.of(entity))
+        val verified = User.builder().username("tester").password("legacy-plain").authorities("ROLE_VIEW").build()
+
+        SecurityUserDetailsService(repository, LoginAttemptService()).updatePassword(verified, "hash-of-old-password")
+
+        assertEquals("changed-by-admin", entity.passwordHash)
+    }
 }

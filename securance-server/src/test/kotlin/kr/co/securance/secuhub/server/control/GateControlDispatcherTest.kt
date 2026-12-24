@@ -71,8 +71,9 @@ class GateControlDispatcherTest {
         val sentPackets = mutableListOf<ByteArray>()
         var acceptSend = true
 
-        override fun sendRaw(state: GateConnectionState, packet: ByteArray): Boolean {
+        override fun sendRaw(state: GateConnectionState, packet: ByteArray, beforeWrite: () -> Unit): Boolean {
             if (!acceptSend) return false
+            beforeWrite()
             sentPackets += packet
             return true
         }

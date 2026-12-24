@@ -89,7 +89,7 @@ Vitest 환경에서만 내부 함수를 노출한다.
 
 | 키 | 설명 |
 |---|---|
-| `securance.server.mode` | `SERVER`(backend←gate)만 구현되어 있음. `CLIENT`(backend→gate)로 설정하면 `GateTcpServer`가 기동 자체를 실패시킨다 — 아직 구현체(`GateTcpClient`)가 없음(계획서 3.1절) |
+| `securance.server.mode` | `SERVER`(backend←gate, 기본값) 또는 `CLIENT`(backend→gate). `CLIENT`이면 `GateTcpServer`는 리스너를 띄우지 않고 `GateTcpClient`가 등록된 게이트에 접속한다 |
 | `securance.server.db-writer-shards` | DB 비동기 쓰기 파티션 수 (1,000+ 디바이스면 16~32 권장) |
 | `securance.scheduler.job-concurrency` | Quartz 잡 팬아웃 동시성 상한 |
 | `securance.messaging.rabbitmq.enabled` | RabbitMQ 활성화 여부 |

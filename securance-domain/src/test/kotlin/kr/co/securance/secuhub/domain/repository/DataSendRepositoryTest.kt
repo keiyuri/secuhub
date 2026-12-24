@@ -42,6 +42,25 @@ class DataSendRepositoryTest {
         )
 
     @Test
+    fun `최근 모드 변경 레인에는 리셋과 오래된 명령이 들어가지 않는다`() {
+        fun add(lane: Int, typeCd: String, dataTp: String, date: String = "20261224120000") = entityManager.persistAndFlush(
+            DataSend(sndDate = date, dtlIp = "10.0.0.1", dtlLaneNo = lane, sndTypeCd = typeCd, sndDataTp = dataTp, sndRaw = "AA", sndData = "AA"),
+        )
+        add(1, "MODE_CLLM", "")
+        add(2, "CL", "CONTROL")
+        add(3, "", "MODE_CLLM")
+        add(4, "", "REMOTE_CL")
+        add(5, "AC", "RESET_GATE")
+        add(6, "", "REMOTE_AC")
+        add(7, "DATA_TIME", "")
+        add(8, "MODE_CLLM", "", date = "20261224115959")
+
+        val lanes = repository.findLanesWithModeChangeSince("20261224120000").map { (it[1] as Number).toInt() }
+
+        assertEquals(listOf(1, 2, 3, 4), lanes.sorted())
+    }
+
+    @Test
     fun `대기 중인 행을 정상 선점하면 1을 반환하고 sndYn과 version을 갱신한다`() {
         val entity = entityManager.persistAndFlush(sample())
         entityManager.clear()

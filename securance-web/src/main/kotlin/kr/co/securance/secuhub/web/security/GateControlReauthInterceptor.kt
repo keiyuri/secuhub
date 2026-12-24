@@ -93,10 +93,13 @@ class GateControlReauthInterceptor(
 
 internal val STATE_CHANGING_METHODS = setOf("POST", "PUT", "DELETE")
 
-/** [MultipartExceptionHandler.safeRedirectPath]와 동일한 정책 — [GateControlReauthInterceptor] KDoc 참고. */
+/**
+ * Referer에서 같은 서버의 경로만 남긴다([GateControlReauthInterceptor] KDoc 참고).
+ * `//`로 시작하는 경로는 브라우저가 다른 호스트로 해석하므로 받지 않는다.
+ */
 internal fun safeRedirectPath(referer: String?): String {
     if (referer.isNullOrBlank()) return "/dashboard"
     val path = runCatching { URI(referer).rawPath }.getOrNull()
-    if (path.isNullOrBlank() || !path.startsWith("/")) return "/dashboard"
+    if (path.isNullOrBlank() || !path.startsWith("/") || path.startsWith("//")) return "/dashboard"
     return path
 }

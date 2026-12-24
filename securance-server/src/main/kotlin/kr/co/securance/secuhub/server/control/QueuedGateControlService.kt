@@ -3,6 +3,7 @@ package kr.co.securance.secuhub.server.control
 import kr.co.securance.secuhub.common.util.HexCodec
 import kr.co.securance.secuhub.domain.entity.DataSend
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
+import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.protocol.GateProtocolCodecRegistry
 import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistryImpl
@@ -33,23 +34,26 @@ class QueuedGateControlService(
     private val registry: GateConnectionRegistryImpl,
     private val dataSendRepository: DataSendRepository,
     private val codecRegistry: GateProtocolCodecRegistry,
+    private val lastModeLookup: GateLastModeLookup,
+    private val gateDetailRepository: GateDetailRepository,
 ) : GateControlService {
 
     private val logger = LoggerFactory.getLogger(QueuedGateControlService::class.java)
 
     override fun send(request: GateControlRequest): GateControlResult {
         val state = registry.findConnection(request.dtlIp)
+        // 미접속 장비의 명령도 접수하므로, 그때는 등록 정보에서 유형과 위치를 찾는다.
         val laneInfo = state?.laneInfoOf(request.dtlLaneNo)
+            ?: gateDetailRepository.findLaneInfoByDtlIp(request.dtlIp).firstOrNull { it.dtlLaneNo == request.dtlLaneNo }
 
-        // 커넥션이 아직 없으면 게이트 타입을 알 수 없다 — 기본 코덱(Speed/Flap)으로 인코딩한다.
-        // 접속 이력이 없는 장비에 Turn/Fast 코덱이 필요해지면 tb_gate_dtl.dtl_type 조회로 보강한다.
+        // 등록 정보에도 없는 장비는 게이트 타입을 알 수 없어 기본 코덱(Speed/Flap)으로 인코딩한다.
         val codec = state?.codec ?: codecRegistry.forGateTypeOrNull(laneInfo?.dtlType ?: DEFAULT_GATE_TYPE)
         if (codec == null) {
             logger.error("게이트[{}]의 프로토콜 코덱을 찾지 못했습니다.", request.dtlIp)
             return GateControlResult.REJECTED
         }
 
-        val packet = codec.buildControlCommand(request.dtlLaneNo, request.payload)
+        val packet = codec.buildControlCommand(request.dtlLaneNo, lastModeLookup.payloadOf(request))
         val hex = HexCodec.toHex(packet)
         val headerEnd = SpeedGateProtocolConstants.HEADER_LENGTH
         val tailStart = packet.size - SpeedGateProtocolConstants.TAIL_LENGTH

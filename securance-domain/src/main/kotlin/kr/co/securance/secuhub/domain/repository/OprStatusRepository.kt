@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 
 /** `tb_opr_status` 리포지토리 — 대시보드 통행량 위젯(`uvw_user_cnt` 대응, 계획서 5.2절)의 원본 데이터. */
@@ -25,6 +26,19 @@ interface OprStatusRepository : JpaRepository<OprStatus, OprStatusId> {
         toDate: String,
         pageable: Pageable,
     ): Page<OprStatus>
+
+    /**
+     * 레인이 마지막으로 보고한 상태(운영·보안 모드). 값이 바뀔 때만 저장되는 환경이 있어 기간을 제한하지 않는다.
+     *
+     * 리셋 등록 트랜잭션 안에서 부르는 보조 조회다. 같은 트랜잭션에서 실패하면 호출자가 예외를 잡아도
+     * rollback-only가 되어 리셋까지 취소되므로 바깥 트랜잭션과 분리한다.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun findFirstByIdDtlIpAndIdDtlLaneNoAndUseYnOrderByIdOprDateDescIdOprSeqDesc(
+        dtlIp: String,
+        dtlLaneNo: Int,
+        useYn: String,
+    ): OprStatus?
 
     /** outbox 재처리 전에 더 뒤의 분 버킷이 이미 저장됐는지 확인한다. */
     fun existsByIdDtlIpAndIdDtlLaneNoAndIdOprDateGreaterThan(dtlIp: String, dtlLaneNo: Int, oprDate: String): Boolean

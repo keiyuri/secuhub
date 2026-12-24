@@ -136,9 +136,8 @@ class GateLocationService(
         // ImageIO 판독 실패(비이미지 업로드 등) 시 방금 쓴 target 파일이 어디에도 참조되지 않은 채
         // 디스크에 고아로 남는다 — 실패 케이스가 반복되면 loc-images 디렉터리에 쓰레기가 쌓이므로
         // 예외를 던지기 전에 반드시 지운다.
-        val image = try {
-            ImageIO.read(target)
-                ?: throw IllegalArgumentException("이미지 파일을 읽을 수 없습니다(지원하지 않는 형식일 수 있습니다)")
+        val (width, height) = try {
+            verifiedImageSize(target)
         } catch (e: Exception) {
             target.delete()
             throw e
@@ -155,8 +154,8 @@ class GateLocationService(
         val oldFileName = location.locMap
 
         location.locMap = fileName
-        location.locMapWidth = image.width
-        location.locMapHeight = image.height
+        location.locMapWidth = width
+        location.locMapHeight = height
         // Codex 리뷰 지적(2026-09-09): mod_date 직접 갱신을 update()에만 넣으면 배치도만 새로
         // 업로드한 경우 mod_date가 갱신되지 않는다 — 이 엔티티를 변경하는 모든 경로에서 호출한다.
         locationRepository.touchModDate(locId)
@@ -170,8 +169,39 @@ class GateLocationService(
         }
     }
 
+    /**
+     * 이미지의 가로·세로(px). 작은 파일도 픽셀 수가 크면 펼칠 때 메모리를 다 쓸 수 있고, 게이트 서버가 같은
+     * JVM에서 돌므로 헤더의 크기를 먼저 확인한다. 내용이 깨졌는지는 픽셀을 건너뛰며 줄여 읽어 확인한다.
+     */
+    private fun verifiedImageSize(file: File): Pair<Int, Int> {
+        val unreadable = "이미지 파일을 읽을 수 없습니다(지원하지 않는 형식일 수 있습니다)"
+        val input = requireNotNull(ImageIO.createImageInputStream(file)) { unreadable }
+        return input.use {
+            val reader = requireNotNull(ImageIO.getImageReaders(input).asSequence().firstOrNull()) { unreadable }
+            try {
+                reader.input = input
+                val width = reader.getWidth(0)
+                val height = reader.getHeight(0)
+                require(width <= MAX_IMAGE_SIDE && height <= MAX_IMAGE_SIDE) {
+                    "이미지가 너무 큽니다(${width}×$height). 가로와 세로는 각각 ${MAX_IMAGE_SIDE}픽셀 이하여야 합니다"
+                }
+                val step = maxOf(1, maxOf(width, height) / VERIFY_SIDE)
+                reader.read(0, reader.defaultReadParam.apply { setSourceSubsampling(step, step, 0, 0) })
+                width to height
+            } finally {
+                reader.dispose()
+            }
+        }
+    }
+
     companion object {
         private val ALLOWED_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "bmp")
+
+        /** SecurePro 서버의 배치도 한도와 같다. */
+        private const val MAX_IMAGE_SIDE = 8000
+
+        /** 내용 확인용으로 줄여 읽을 때의 대략적인 한 변 크기. */
+        private const val VERIFY_SIDE = 1000
     }
 }
 

@@ -112,7 +112,7 @@ class GateControlDispatcherTest {
         command: SpeedGateControlCommand = SpeedGateControlCommand.OPEN,
         laneNo: Int = 1,
     ): DataSend {
-        val packet = SpeedGatePacketCodec.buildControlCommand(1, command)
+        val packet = SpeedGatePacketCodec.buildControlCommand(laneNo, command)
         return DataSend(
             sndId = sndId,
             sndDate = "20260810120000",
@@ -131,8 +131,25 @@ class GateControlDispatcherTest {
     private fun repositoryOf(vararg rows: DataSend): DataSendRepository {
         val store = rows.toMutableList()
         val repository = mock(DataSendRepository::class.java)
-        org.mockito.Mockito.`when`(repository.findPendingCommands(anyNonNull<Pageable>()))
-            .thenAnswer { store.filter { row -> row.isPending } }
+        org.mockito.Mockito.`when`(repository.findSendableCommands(anyNonNull(), anyInt()))
+            .thenAnswer { invocation ->
+                // 실제 조회와 같은 규칙: ACK 대기 레인은 빼고, 레인마다 개폐·리셋을 먼저 한 건만 준다.
+                val ips = invocation.getArgument<Collection<String>>(0)
+                val busyLanes = store.filter { it.sndYn == DataSend.YES && it.chkYn == DataSend.NO }
+                    .map { it.dtlIp to it.dtlLaneNo }.toSet()
+                val order = compareBy<DataSend>({ if (isGateSettingRow(it)) 0 else 1 }, { it.sndId })
+                store.filter { it.isPending && it.dtlIp in ips && (it.dtlIp to it.dtlLaneNo) !in busyLanes }
+                    .sortedWith(order)
+                    .distinctBy { it.dtlIp to it.dtlLaneNo }
+                    .take(invocation.getArgument<Int>(1))
+            }
+        org.mockito.Mockito.`when`(repository.expireStaleGateSettings(anyNonNull()))
+            .thenAnswer { invocation ->
+                val cutoff = invocation.getArgument<String>(0)
+                val targets = store.filter { row -> row.isPending && row.sndDate < cutoff && isGateSettingRow(row) }
+                targets.forEach { it.chkYn = DataSend.FAILED }
+                targets.size
+            }
         org.mockito.Mockito.`when`(repository.findAwaitingAck(anyNonNull<Pageable>()))
             .thenAnswer { store.filter { row -> row.isAwaitingAck } }
         org.mockito.Mockito.`when`(repository.save(anyNonNull<DataSend>()))
@@ -242,21 +259,20 @@ class GateControlDispatcherTest {
     fun `장비가 접속되어 있지 않으면 대기 상태를 유지한다`() {
         // 명령을 성공 처리해 버리면 장비 재접속 후에도 영영 전송되지 않는다(레거시 명령 유실 패턴).
         val registry = RecordingRegistry()
-        val row = pendingCommand()
         val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val row = pendingCommand().apply { sndDate = LocalDateTime.now(clock).format(SEND_DATE_FORMAT) }
         val dispatcher = dispatcherOf(registry, repositoryOf(row), clock)
 
         val summary = dispatcher.dispatchPending()
 
         assertEquals(0, summary.sent)
-        assertEquals(1, summary.skipped)
         assertTrue(registry.sentPackets.isEmpty())
         assertTrue(row.isPending, "미접속 장비의 명령은 대기 상태로 남아야 한다")
     }
 
     @Test
     fun `유효기간을 넘긴 미전송 대기 명령은 실패 확정되어 폴링 창을 더 이상 점유하지 않는다`() {
-        // 코드 리뷰 R-1 회귀 테스트: 미접속 게이트로 향하는 오래된 명령이 findPendingCommands의
+        // 코드 리뷰 R-1 회귀 테스트: 미접속 게이트로 향하는 오래된 명령이 대기열 조회의
         // LIMIT 창을 영구 점유해, 뒤에 발행된 정상 명령(더 큰 snd_id)이 조회조차 되지 않던 문제.
         val registry = RecordingRegistry()
         connect(registry, "192.168.0.20") // 정상 명령의 대상 게이트만 접속돼 있다.
@@ -282,6 +298,69 @@ class GateControlDispatcherTest {
     }
 
     @Test
+    fun `미접속 게이트의 제어 명령도 안전 창을 넘기면 실패로 확정한다`() {
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val row = pendingCommand().apply { sndDate = LocalDateTime.now(clock).minusSeconds(31).format(SEND_DATE_FORMAT) }
+
+        val summary = dispatcherOf(RecordingRegistry(), repositoryOf(row), clock).dispatchPending()
+
+        assertEquals(1, summary.expired)
+        assertEquals(DataSend.FAILED, row.chkYn)
+    }
+
+    @Test
+    fun `안전 창을 넘긴 명령이 한 레인에 쌓여 있어도 새 명령을 바로 보낸다`() {
+        val registry = RecordingRegistry()
+        connect(registry, "192.168.0.10")
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val now = LocalDateTime.now(clock)
+        val stale = (1L..40L).map { id -> pendingCommand(sndId = id).apply { sndDate = now.minusSeconds(60).format(SEND_DATE_FORMAT) } }
+        val fresh = pendingCommand(sndId = 41).apply { sndDate = now.format(SEND_DATE_FORMAT) }
+
+        dispatcherOf(registry, repositoryOf(*stale.toTypedArray(), fresh), clock).dispatchPending()
+
+        assertEquals(DataSend.YES, fresh.sndYn)
+        assertTrue(stale.all { it.chkYn == DataSend.FAILED })
+    }
+
+    @Test
+    fun `하이픈을 넣어 저장한 명령도 원래 프레임 그대로 보낸다`() {
+        val registry = RecordingRegistry()
+        connect(registry, "192.168.0.10")
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val plain = pendingCommand().sndRaw
+        val row = pendingCommand().apply {
+            sndRaw = plain.chunked(2).joinToString("-")
+            sndDate = LocalDateTime.now(clock).format(SEND_DATE_FORMAT)
+        }
+
+        dispatcherOf(registry, repositoryOf(row), clock).dispatchPending()
+
+        assertEquals(1, registry.sentPackets.size)
+        assertEquals(DataSend.YES, row.sndYn)
+        assertEquals(DataSend.NO, row.chkYn)
+    }
+
+    @Test
+    fun `일괄 실패 확정으로 끝난 명령의 추적 정보도 오래되면 지운다`() {
+        val registry = RecordingRegistry()
+        connect(registry, "192.168.0.10")
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        val row = pendingCommand().apply { sndDate = LocalDateTime.now(clock).format(SEND_DATE_FORMAT) }
+        val dispatcher = dispatcherOf(registry, repositoryOf(row), clock)
+        dispatcher.dispatchPending()
+        // 전송한 뒤 재전송을 기다리다가 일괄 UPDATE로 끝난 상황이다.
+        row.chkYn = DataSend.FAILED
+
+        clock.advance(Duration.ofSeconds(311))
+        dispatcher.dispatchPending()
+
+        val attempts = GateControlDispatcher::class.java.getDeclaredField("attempts")
+            .apply { isAccessible = true }.get(dispatcher) as Map<*, *>
+        assertTrue(attempts.isEmpty())
+    }
+
+    @Test
     fun `안전 창을 넘긴 제어 명령은 게이트가 접속해 있어도 보내지 않는다`() {
         val registry = RecordingRegistry()
         connect(registry, "192.168.0.10")
@@ -293,6 +372,20 @@ class GateControlDispatcherTest {
 
         assertEquals(0, summary.sent)
         assertEquals(DataSend.FAILED, row.chkYn)
+    }
+
+    @Test
+    fun `원본 클라이언트가 하이픈을 넣어 저장한 제어 명령에도 안전 창을 적용한다`() {
+        val registry = RecordingRegistry()
+        connect(registry, "192.168.0.10")
+        val row = pendingCommand().apply { sndRaw = sndRaw.chunked(2).joinToString("-") }
+        val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
+        row.sndDate = LocalDateTime.now(clock).minusSeconds(31).format(SEND_DATE_FORMAT)
+
+        dispatcherOf(registry, repositoryOf(row), clock).dispatchPending()
+
+        assertEquals(DataSend.FAILED, row.chkYn)
+        assertTrue(registry.sentPackets.isEmpty())
     }
 
     @Test
@@ -495,6 +588,27 @@ class GateControlDispatcherTest {
         assertTrue(registry.sentPackets.isEmpty())
     }
 
+    @Test
+    fun `형식이 틀리거나 다른 레인을 가리키는 명령은 보내지 않고 실패로 확정한다`() {
+        val valid = pendingCommand().sndRaw
+        val broken = mapOf(
+            "길이가 다름" to valid + "00",
+            "끝 바이트가 다름" to valid.dropLast(2) + "00",
+            "다른 레인" to pendingCommand(laneNo = 2).sndRaw,
+        )
+        for ((name, raw) in broken) {
+            val registry = RecordingRegistry()
+            connect(registry, "192.168.0.10")
+            val row = pendingCommand().apply { sndRaw = raw }
+            val dispatcher = dispatcherOf(registry, repositoryOf(row), MutableClock(Instant.parse("2026-08-10T03:00:00Z")))
+
+            dispatcher.dispatchPending()
+
+            assertEquals(DataSend.FAILED, row.chkYn, name)
+            assertTrue(registry.sentPackets.isEmpty(), name)
+        }
+    }
+
     // ── 쿨다운(중복 물리 전송 방지) ──────────────────────────────────
 
     @Test
@@ -683,8 +797,8 @@ class GateControlDispatcherTest {
         // 이전에는 IP만으로 매칭해 다중 레인 장비에서 다른 레인의 명령까지 함께 확인 처리됐다.
         val registry = RecordingRegistry()
         connect(registry, "192.168.0.10")
-        val lane1 = pendingCommand(sndId = 1, dtlIp = "192.168.0.10").also { it.dtlLaneNo = 1 }
-        val lane2 = pendingCommand(sndId = 2, dtlIp = "192.168.0.10").also { it.dtlLaneNo = 2 }
+        val lane1 = pendingCommand(sndId = 1, dtlIp = "192.168.0.10", laneNo = 1)
+        val lane2 = pendingCommand(sndId = 2, dtlIp = "192.168.0.10", laneNo = 2)
         val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
         val dispatcher = dispatcherOf(registry, repositoryOf(lane1, lane2), clock)
 
@@ -708,7 +822,7 @@ class GateControlDispatcherTest {
         val clock = MutableClock(Instant.parse("2026-08-10T03:00:00Z"))
         val repository = mock(DataSendRepository::class.java)
         val store = mutableListOf<DataSend>()
-        org.mockito.Mockito.`when`(repository.findPendingCommands(anyNonNull<Pageable>()))
+        org.mockito.Mockito.`when`(repository.findSendableCommands(anyNonNull(), anyInt()))
             .thenAnswer { store.filter { it.isPending } }
         org.mockito.Mockito.`when`(repository.findAwaitingAck(anyNonNull<Pageable>()))
             .thenAnswer { store.filter { it.isAwaitingAck } }
@@ -786,7 +900,7 @@ class GateControlDispatcherTest {
 
         val repository = mock(DataSendRepository::class.java)
         val store = mutableListOf(racedRow, healthyRow)
-        org.mockito.Mockito.`when`(repository.findPendingCommands(anyNonNull<Pageable>()))
+        org.mockito.Mockito.`when`(repository.findSendableCommands(anyNonNull(), anyInt()))
             .thenAnswer { store.filter { it.isPending } }
         org.mockito.Mockito.`when`(repository.findAwaitingAck(anyNonNull<Pageable>()))
             .thenAnswer { store.filter { it.isAwaitingAck } }
@@ -810,4 +924,6 @@ class GateControlDispatcherTest {
         assertEquals(1, summary.confirmed, "경합에서 진 행은 세지 않되, 나머지 한 건은 정상 확정돼야 한다")
         assertEquals(DataSend.YES, healthyRow.chkYn)
     }
+
+    private fun isGateSettingRow(row: DataSend) = row.sndRaw.replace("-", "").drop(42).take(2).uppercase() == "4C"
 }

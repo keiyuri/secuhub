@@ -1,5 +1,8 @@
 package kr.co.securance.secuhub.web.admin
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kr.co.securance.secuhub.web.security.AccessScope
 import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.domain.entity.AppUser
@@ -11,11 +14,14 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import org.slf4j.LoggerFactory
 import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * [UserManagementService] 검증 — 전체 프로젝트 재감사(2026-08-10)에서 지적된 항목 중
@@ -257,5 +263,83 @@ class UserManagementServiceTest {
 
         assertEquals(listOf("inside"), service.findAll().map { it.userId })
         assertEquals(null, service.findByIdOrNull("outside"))
+    }
+
+    /** [block]이 남긴 사용자 변경 기록. */
+    private fun auditOf(block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(UserManagementService::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.map { it.formattedMessage }.filter { it.startsWith("[사용자변경]") }
+    }
+
+    private fun auditService(repository: AppUserRepository): UserManagementService {
+        val encoder = mock(PasswordEncoder::class.java)
+        `when`(encoder.encode("secret123")).thenReturn("new-hash")
+        return UserManagementService(repository, encoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
+    }
+
+    @Test
+    fun `등록하면 작업자와 대상과 권한을 기록하고 비밀번호는 남기지 않는다`() {
+        val service = auditService(mock(AppUserRepository::class.java))
+        val form = UserForm(userId = "new\nuser", userName = "새 사용자", password = "secret123", authAdmin = true)
+
+        val line = auditOf { service.create(form, currentUserId = "admin") }.single()
+
+        assertTrue(line.contains("작업자=admin"), line)
+        assertTrue(line.contains("관리=Y"), line)
+        // 줄바꿈이 든 아이디로 가짜 기록을 끼워 넣지 못하게 한다.
+        assertTrue(line.contains("대상=new_user"), line)
+        assertFalse(line.contains("secret123") || line.contains("new-hash"), line)
+    }
+
+    @Test
+    fun `수정하면 바꾸기 전과 후의 권한을 기록한다`() {
+        val repository = mock(AppUserRepository::class.java)
+        `when`(repository.findById("tester")).thenReturn(Optional.of(user()))
+        val form = UserForm(userId = "tester", userName = "테스터", password = "secret123", authControl = true)
+
+        val line = auditOf { auditService(repository).update("tester", form, currentUserId = "admin") }.single()
+
+        assertTrue(line.contains("작업자=admin") && line.contains("대상=tester"), line)
+        assertTrue(line.substringBefore(" → ").contains("제어=N"), line)
+        assertTrue(line.substringAfter(" → ").contains("제어=Y"), line)
+        assertTrue(line.contains("비밀번호=바꿈"), line)
+        assertFalse(line.contains("secret123") || line.contains("hash"), line)
+    }
+
+    @Test
+    fun `삭제하면 지운 계정의 권한을 기록하고 없는 계정은 기록하지 않는다`() {
+        val repository = mock(AppUserRepository::class.java)
+        `when`(repository.findById("tester")).thenReturn(Optional.of(user(authAdmin = true)))
+        val service = auditService(repository)
+
+        val lines = auditOf {
+            service.delete("tester", currentUserId = "admin")
+            service.delete("ghost", currentUserId = "admin")
+        }
+
+        assertEquals(1, lines.size)
+        assertTrue(lines[0].contains("대상=tester") && lines[0].contains("관리=Y"), lines[0])
+    }
+
+    @Test
+    fun `트랜잭션이 커밋된 뒤에만 기록한다`() {
+        val service = auditService(mock(AppUserRepository::class.java))
+        TransactionSynchronizationManager.initSynchronization()
+        try {
+            val before = auditOf { service.create(UserForm(userId = "u", password = "secret123"), currentUserId = "admin") }
+            assertTrue(before.isEmpty(), "롤백될 수 있는 변경을 먼저 기록하면 안 된다")
+
+            val after = auditOf { TransactionSynchronizationManager.getSynchronizations().forEach { it.afterCommit() } }
+            assertEquals(1, after.size)
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization()
+        }
     }
 }

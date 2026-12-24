@@ -20,6 +20,8 @@ import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Controller
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.ui.Model
 import org.springframework.validation.BindingResult
 import org.springframework.validation.annotation.Validated
@@ -48,7 +50,11 @@ class UserManagementService(
     private companion object {
         /** `tb_users.auth_loc`/`auth_grp`의 길이. */
         const val AUTH_COLUMN_LENGTH = 50
+
+        val CONTROL_CHARS = Regex("\\p{Cntrl}")
     }
+
+    private val logger = LoggerFactory.getLogger(UserManagementService::class.java)
 
     /**
      * 사용자 관리(CRUD) 목록 — 기본은 '사용=Y'인 계정만 노출하고, [showInactive]가 true일 때만
@@ -129,22 +135,22 @@ class UserManagementService(
     }
 
     @Transactional
-    fun create(form: UserForm) {
+    fun create(form: UserForm, currentUserId: String? = null) {
         require(!userRepository.existsById(form.userId)) { "이미 존재하는 아이디입니다: ${form.userId}" }
         val (authLoc, authGrp) = requestedScope(form)
-        userRepository.save(
-            AppUser(
-                userId = form.userId,
-                passwordHash = requireNotNull(passwordEncoder.encode(form.password)),
-                userName = form.userName,
-                useYn = form.useYn,
-                authView = form.authView,
-                authControl = form.authControl,
-                authAdmin = form.authAdmin,
-                authLoc = authLoc,
-                authGrp = authGrp,
-            ),
+        val user = AppUser(
+            userId = form.userId,
+            passwordHash = requireNotNull(passwordEncoder.encode(form.password)),
+            userName = form.userName,
+            useYn = form.useYn,
+            authView = form.authView,
+            authControl = form.authControl,
+            authAdmin = form.authAdmin,
+            authLoc = authLoc,
+            authGrp = authGrp,
         )
+        userRepository.save(user)
+        audit("등록", currentUserId, user.userId, describe(user))
     }
 
     @Transactional
@@ -168,6 +174,7 @@ class UserManagementService(
             !userId.equals(currentUserId, ignoreCase = true) ||
                 AccessScope.of(authLoc, authGrp) == AccessScope.of(user.authLoc, user.authGrp),
         ) { "로그인 중인 계정의 위치·그룹 권한은 바꿀 수 없습니다." }
+        val before = describe(user)
         user.authLoc = authLoc
         user.authGrp = authGrp
         user.userName = form.userName
@@ -181,15 +188,45 @@ class UserManagementService(
             user.passwordHash = requireNotNull(passwordEncoder.encode(form.password))
         }
         if (revoked) expireSessions(userId)
+        val password = if (form.password.isNotBlank()) "바꿈" else "유지"
+        audit("수정", currentUserId, user.userId, "$before → ${describe(user)}, 비밀번호=$password")
     }
 
     @Transactional
     fun delete(userId: String, currentUserId: String?) {
-        userRepository.findById(userId).ifPresent(::requireCovered)
+        val target = userRepository.findById(userId).orElse(null)
+        target?.let(::requireCovered)
         require(!userId.equals(currentUserId, ignoreCase = true)) { "로그인 중인 계정은 삭제할 수 없습니다." }
         userRepository.deleteById(userId)
         expireSessions(userId)
+        target?.let { audit("삭제", currentUserId, it.userId, describe(it)) }
     }
+
+    /**
+     * 누가 어떤 계정의 권한을 바꿨는지 남긴다. 롤백된 변경이 기록되지 않도록 커밋된 뒤에 쓴다.
+     * 비밀번호는 값도 해시도 남기지 않고 바꿨는지만 적는다.
+     */
+    private fun audit(action: String, actor: String?, target: String, detail: String) {
+        val write = {
+            logger.info("[사용자변경] {} 작업자={}, 대상={}, {}", action, oneLine(actor ?: "알 수 없음"), oneLine(target), detail)
+        }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            write()
+            return
+        }
+        TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+            override fun afterCommit() = write()
+        })
+    }
+
+    private fun describe(user: AppUser): String {
+        fun yn(value: Boolean) = if (value) "Y" else "N"
+        return "사용=${yn(user.useYn)} 조회=${yn(user.authView)} 제어=${yn(user.authControl)} 관리=${yn(user.authAdmin)} " +
+            "위치=${oneLine(user.authLoc.orEmpty())} 그룹=${oneLine(user.authGrp.orEmpty())}"
+    }
+
+    // 아이디에 줄바꿈을 넣어 가짜 기록을 끼워 넣는 것을 막는다.
+    private fun oneLine(value: String): String = value.replace(CONTROL_CHARS, "_")
 
     private fun expireSessions(userId: String) {
         sessionRegistry.allPrincipals
@@ -292,7 +329,7 @@ class UserController(
         // 아이디"로 오분류하면 실제 운영 장애가 로그 없이 은폐된다(2026-08-20 Codex 리뷰 지적) —
         // 의도한 IllegalArgumentException만 필드 오류로 변환하고 나머지는 그대로 전파한다.
         try {
-            userManagementService.create(form)
+            userManagementService.create(form, SecurityContextHolder.getContext().authentication?.name)
             redirectAttributes.addFlashAttribute("message", "사용자가 등록되었습니다.")
         } catch (ex: IllegalArgumentException) {
             binding.rejectValue("userId", "duplicate", ex.message ?: "사용자 등록에 실패했습니다.")

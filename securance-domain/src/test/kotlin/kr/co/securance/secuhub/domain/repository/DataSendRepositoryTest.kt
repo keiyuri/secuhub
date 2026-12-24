@@ -168,4 +168,66 @@ class DataSendRepositoryTest {
         assertEquals("N", entityManager.find(DataSend::class.java, awaitingAck.sndId!!)!!.chkYn)
         assertEquals("X", entityManager.find(DataSend::class.java, alreadyFailed.sndId!!)!!.chkYn)
     }
+
+    private fun command(objectCode: String, dtlIp: String = "10.0.0.1", lane: Int = 1, hyphen: Boolean = false): Long {
+        val raw = "00".repeat(21) + objectCode + "00".repeat(10)
+        val entity = entityManager.persistAndFlush(
+            DataSend(
+                sndDate = "20260813120000", dtlIp = dtlIp, dtlLaneNo = lane,
+                sndRaw = if (hyphen) raw.chunked(2).joinToString("-") else raw, sndData = "AA",
+            ),
+        )
+        return entity.sndId!!
+    }
+
+    @Test
+    fun `끊긴 게이트의 명령이 많아도 연결된 게이트의 명령을 읽는다`() {
+        repeat(5) { lane -> command("54", dtlIp = "10.0.0.9", lane = lane + 1) }
+        val open = command("4C")
+
+        assertEquals(listOf(open), repository.findSendableCommands(listOf("10.0.0.1"), 3).map { it.sndId })
+    }
+
+    @Test
+    fun `개폐와 리셋 명령을 타임존보다 먼저 읽고 하이픈이 든 명령도 알아본다`() {
+        val timeZone = command("54", lane = 1)
+        val plain = command("4C", lane = 2)
+        val hyphened = command("4c", lane = 3, hyphen = true)
+
+        val found = repository.findSendableCommands(listOf("10.0.0.1"), 10).map { it.sndId }
+
+        assertEquals(listOf(plain, hyphened, timeZone), found)
+    }
+
+    @Test
+    fun `레인마다 먼저 보낼 한 건만 읽고 같은 종류는 등록 순을 지킨다`() {
+        command("54", lane = 1)
+        val first = command("4C", lane = 1)
+        command("4C", lane = 1)
+        val other = command("54", lane = 2)
+
+        assertEquals(listOf(first, other), repository.findSendableCommands(listOf("10.0.0.1"), 10).map { it.sndId })
+    }
+
+    @Test
+    fun `ACK를 기다리는 레인과 이미 끝난 명령은 읽지 않는다`() {
+        entityManager.persistAndFlush(sample(dtlIp = "10.0.0.1", dtlLaneNo = 1, sndYn = "Y"))
+        entityManager.persistAndFlush(sample(dtlIp = "10.0.0.1", dtlLaneNo = 2, chkYn = "X"))
+        command("4C", lane = 1)
+
+        assertEquals(emptyList<Long>(), repository.findSendableCommands(listOf("10.0.0.1"), 10).map { it.sndId })
+    }
+
+    @Test
+    fun `안전 창 정리는 오래된 제어 명령만 실패로 확정한다`() {
+        val target = command("4C", dtlIp = "10.0.0.9", hyphen = true)
+        val setting = command("54", dtlIp = "10.0.0.9", lane = 2)
+        entityManager.clear()
+
+        assertEquals(0, repository.expireStaleGateSettings("20260813120000"))
+        assertEquals(1, repository.expireStaleGateSettings("20260813120001"))
+
+        fun state(id: Long) = entityManager.find(DataSend::class.java, id)!!.chkYn
+        assertEquals(listOf("X", "N"), listOf(target, setting).map(::state))
+    }
 }

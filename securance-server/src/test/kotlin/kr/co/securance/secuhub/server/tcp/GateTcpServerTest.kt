@@ -61,12 +61,17 @@ class GateTcpServerTest {
         gateDetailRepository: GateDetailRepository,
         actorQueueCapacity: Int = 10,
         idleTimeoutSeconds: Long = 90,
+        registeredIps: List<String> = listOf("127.0.0.1"),
+        maxConnections: Int = 100,
         packetHandler: GatePacketHandler = GatePacketHandler { _, _ -> },
     ): GateTcpServer {
         val config = ServerModeConfig(
             mode = GatewayMode.SERVER, host = "127.0.0.1", port = 0,
             actorQueueCapacity = actorQueueCapacity, idleTimeoutSeconds = idleTimeoutSeconds,
+            maxConnections = maxConnections,
         )
+        `when`(gateDetailRepository.findActiveDtlIps()).thenReturn(registeredIps)
+        Mockito.clearInvocations(gateDetailRepository)
         val registry = GateConnectionRegistryImpl(
             mock(NetStateRepository::class.java),
             mock(GateDbWriteQueue::class.java),
@@ -111,6 +116,56 @@ class GateTcpServerTest {
             socket.connect(InetSocketAddress("127.0.0.1", port), 2000)
             socket.assertClosedByServer()
         }
+    }
+
+    @Test
+    fun `미등록 IP가 접속을 반복해도 접속마다 DB를 조회하지 않는다`() {
+        val gateDetailRepository = mock(GateDetailRepository::class.java)
+        val server = newServer(gateDetailRepository, registeredIps = listOf("10.0.0.1")).also { this.server = it; it.start() }
+        val port = requireNotNull(server.boundPort)
+
+        repeat(20) {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", port), 2000)
+                socket.assertClosedByServer()
+            }
+        }
+
+        val queries = Mockito.mockingDetails(gateDetailRepository).invocations.size
+        assertTrue(queries <= 1, "DB 조회가 ${queries}번 일어났다")
+    }
+
+    @Test
+    fun `연결 상한을 넘은 접속은 닫고 자리가 나면 다시 받는다`() {
+        val location = GateLocation(locId = 1L, locName = "loc")
+        val gateDetail = GateDetail(
+            dtlId = 1L, location = location, group = GateGroup(grpId = 1L, location = location, grpName = "grp"),
+            dtlIp = "127.0.0.1", dtlLaneNo = 1, dtlType = 1,
+        )
+        val gateDetailRepository = mock(GateDetailRepository::class.java)
+        `when`(gateDetailRepository.findFirstByDtlIpAndUseYnTrueOrderByDtlLaneNo(eqOf("127.0.0.1"), anyPageable()))
+            .thenReturn(listOf(gateDetail))
+        val handled = java.util.concurrent.Semaphore(0)
+        val server = newServer(gateDetailRepository, maxConnections = 1) { _, _ -> handled.release() }
+            .also { this.server = it; it.start() }
+        val address = InetSocketAddress("127.0.0.1", requireNotNull(server.boundPort))
+        fun Socket.sendAndAwait(): Boolean {
+            connect(address, 2000)
+            getOutputStream().write(1)
+            return handled.tryAcquire(1, TimeUnit.SECONDS)
+        }
+
+        Socket().use { first ->
+            assertTrue(first.sendAndAwait())
+            Socket().use { second ->
+                second.connect(address, 2000)
+                second.assertClosedByServer()
+            }
+        }
+
+        // 첫 연결이 닫힌 것을 서버가 알아차릴 때까지 잠깐 걸린다.
+        val accepted = (1..5).any { Socket().use { socket -> runCatching { socket.sendAndAwait() }.getOrDefault(false) } }
+        assertTrue(accepted, "자리가 났는데도 새 연결을 받지 않는다")
     }
 
     @Test

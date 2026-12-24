@@ -45,6 +45,12 @@ data class ServerModeConfig(
     val acceptBacklog: Int = 2048,
 
     /**
+     * SERVER 모드에서 동시에 열어 둘 연결 수의 상한. 등록 여부를 확인하는 짧은 순간의 미등록 접속도 센다.
+     * 웹 화면과 같은 프로세스라, 접속 폭주로 파일 디스크립터가 바닥나면 화면까지 멈춘다.
+     */
+    val maxConnections: Int = 4096,
+
+    /**
      * 이 시간(초) 동안 소켓에서 아무것도 못 읽으면 죽은 커넥션으로 간주해 닫는다(적대적 리뷰 지적).
      * `SO_KEEPALIVE`만으로는 OS 기본 유휴시간(보통 2시간)이 지나야 감지되므로, half-open 커넥션
      * (케이블 단절/전원 차단/NAT 타임아웃)을 더 빨리 정리하려면 애플리케이션 레벨 read timeout이
@@ -96,6 +102,7 @@ data class ServerModeConfig(
         // 대기 중이 아니면 항상 실패)이 되어 거의 모든 패킷이 드롭되고, 음수로 설정하면 반대로
         // 무제한 큐가 되어 GateTaskRejectedException으로 보호하려던 백프레셔 설계 의도가 조용히
         // 무력화된다. 양의 정수만 "유한 버퍼" 의미로 쓰이도록 기동 시점에 막는다.
+        require(maxConnections >= 1) { "securance.server.max-connections는 1 이상이어야 합니다: $maxConnections" }
         require(actorQueueCapacity >= 1) {
             "securance.server.actor-queue-capacity는 1 이상이어야 합니다(0/음수는 kotlinx.coroutines " +
                 "Channel의 특수 용량 값과 충돌합니다): $actorQueueCapacity"

@@ -86,7 +86,7 @@ class SecurityConfigTest {
     }
 
     @Test
-    fun `HTTPS 응답에도 HSTS 헤더를 보내지 않는다`() {
+    fun `설정이 없으면 HTTPS 응답에도 HSTS 헤더를 보내지 않는다`() {
         // HSTS는 포트를 가리지 않아, 켜면 같은 호스트의 다른 HTTP 화면까지 브라우저에서 막힌다.
         mockMvc.get("/login") { secure = true }.andExpect {
             status { isOk() }
@@ -210,5 +210,41 @@ class SecurityConfigTest {
     @WithMockUser(roles = ["ADMIN"])
     fun `ROLE_ADMIN 사용자는 마스터 데이터(게이트 그룹) CRUD에 접근할 수 있다`() {
         mockMvc.post("/gates/groups") { with(csrf()) }.andExpect { status { isOk() } }
+    }
+}
+
+@SpringBootTest(
+    classes = [TestSecurityApp::class],
+    webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+    properties = ["securance.security.hsts-enabled=true"],
+)
+class SecurityConfigHstsEnabledTest {
+
+    @Autowired
+    private lateinit var webApplicationContext: WebApplicationContext
+
+    private lateinit var mockMvc: MockMvc
+
+    @BeforeEach
+    fun setUp() {
+        val builder = MockMvcBuilders.webAppContextSetup(webApplicationContext)
+        builder.apply<DefaultMockMvcBuilder>(springSecurity())
+        mockMvc = builder.build()
+    }
+
+    @Test
+    fun `HSTS를 켜면 HTTPS 응답에 하위 도메인을 뺀 헤더를 보낸다`() {
+        mockMvc.get("/login") { secure = true }.andExpect {
+            status { isOk() }
+            header { string("Strict-Transport-Security", "max-age=31536000") }
+        }
+    }
+
+    @Test
+    fun `HSTS를 켜도 HTTP 응답에는 보내지 않는다`() {
+        mockMvc.get("/login").andExpect {
+            status { isOk() }
+            header { doesNotExist("Strict-Transport-Security") }
+        }
     }
 }

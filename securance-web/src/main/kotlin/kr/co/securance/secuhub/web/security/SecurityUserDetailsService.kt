@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional
  * 비밀번호로 로그인 성공을 감지하면(`upgradeEncoding=true`), Spring Security의 인증 provider가
  * [updatePassword]를 호출해 BCrypt 해시로 즉시 승격/저장한다 — 별도 마이그레이션 배치가 필요 없다.
  *
- * [LoginAttemptService]로 브루트포스 방어도 함께 적용한다: 반복 실패로 잠긴 계정은
+ * 브루트포스 방어는 [LimitedLoginAuthenticationProvider]가 맡는다. 여기서도 반복 실패로 잠긴 계정은
  * `accountLocked=true`로 반환되어 `AccountStatusUserDetailsChecker`가 `LockedException`을 던진다.
  */
 @Service

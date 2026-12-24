@@ -23,6 +23,7 @@ import kr.co.securance.secuhub.server.config.ServerModeConfig
 import kr.co.securance.secuhub.server.connection.GateConnectionActor
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistryImpl
 import kr.co.securance.secuhub.server.connection.GateConnectionState
+import kr.co.securance.secuhub.server.support.KeyedRateLimiter
 import org.springframework.context.annotation.DependsOn
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
@@ -34,7 +35,9 @@ import reactor.netty.NettyInbound
 import reactor.netty.NettyOutbound
 import reactor.netty.tcp.TcpServer
 import java.net.InetSocketAddress
+import java.time.Duration
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * SERVER 모드(backend ← gate) TCP 서버 — Reactor Netty 스켈레톤(계획서 3.1/7절).
@@ -61,6 +64,13 @@ class GateTcpServer(
     private val logger = LoggerFactory.getLogger(GateTcpServer::class.java)
 
     private var disposableServer: DisposableServer? = null
+
+    private val registeredIps = RegisteredGateIps { gateDetailRepository.findActiveDtlIps() }
+    private val openConnections = AtomicInteger()
+
+    /** 반복 접속이 로그를 채우지 않도록 거부 사유마다 간격을 둔다. */
+    private val unregisteredLog = KeyedRateLimiter(limit = 1, window = Duration.ofMinutes(1))
+    private val overflowLog = KeyedRateLimiter(limit = 1, window = Duration.ofMinutes(1))
 
     /** 실제로 바인딩된 포트(테스트/모니터링용) — `config.port=0`으로 OS가 임의 포트를 고를 때 유용하다. */
     val boundPort: Int? get() = disposableServer?.port()
@@ -141,6 +151,15 @@ class GateTcpServer(
     }
 
     private fun onNewConnection(connection: Connection) {
+        val open = openConnections.incrementAndGet()
+        connection.onDispose { openConnections.decrementAndGet() }
+        if (open > config.maxConnections) {
+            if (overflowLog.check("").allowed) {
+                logger.warn("동시 연결이 상한({})을 넘어 새 연결을 닫습니다. 1분에 한 번만 기록합니다.", config.maxConnections)
+            }
+            connection.dispose()
+            return
+        }
         val remoteIp = remoteIpOf(connection)
         if (remoteIp == null) {
             logger.warn("원격 주소를 확인할 수 없어 연결을 닫습니다.")
@@ -181,9 +200,15 @@ class GateTcpServer(
         var rawConnection: Connection? = null
         inbound.withConnection { rawConnection = it }
         val connection = rawConnection ?: return Mono.empty()
+        // 연결 수 상한 때문에 onNewConnection이 이미 닫은 소켓이다.
+        if (connection.isDisposed) return Mono.empty()
         val remoteIp = remoteIpOf(connection) ?: return Mono.empty()
 
         return mono {
+            if (!registeredIps.contains(remoteIp)) {
+                rejectUnregistered(connection, remoteIp)
+                return@mono
+            }
             val gateDetail = withContext(Dispatchers.IO) {
                 // Pageable로 1건만 요청 — 동일 IP에 활성 레인이 여러 개여도
                 // IncorrectResultSizeDataAccessException 없이 대표 레인 하나만 받는다.
@@ -191,10 +216,7 @@ class GateTcpServer(
                     .firstOrNull()
             }
             if (gateDetail == null) {
-                logger.warn("등록되지 않은 게이트 IP[{}]의 연결을 거부합니다.", remoteIp)
-                // 소켓을 닫지 않으면 미등록 IP가 연결을 계속 열어둔 채 방치되어(패킷 처리 루프만
-                // 시작하지 않을 뿐) 파일 디스크립터가 무한정 쌓인다 — 반드시 명시적으로 닫는다.
-                connection.dispose()
+                rejectUnregistered(connection, remoteIp)
                 return@mono
             }
 
@@ -230,6 +252,19 @@ class GateTcpServer(
         }.doOnError { ex ->
             logger.error("커넥션[{}] 인바운드 처리 중 처리되지 않은 예외로 소켓을 닫습니다.", remoteIp, ex)
         }.then()
+    }
+
+    private fun rejectUnregistered(connection: Connection, remoteIp: String) {
+        val decision = unregisteredLog.check(remoteIp)
+        if (decision.allowed) {
+            logger.warn(
+                "등록되지 않은 게이트 IP[{}]의 연결을 거부합니다(직전 구간에 기록하지 않은 거부 {}건).",
+                remoteIp, decision.suppressedBefore,
+            )
+        }
+        // 소켓을 닫지 않으면 미등록 IP가 연결을 계속 열어둔 채 방치되어(패킷 처리 루프만
+        // 시작하지 않을 뿐) 파일 디스크립터가 무한정 쌓인다 — 반드시 명시적으로 닫는다.
+        connection.dispose()
     }
 
     /** 실제 처리는 [GateInboundPacketProcessor]로 위임한다(CLIENT 모드와 공유, 클래스 KDoc 참고). */

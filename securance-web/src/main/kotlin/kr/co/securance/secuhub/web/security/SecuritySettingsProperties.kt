@@ -41,4 +41,11 @@ data class SecuritySettingsProperties(
      * 그래서 기본값은 false다.
      */
     val hstsEnabled: Boolean = false,
+
+    /**
+     * 한 IP에서 15분 동안 허용하는 로그인 실패 수([LoginAttemptService]). 0이면 끈다.
+     * 앞단에 리버스 프록시를 두면 모든 사용자가 한 IP로 보여 함께 막히므로, 원 주소를 전달받도록
+     * `server.forward-headers-strategy`를 먼저 설정하거나 이 값을 0으로 둔다.
+     */
+    val loginIpMaxFailures: Int = 30,
 )

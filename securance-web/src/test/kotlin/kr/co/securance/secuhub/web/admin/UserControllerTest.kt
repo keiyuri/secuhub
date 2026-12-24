@@ -122,7 +122,7 @@ class UserControllerTest {
         `when`(scopeOptionProvider.options()).thenReturn(ScopeOptions(emptyList(), emptyList()))
         `when`(userManagementService.findAll(anyBoolean())).thenReturn(emptyList())
         Mockito.doThrow(IllegalArgumentException("이미 존재하는 아이디입니다: dup"))
-            .`when`(userManagementService).create(anyForm())
+            .`when`(userManagementService).create(anyForm(), Mockito.any())
 
         mockMvc.post("/admin/users") {
             param("userId", "dup")

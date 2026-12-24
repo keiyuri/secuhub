@@ -102,6 +102,10 @@ interface GateDetailRepository : JpaRepository<GateDetail, Long> {
     @Query("select d from GateDetail d join fetch d.location join fetch d.group where d.dtlIp = :dtlIp and d.dtlLaneNo = :dtlLaneNo")
     fun findByDtlIpAndDtlLaneNo(@Param("dtlIp") dtlIp: String, @Param("dtlLaneNo") dtlLaneNo: Int): GateDetail?
 
+    /** 사용 중인 게이트의 IP 전체 — 미등록 IP의 접속을 DB 조회 없이 거부하는 데 쓴다. */
+    @Query("select distinct d.dtlIp from GateDetail d where d.useYn = true")
+    fun findActiveDtlIps(): List<String>
+
     /**
      * IP로 대표 레인 1건을 조회한다 — SERVER 모드에서 신규 커넥션 수락 시 `dtl_type`(게이트 타입)을
      * 알아내는 데 쓴다(레거시 `SelectGateInfo`처럼 소켓 1개가 여러 레인을 실어나르므로 접속 시점에는

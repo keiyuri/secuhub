@@ -10,6 +10,12 @@ import org.springframework.data.repository.query.Param
 import org.springframework.transaction.annotation.Transactional
 
 /**
+ * 원시 프레임의 Object Code(22번째 바이트) 두 자리. 원본 클라이언트는 `02-00-7C`처럼 하이픈을 넣어 저장하므로
+ * 빼고 읽는다. 앞 65자만 보는 것은 긴 프레임 전체를 바꾸지 않기 위해서다.
+ */
+private const val OBJECT_CODE_SQL = "UPPER(SUBSTRING(REPLACE(LEFT(snd_raw, 65), '-', ''), 43, 2))"
+
+/**
  * `tb_data_snd` 리포지토리. `SendControlJob`(계획서 3.6/5.5절, QUEUED 경로)이
  * 미전송/미확인 명령을 폴링할 때 사용하고, [JpaSpecificationExecutor]는 `/control/history`
  * 조회 화면(2026-08-11, B5 죽은 링크 해소)이 동적 필터 조합에 사용한다.
@@ -17,20 +23,60 @@ import org.springframework.transaction.annotation.Transactional
 interface DataSendRepository : JpaRepository<DataSend, Long>, JpaSpecificationExecutor<DataSend> {
 
     /**
-     * 전송 대기(`snd_yn='N' AND chk_yn='N'`) 명령을 오래된 순으로 읽는다.
+     * 지금 보낼 수 있는 전송 대기 명령을 고른다. 개폐·모드·리셋 명령이 먼저이고, 그 안에서는 등록 순이다.
      *
-     * [Pageable]로 상한을 두는 이유: 장비가 장시간 끊겨 있어 대기열이 수만 건 쌓인 상태에서
-     * 전건을 한 번에 읽으면 폴링 주기(기본 1초)마다 대량 조회가 반복되어 DB가 먼저 무너진다.
-     * 레거시 `SelectSendDataServer`에는 상한이 없었다.
+     * 등록 순으로 [limit]건만 읽으면, 끊긴 게이트의 명령이나 타임존 일괄 전송이 조회 창을 다 채워
+     * 다른 게이트의 개방·리셋이 안전 창(30초)을 넘겨 실패한다. 그래서 보낼 수 없는 행을 여기서 뺀다.
+     * - 이 서버에 연결되지 않은 게이트([connectedIps]에 없는 IP)
+     * - 같은 레인에 ACK를 기다리는 명령이 있는 행
+     * - 같은 레인에서 먼저 보낼 명령이 있는 행(레인당 한 건씩만 보내므로)
      */
     @Query(
-        """
-        SELECT s FROM DataSend s
-        WHERE s.sndYn = 'N' AND s.chkYn = 'N'
-        ORDER BY s.sndId ASC
+        value = """
+        SELECT s.* FROM tb_data_snd s
+        JOIN (
+            SELECT p.snd_id, p.pri,
+                   ROW_NUMBER() OVER (PARTITION BY p.dtl_ip, p.dtl_lane_no ORDER BY p.pri, p.snd_id) AS rn
+            FROM (
+                SELECT a.snd_id, a.dtl_ip, a.dtl_lane_no,
+                       CASE WHEN $OBJECT_CODE_SQL = '4C' THEN 0 ELSE 1 END AS pri
+                FROM tb_data_snd a
+                WHERE a.snd_yn = 'N' AND a.chk_yn = 'N' AND a.dtl_ip IN (:connectedIps)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM tb_data_snd o
+                      WHERE o.snd_yn = 'Y' AND o.chk_yn = 'N'
+                        AND o.dtl_ip = a.dtl_ip AND o.dtl_lane_no = a.dtl_lane_no
+                  )
+            ) p
+        ) h ON h.snd_id = s.snd_id
+        WHERE h.rn = 1
+        ORDER BY h.pri, h.snd_id
+        LIMIT :limit
         """,
+        nativeQuery = true,
     )
-    fun findPendingCommands(pageable: Pageable): List<DataSend>
+    fun findSendableCommands(
+        @Param("connectedIps") connectedIps: Collection<String>,
+        @Param("limit") limit: Int,
+    ): List<DataSend>
+
+    /**
+     * 전송 대기 중인 개폐·모드·리셋 명령 중 [cutoff]보다 오래된 것을 실패로 확정한다.
+     *
+     * [findSendableCommands]는 끊긴 게이트의 행을 읽지 않고 레인마다 한 건만 준다. 여기서 한꺼번에 치우지 않으면
+     * 끊긴 게이트의 명령은 계속 대기로 보이고, 한 레인에 쌓인 만료 명령이 폴링마다 한 건씩만 빠져 새 명령을 막는다.
+     */
+    @Modifying
+    @Transactional
+    @Query(
+        value = """
+        UPDATE tb_data_snd SET chk_yn = 'X', version = version + 1
+        WHERE snd_yn = 'N' AND chk_yn = 'N' AND snd_date < :cutoff
+          AND $OBJECT_CODE_SQL = '4C'
+        """,
+        nativeQuery = true,
+    )
+    fun expireStaleGateSettings(@Param("cutoff") cutoff: String): Int
 
     /**
      * [from](`yyyyMMddHHmmss`) 뒤에 모드를 바꾸는 명령이 등록된 레인. 각 원소는 `[dtl_ip, dtl_lane_no]`다.
@@ -107,10 +153,10 @@ interface DataSendRepository : JpaRepository<DataSend, Long>, JpaSpecificationEx
     fun releaseClaim(@Param("id") id: Long): Int
 
     /**
-     * [findPendingCommands]가 헤드 오브 라인 차단에 빠지지 않도록, 오래도록 전송조차 되지 못한
+     * 오래도록 전송조차 되지 못한
      * 대기 명령을 일괄 실패 확정한다(코드 리뷰 지적 R-1 대응).
      *
-     * `findPendingCommands`는 `snd_id ASC LIMIT n`으로 가장 오래된 대기 행부터 읽는다. 대상
+     * 예전에는 `snd_id ASC LIMIT n`으로 가장 오래된 대기 행부터 읽었다. 대상
      * 게이트가 장시간 미접속이거나(레인 자체가 철거됨 등) 존재하지 않는 IP로 잘못 발행된 명령은
      * [GateControlDispatcher.sendPendingCommands]가 매 폴링마다 `skipped`로 건너뛸 뿐 상태를
      * 바꾸지 않는다 — 그 결과 그 행들이 폴링 창(`batchSize`)의 앞자리를 영구히 점유해, 이후

@@ -4,6 +4,7 @@ import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants
 import kr.co.securance.secuhub.common.util.HexCodec
 import kr.co.securance.secuhub.domain.entity.DataSend
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
+import kr.co.securance.secuhub.protocol.OutgoingFrameValidator
 import kr.co.securance.secuhub.protocol.SpeedGateControlCommand
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistryImpl
 import org.slf4j.LoggerFactory
@@ -182,8 +183,7 @@ class GateControlDispatcher(
 
     /**
      * 전송조차 되지 못한 채 [ControlProperties.pendingExpirySeconds]를 넘긴 대기 명령을 일괄
-     * 실패 확정한다(코드 리뷰 지적 R-1) — [sendPendingCommands]/[findPendingCommands]가 겪는
-     * 헤드 오브 라인 차단을 근본적으로 막는다. 자세한 이유는
+     * 실패 확정한다(코드 리뷰 지적 R-1) — 대상이 없는 명령이 대기열에 계속 남지 않게 한다. 자세한 이유는
      * [kr.co.securance.secuhub.domain.repository.DataSendRepository.expireStalePending] 참고.
      *
      * 단일 벌크 UPDATE라 DB 레벨에서 직렬화되므로 다중 인스턴스에서 동시에 돌아도 안전하다.
@@ -199,7 +199,19 @@ class GateControlDispatcher(
                 properties.pendingExpirySeconds, expired,
             )
         }
-        return expired
+
+        val safetyCutoff = LocalDateTime.now(clock)
+            .minusSeconds(properties.safetyWindowSeconds)
+            .format(GateControlDateFormats.SEND_DATE)
+        val unsafe = dataSendRepository.expireStaleGateSettings(safetyCutoff)
+        if (unsafe > 0) {
+            logger.warn("안전 창({}초)을 넘긴 제어 명령을 보내지 않고 실패 확정했습니다: {}건", properties.safetyWindowSeconds, unsafe)
+        }
+
+        // 일괄 UPDATE는 어떤 행이 끝났는지 알려 주지 않는다. 대기 유효기간과 ACK 제한을 모두 넘긴 추적은 버린다.
+        val trackingCutoff = clock.instant().minusSeconds(properties.pendingExpirySeconds + properties.ackTimeoutSeconds)
+        lastSentAt.filterValues { it < trackingCutoff }.keys.forEach(::clearTracking)
+        return expired + unsafe
     }
 
     /**
@@ -380,7 +392,9 @@ class GateControlDispatcher(
 
     /** 전송 대기 명령을 게이트로 내보낸다. */
     private fun sendPendingCommands(): Pair<Int, Int> {
-        val pending = dataSendRepository.findPendingCommands(PageRequest.of(0, properties.batchSize))
+        val connectedIps = registry.allConnections().map { it.dtlIp }
+        if (connectedIps.isEmpty()) return 0 to 0
+        val pending = dataSendRepository.findSendableCommands(connectedIps, properties.batchSize)
         if (pending.isEmpty()) return 0 to 0
 
         val now = clock.instant()
@@ -411,6 +425,7 @@ class GateControlDispatcher(
             val sndId = command.sndId ?: continue
             val laneKey = command.dtlIp to command.dtlLaneNo
 
+            // 만료 명령은 앞에서 한꺼번에 치웠지만, 그 뒤 여기까지 오는 사이에 창을 넘길 수 있다.
             // 레인 대기·미접속 판단보다 먼저 본다 — 그러지 않으면 늦은 명령이 재접속 순간에 실행된다.
             // 연결이 없는 서버가 확정해도 된다. 미전송 행만 막을 뿐 실행시키지 않고, 게이트가 연결된 서버도 같은 기준을 쓴다.
             if (command.sndDate < safetyCutoff && isGateSetting(command.sndRaw)) {
@@ -475,6 +490,18 @@ class GateControlDispatcher(
                 logger.error("제어 명령의 원시 데이터가 비어 있습니다: snd_id={}", sndId)
                 continue
             }
+            val rejected = OutgoingFrameValidator.rejectReason(packet, command.dtlLaneNo)
+            if (rejected != null) {
+                command.sndYn = DataSend.YES
+                command.chkYn = DataSend.FAILED
+                if (!trySave(command, "형식오류")) continue
+                clearTracking(sndId)
+                logger.error(
+                    "게이트[{}] 레인 {} 제어 명령을 보내지 않고 실패 확정 — {}: snd_id={}, cmd={}",
+                    command.dtlIp, command.dtlLaneNo, rejected, sndId, command.sndTypeCd,
+                )
+                continue
+            }
 
             if (registry.findConnection(command.dtlIp) == null) {
                 // 장비 미접속 — 대기 상태로 남겨 재접속 후 자연히 전송되게 한다.
@@ -530,9 +557,11 @@ class GateControlDispatcher(
     }
 
     private fun isGateSetting(sndRaw: String): Boolean {
+        // 원본 클라이언트는 하이픈을 넣어 저장한다. 빼지 않으면 개방·리셋을 알아보지 못해 안전 창이 걸리지 않는다.
+        val hex = sndRaw.replace("-", "")
         val offset = SpeedGateProtocolConstants.HeaderOffset.OBJECT_CODE * 2
-        if (sndRaw.length < offset + 2) return false
-        return sndRaw.substring(offset, offset + 2).toIntOrNull(16) ==
+        if (hex.length < offset + 2) return false
+        return hex.substring(offset, offset + 2).toIntOrNull(16) ==
             (SpeedGateProtocolConstants.ObjectCode.GATE_SETTING.toInt() and 0xFF)
     }
 

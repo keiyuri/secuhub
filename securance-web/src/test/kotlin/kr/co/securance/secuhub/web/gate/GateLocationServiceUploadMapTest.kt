@@ -4,7 +4,9 @@ import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.TestJpaApplication
 import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.repository.GateLocationRepository
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -58,8 +60,8 @@ class GateLocationServiceUploadMapTest {
         service = GateLocationService(locationRepository, scopeProviderOf(), imageDir.toString())
     }
 
-    private fun pngBytes(): ByteArray {
-        val image = BufferedImage(10, 10, BufferedImage.TYPE_INT_RGB)
+    private fun pngBytes(width: Int = 10, height: Int = 10): ByteArray {
+        val image = BufferedImage(width, height, BufferedImage.TYPE_BYTE_BINARY)
         return ByteArrayOutputStream().use { out ->
             ImageIO.write(image, "png", out)
             out.toByteArray()
@@ -87,5 +89,44 @@ class GateLocationServiceUploadMapTest {
 
         // 커밋 후 — 더 이상 참조되지 않는 옛 파일이 실제로 정리돼야 한다.
         assertFalse(oldFile.exists(), "커밋 후에는 옛 배치도 파일이 삭제돼야 한다")
+    }
+
+    private fun upload(bytes: ByteArray, name: String = "new.png"): GateLocation {
+        val location = locationRepository.saveAndFlush(GateLocation(locName = "테스트위치"))
+        service.uploadMap(location.locId!!, MockMultipartFile("file", name, "image/png", bytes))
+        return location
+    }
+
+    @Test
+    fun `가로나 세로가 한도를 넘는 이미지는 거부하고 파일을 남기지 않는다`() {
+        for ((width, height) in listOf(8001 to 1, 1 to 8001)) {
+            val ex = assertThrows(IllegalArgumentException::class.java) { upload(pngBytes(width, height)) }
+            assertTrue(ex.message!!.contains("8000"), ex.message)
+        }
+        assertEquals(0, imageDir.toFile().list()!!.size)
+    }
+
+    @Test
+    fun `한도와 같은 크기는 받고 원본 크기를 기록한다`() {
+        val location = upload(pngBytes(8000, 3))
+
+        assertEquals(8000, location.locMapWidth)
+        assertEquals(3, location.locMapHeight)
+    }
+
+    @Test
+    fun `헤더만 있고 내용이 잘린 이미지는 거부하고 파일을 남기지 않는다`() {
+        val bytes = pngBytes(500, 500)
+
+        assertThrows(Exception::class.java) { upload(bytes.copyOf(45)) }
+
+        assertEquals(0, imageDir.toFile().list()!!.size)
+    }
+
+    @Test
+    fun `이미지가 아닌 파일은 거부하고 파일을 남기지 않는다`() {
+        assertThrows(IllegalArgumentException::class.java) { upload("not image".toByteArray()) }
+
+        assertEquals(0, imageDir.toFile().list()!!.size)
     }
 }

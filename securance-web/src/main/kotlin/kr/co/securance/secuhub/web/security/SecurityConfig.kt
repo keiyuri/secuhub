@@ -184,8 +184,8 @@ class SecurityConfig {
             // 클릭재킹 방어는 유지하면서 동일 출처 iframe만 허용하도록 SAMEORIGIN으로 좁힌다.
             headers {
                 frameOptions { sameOrigin = true }
-                // HSTS는 포트를 가리지 않고 호스트 전체에 1년간 적용된다. 같은 서버에 HTTP로만 여는
-                // 다른 화면이 있으면 그 화면까지 브라우저에서 막히므로 설정으로 켠 곳에서만 보낸다.
+                // HSTS는 서버가 아니라 도메인 단위로 모든 포트에 1년간 적용된다. 공유기가 다른 포트를
+                // 다른 장비로 넘기면 그 장비의 HTTP 화면까지 막힐 수 있어, 설정으로 켠 곳에서만 보낸다.
                 httpStrictTransportSecurity {
                     if (securitySettings.hstsEnabled) {
                         // 이 앱이 관리하지 않는 하위 도메인까지 HTTPS를 강제하지 않는다.

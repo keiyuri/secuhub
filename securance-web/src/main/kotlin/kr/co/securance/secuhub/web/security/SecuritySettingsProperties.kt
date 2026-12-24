@@ -35,9 +35,10 @@ data class SecuritySettingsProperties(
     val gateControlIdleLoginMinutes: Long = 30,
 
     /**
-     * true면 HTTPS 응답에 HSTS 헤더를 보내, 브라우저가 1년간 이 호스트를 HTTPS로만 열게 한다.
-     * 포트를 가리지 않고 한 번 받은 브라우저에서는 서버 설정을 꺼도 바로 풀리지 않으므로, 같은
-     * 호스트에 HTTP로만 여는 화면이 없을 때만 켠다. 그래서 기본값은 false다.
+     * true면 HTTPS 응답에 HSTS 헤더를 보내, 브라우저가 1년간 이 도메인을 HTTPS로만 열게 한다.
+     * 포트를 가리지 않아 같은 도메인으로 연결되는 다른 장비에도 적용되고, 한 번 받은 브라우저에서는
+     * 서버 설정을 꺼도 바로 풀리지 않는다. 같은 도메인에 HTTP로만 여는 화면이 없을 때만 켠다.
+     * 그래서 기본값은 false다.
      */
     val hstsEnabled: Boolean = false,
 )

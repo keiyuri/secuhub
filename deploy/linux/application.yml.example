@@ -13,7 +13,8 @@ server:
 
 securance:
   security:
-    # 이 서버는 80번에서 HTTP 화면을 함께 열어 끈다. 켜면 그 화면이 브라우저에서 1년간 막힌다.
+    # HSTS는 도메인의 모든 포트에 1년간 적용된다. 외부 주소의 80번은 공유기가 다른 장비(NAS)로
+    # 넘기므로, 켜면 그 장비의 HTTP 화면까지 브라우저에서 막힐 수 있어 끈다.
     hsts-enabled: false
   server:
     # 같은 서버의 SecurePro가 28010을 쓰므로 겹치지 않는 포트를 쓴다.

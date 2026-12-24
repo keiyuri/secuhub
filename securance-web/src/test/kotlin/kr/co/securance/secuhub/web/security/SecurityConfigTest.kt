@@ -87,7 +87,7 @@ class SecurityConfigTest {
 
     @Test
     fun `설정이 없으면 HTTPS 응답에도 HSTS 헤더를 보내지 않는다`() {
-        // HSTS는 포트를 가리지 않아, 켜면 같은 호스트의 다른 HTTP 화면까지 브라우저에서 막힌다.
+        // HSTS는 도메인 단위라, 켜면 같은 도메인의 다른 포트에 연결된 장비의 HTTP 화면까지 막힐 수 있다.
         mockMvc.get("/login") { secure = true }.andExpect {
             status { isOk() }
             header { doesNotExist("Strict-Transport-Security") }

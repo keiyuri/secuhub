@@ -62,6 +62,19 @@ describe('대시보드 위치 지도', () => {
     expect(labels().every((label) => label.startsWith('◌'))).toBe(true);
   });
 
+  test('멈춘 옛 요청이 끊겨도 그 뒤에 받은 상태를 덮지 않는다', async () => {
+    await load();
+    fetch.mockImplementationOnce((url, options) => new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new Error('abort')));
+    }));
+    await vi.advanceTimersByTimeAsync(5000);
+    // 다음 두 주기는 정상으로 받고, 그 뒤 주기의 응답이 오기 전에 옛 요청이 끊긴다.
+    await vi.advanceTimersByTimeAsync(10000);
+    fetch.mockImplementation(() => new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(labels()[2]).toBe('● 옥상');
+  });
+
   test('상태를 읽지 못하면 확인 불가로 되돌린다', async () => {
     await load();
     response = () => Promise.resolve({ ok: false, status: 500 });

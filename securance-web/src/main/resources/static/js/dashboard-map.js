@@ -41,9 +41,20 @@
     });
   }
 
+  // 응답은 보낸 순서대로 오지 않는다. 멈췄다가 뒤늦게 끊긴 옛 요청이 그 뒤에 받은 상태를 덮지 않게 한다.
+  var lastSent = 0;
+  var lastApplied = 0;
+
+  function applyInOrder(order, section, statuses) {
+    if (order < lastApplied) return;
+    lastApplied = order;
+    apply(section, statuses);
+  }
+
   function refresh() {
     var section = currentSection();
     if (document.hidden || !section) return;
+    var order = ++lastSent;
     var controller = new AbortController();
     var timeout = setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS);
     fetch('/gates/locations/' + section.getAttribute('data-loc-id') + '/map/status',
@@ -52,9 +63,9 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.json();
       })
-      .then(function (list) { apply(section, list); })
+      .then(function (list) { applyInOrder(order, section, list); })
       // 읽지 못하면 이전 색이 현재 상태로 보이지 않게 확인 불가로 되돌린다.
-      .catch(function () { apply(section, null); })
+      .catch(function () { applyInOrder(order, section, null); })
       .finally(function () { clearTimeout(timeout); });
   }
 

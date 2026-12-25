@@ -7,6 +7,7 @@ import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.OprStatusRepository
+import kr.co.securance.secuhub.server.config.ServerModeConfig
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistryImpl
 import kr.co.securance.secuhub.server.control.GateLastModeLookup
 import kr.co.securance.secuhub.web.security.scopeProviderOf
@@ -62,7 +63,7 @@ class GateResetLookupFailureTest {
         )
         val detailRepository = mock(GateDetailRepository::class.java)
         `when`(detailRepository.findById(42L)).thenReturn(Optional.of(detail))
-        val lookup = GateLastModeLookup(mock(GateConnectionRegistryImpl::class.java), oprStatusRepository)
+        val lookup = GateLastModeLookup(mock(GateConnectionRegistryImpl::class.java), oprStatusRepository, ServerModeConfig())
         val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf(), lookup)
 
         try {

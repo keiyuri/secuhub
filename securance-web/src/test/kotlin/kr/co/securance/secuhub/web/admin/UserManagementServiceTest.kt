@@ -287,14 +287,13 @@ class UserManagementServiceTest {
     @Test
     fun `등록하면 작업자와 대상과 권한을 기록하고 비밀번호는 남기지 않는다`() {
         val service = auditService(mock(AppUserRepository::class.java))
-        val form = UserForm(userId = "new\nuser", userName = "새 사용자", password = "secret123", authAdmin = true)
+        val form = UserForm(userId = "new-user", userName = "새 사용자", password = "secret123", authAdmin = true)
 
         val line = auditOf { service.create(form, currentUserId = "admin") }.single()
 
         assertTrue(line.contains("작업자=admin"), line)
         assertTrue(line.contains("관리=Y"), line)
-        // 줄바꿈이 든 아이디로 가짜 기록을 끼워 넣지 못하게 한다.
-        assertTrue(line.contains("대상=new_user"), line)
+        assertTrue(line.contains("대상=new-user"), line)
         assertFalse(line.contains("secret123") || line.contains("new-hash"), line)
     }
 
@@ -329,6 +328,16 @@ class UserManagementServiceTest {
     }
 
     @Test
+    fun `이미 있는 계정의 아이디에 줄바꿈이 있어도 가짜 기록을 끼워 넣지 못한다`() {
+        val repository = mock(AppUserRepository::class.java)
+        `when`(repository.findById("old\nuser")).thenReturn(Optional.of(user(userId = "old\nuser")))
+
+        val line = auditOf { auditService(repository).delete("old\nuser", currentUserId = "admin") }.single()
+
+        assertTrue(line.contains("대상=old_user"), line)
+    }
+
+    @Test
     fun `트랜잭션이 커밋된 뒤에만 기록한다`() {
         val service = auditService(mock(AppUserRepository::class.java))
         TransactionSynchronizationManager.initSynchronization()
@@ -341,5 +350,48 @@ class UserManagementServiceTest {
         } finally {
             TransactionSynchronizationManager.clearSynchronization()
         }
+    }
+
+    /** 아이디가 주소 경로에 들어가므로, 방화벽이 막는 문자가 있으면 등록한 뒤 수정·삭제할 수 없다. */
+    @Test
+    fun `수정 주소로 쓸 수 없는 아이디는 등록을 거부한다`() {
+        val userRepository = mock(AppUserRepository::class.java)
+        val passwordEncoder = mock(PasswordEncoder::class.java)
+        `when`(passwordEncoder.encode("abcd1234")).thenReturn("encoded")
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
+
+        for (id in listOf("a/b", "a\\b", "a;b", "a%b", "a\nb", ".", "..")) {
+            assertFalse(opensEditPage(id), "방화벽이 막지 않는다: $id")
+            assertThrows<IllegalArgumentException>(id) {
+                service.create(UserForm(userId = id, password = "abcd1234", userName = "이름"))
+            }
+        }
+        // 로그인 필터가 아이디의 앞뒤 공백을 잘라 내므로 이런 계정은 로그인할 수 없다.
+        for (id in listOf(" lead", "trail ")) {
+            assertThrows<IllegalArgumentException>(id) {
+                service.create(UserForm(userId = id, password = "abcd1234", userName = "이름"))
+            }
+        }
+        verify(userRepository, never()).save(org.mockito.ArgumentMatchers.any())
+    }
+
+    @Test
+    fun `한글과 기호가 든 아이디는 그대로 등록된다`() {
+        val userRepository = mock(AppUserRepository::class.java)
+        val passwordEncoder = mock(PasswordEncoder::class.java)
+        `when`(passwordEncoder.encode("abcd1234")).thenReturn("encoded")
+        val service = UserManagementService(userRepository, passwordEncoder, scopeProviderOf(), SessionRegistryImpl(), scopeOptions())
+
+        for (id in listOf("관리자1", "kim.lee", "a-b_c@d", "a b", "a+b", "a?b", "a#b")) {
+            assertTrue(opensEditPage(id), "방화벽이 막는다: $id")
+            service.create(UserForm(userId = id, password = "abcd1234", userName = "이름"))
+        }
+    }
+
+    private fun opensEditPage(userId: String): Boolean {
+        val uri = "/admin/users/" + org.springframework.web.util.UriUtils.encodePathSegment(userId, Charsets.UTF_8) + "/edit"
+        val request = org.springframework.mock.web.MockHttpServletRequest("GET", uri)
+        request.servletPath = "/admin/users/$userId/edit"
+        return runCatching { org.springframework.security.web.firewall.StrictHttpFirewall().getFirewalledRequest(request) }.isSuccess
     }
 }

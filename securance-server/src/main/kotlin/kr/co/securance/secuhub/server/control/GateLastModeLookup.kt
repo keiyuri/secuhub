@@ -5,6 +5,7 @@ import kr.co.securance.secuhub.protocol.GateLastMode
 import kr.co.securance.secuhub.protocol.GateStatusAnalyzer
 import kr.co.securance.secuhub.protocol.PacketDiffer
 import kr.co.securance.secuhub.protocol.SpeedGateControlPayload
+import kr.co.securance.secuhub.server.config.ServerModeConfig
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistryImpl
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Component
 class GateLastModeLookup(
     private val registry: GateConnectionRegistryImpl,
     private val oprStatusRepository: OprStatusRepository,
+    private val config: ServerModeConfig,
 ) {
     private val logger = LoggerFactory.getLogger(GateLastModeLookup::class.java)
 
@@ -44,10 +46,19 @@ class GateLastModeLookup(
         return mode
     }
 
-    /** 리셋이면 마지막 모드를 붙인 페이로드. 다른 명령은 조회하지 않는다. */
+    /** 리셋이면 마지막 모드와 설정한 리셋 배치를 붙인 페이로드. 다른 명령은 조회하지 않는다. */
     fun payloadOf(request: GateControlRequest): SpeedGateControlPayload =
         if (request.command.isReset) {
-            request.payload.copy(lastMode = find(request.dtlIp, request.dtlLaneNo))
+            if (request.command.isAcFallback(config.resetLayout)) {
+                logger.warn(
+                    "게이트[{}] 레인 {} {} 리셋은 SPEC 배치에 칸이 없어 AC 전원 리셋으로 보냅니다.",
+                    request.dtlIp, request.dtlLaneNo, request.command.legacyCode,
+                )
+            }
+            request.payload.copy(
+                lastMode = find(request.dtlIp, request.dtlLaneNo),
+                resetLayout = config.resetLayout,
+            )
         } else {
             request.payload
         }

@@ -1,9 +1,11 @@
 package kr.co.securance.secuhub.server.tcp
 
 import kr.co.securance.secuhub.common.util.HexCodec
+import kr.co.securance.secuhub.protocol.LogEventCodec
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -27,7 +29,7 @@ class GateLogSpool(
     @Synchronized
     fun append(logs: SpooledGateLogs) {
         Files.createDirectories(directory.toPath())
-        pending.appendText("${logs.dtlIp}\t${logs.entryCount}\t${HexCodec.toHex(logs.data)}\n")
+        pending.appendLines(listOf("${logs.dtlIp}\t${logs.entryCount}\t${HexCodec.toHex(logs.data)}"))
     }
 
     /**
@@ -48,7 +50,7 @@ class GateLogSpool(
         for (line in lines) {
             val logs = parse(line)
             if (logs == null) {
-                File(directory, "rejected.tsv").appendText("$line\n")
+                File(directory, "rejected.tsv").appendLines(listOf(line))
             } else if (!save(logs)) {
                 break
             }
@@ -56,10 +58,22 @@ class GateLogSpool(
         }
         synchronized(this) {
             val rest = lines.drop(done)
-            if (rest.isNotEmpty()) pending.appendText(rest.joinToString("") { "$it\n" })
+            if (rest.isNotEmpty()) pending.appendLines(rest)
             Files.delete(replaying.toPath())
         }
         return done
+    }
+
+    /**
+     * 앞선 쓰기가 디스크 부족이나 강제 종료로 줄 중간에서 끊겼으면 줄을 먼저 나눈다.
+     * 그대로 붙이면 온전한 새 줄까지 읽을 수 없게 된다.
+     */
+    private fun File.appendLines(lines: List<String>) {
+        val torn = length() > 0 && RandomAccessFile(this, "r").use {
+            it.seek(it.length() - 1)
+            it.read() != '\n'.code
+        }
+        appendText(lines.joinToString("", prefix = if (torn) "\n" else "") { "$it\n" })
     }
 
     private fun parse(line: String): SpooledGateLogs? {
@@ -67,6 +81,8 @@ class GateLogSpool(
         if (parts.size != 3) return null
         val count = parts[1].toIntOrNull() ?: return null
         val data = runCatching { HexCodec.fromHex(parts[2]) }.getOrNull() ?: return null
+        // 쓰다가 끊긴 줄도 16진수로는 올바를 수 있다. 일부 엔트리만 저장하고 끝내지 않도록 길이까지 맞아야 받는다.
+        if (count <= 0 || data.size != count * LogEventCodec.ENTRY_LENGTH) return null
         return SpooledGateLogs(parts[0], count, data)
     }
 }

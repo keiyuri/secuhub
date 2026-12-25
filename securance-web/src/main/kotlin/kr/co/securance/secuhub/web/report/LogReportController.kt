@@ -43,7 +43,7 @@ import java.time.format.DateTimeFormatter
  *     [buildDescription]에서 조립하고, 레거시가 빈 설명 행을 결과에서 제외하던 것과 동일하게
  *     [LogSearchFilter.toSpecification]에서 desc_* 전체가 비어있는 행은 걸러낸다.
  *   - 조회기간은 레거시와 동일하게 기본 "전일~내일", 최대 3개월 제한(초과 시 안내 후 fromDate를
- *     전일로 되돌림)을 그대로 재현한다.
+ *     기본값으로 되돌림)을 따른다. 기본 시작일은 종료일 이틀 전이라 종료일이 내일이면 레거시와 같은 전일이다.
  */
 data class LogSearchFilter(
     val locId: Long? = null,
@@ -211,12 +211,14 @@ class LogReportController(
     ): LogSearchFilter {
         // 레거시 기본값: 전일~내일.
         val to = toDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now().plusDays(1)
-        var from = fromDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now().minusDays(1)
+        // 종료일 기준으로 잡아야 과거 종료일을 골라도 시작일이 더 늦어지지 않는다. 종료일이 내일(기본값)이면 전일이 된다.
+        val defaultFrom = to.minusDays(2)
+        var from = fromDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: defaultFrom
 
-        // 레거시: 조회기간이 3개월을 넘으면 "최근 3개월까지만 조회 가능" 안내 후 fromDate를 전일로 되돌린다.
+        // 레거시: 조회기간이 3개월을 넘으면 "최근 3개월까지만 조회 가능" 안내 후 fromDate를 기본값으로 되돌린다.
         if (from.isBefore(to.minusMonths(3))) {
             model.addAttribute("error", "최근 3개월까지만 조회 가능합니다.")
-            from = LocalDate.now().minusDays(1)
+            from = defaultFrom
         }
         return LogSearchFilter(locId, grpId, dtlIp, analType, from, to)
     }

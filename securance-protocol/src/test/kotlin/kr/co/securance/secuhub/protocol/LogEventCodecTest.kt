@@ -81,4 +81,12 @@ class LogEventCodecTest {
 
         assertEquals(null, event.eventTime)
     }
+
+    @Test
+    fun `BCD가 아닌 시각은 정상 시각으로 바꿔 읽지 않는다`() {
+        // 시 0x1A는 BCD가 아니다. 그대로 계산하면 20시가 된다.
+        val corrupted = HexCodec.fromHex(sampleHex).also { it[13] = 0x1A }
+
+        assertEquals(null, LogEventCodec.decode(corrupted).eventTime)
+    }
 }

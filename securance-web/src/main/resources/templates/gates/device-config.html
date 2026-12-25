@@ -95,7 +95,7 @@
             <div class="col-auto"><button type="submit" class="btn btn-sm btn-warning">적용</button></div>
           </form>
           <form th:action="${base} + '/name'" method="post" class="row g-2 align-items-end">
-            <div class="col-auto"><input type="text" name="name" maxlength="32" pattern="[ -~]*" class="form-control form-control-sm" placeholder="이름(영문·숫자 32자)" aria-label="이름"/></div>
+            <div class="col-auto"><input type="text" name="name" required maxlength="32" pattern="[ -~]*[!-~][ -~]*" class="form-control form-control-sm" placeholder="이름(영문·숫자 32자)" aria-label="이름"/></div>
             <div class="col-12" th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
             <div class="col-auto"><button type="submit" class="btn btn-sm btn-warning">이름 적용</button></div>
           </form>

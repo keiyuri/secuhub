@@ -82,7 +82,7 @@ class SpeedGatePacketReassemblerTest {
         val reassembler = SpeedGatePacketReassembler()
         val packet = samplePacket()
 
-        // 길이 필드는 유효 범위(31~65536) 안이지만 Tail(0x08,0x03)이 깨진 가짜 패킷(40바이트).
+        // 길이 필드는 유효 범위(31~8192) 안이지만 Tail(0x08,0x03)이 깨진 가짜 패킷(40바이트).
         // 본문에 0x02(STX와 동일값)가 섞이지 않도록 0x01로만 채워 재동기화 경로만 검증한다.
         val fakeLength = 40
         val fake = ByteArray(fakeLength) { 0x01 }
@@ -124,9 +124,9 @@ class SpeedGatePacketReassemblerTest {
         val reassembler = SpeedGatePacketReassembler(maxBufferSize = maxBufferSize)
         val realPacket = samplePacket()
 
-        // 유효 범위(31~65536) 안이지만 실제로는 절대 채워지지 않을 큰 길이를 선언하는 가짜 STX(3바이트) —
+        // 유효 범위(31~8192) 안이지만 실제로는 절대 채워지지 않을 큰 길이를 선언하는 가짜 STX(3바이트) —
         // 재조립기가 "완성 대기" 상태에 들어가게 만든다.
-        val stalledLength = 64_000
+        val stalledLength = 8_000
         val fakeStx = byteArrayOf(
             SpeedGateProtocolConstants.STX,
             ((stalledLength ushr 8) and 0xFF).toByte(),
@@ -210,5 +210,69 @@ class SpeedGatePacketReassemblerTest {
         val extracted = reassembler.append(packet.copyOfRange(10, packet.size))
         assertEquals(1, extracted.size)
         assertTrue(packet.contentEquals(extracted[0]), "호출자의 배열 변형이 재조립기 내부 상태를 오염시켰습니다.")
+    }
+
+    @Test
+    fun `장비가 보낼 수 없는 길이를 선언한 가짜 STX는 뒤의 정상 패킷을 붙잡지 않는다`() {
+        val reassembler = SpeedGatePacketReassembler()
+        val packet = samplePacket()
+        val fakeStx = byteArrayOf(SpeedGateProtocolConstants.STX, 0x20, 0x01) // 8193
+
+        val extracted = reassembler.append(fakeStx + packet)
+
+        assertEquals(1, extracted.size)
+        assertTrue(packet.contentEquals(extracted[0]))
+    }
+
+    /** 유효 범위의 길이(8000)를 선언하지만 끝내 완성되지 않는 가짜 STX. */
+    private val stalledStx = byteArrayOf(SpeedGateProtocolConstants.STX, 0x1F, 0x40)
+
+    @Test
+    fun `완성되지 않는 가짜 STX는 2초 뒤 버리고 붙잡힌 정상 패킷을 모두 꺼낸다`() {
+        var now = 1_000L
+        val reassembler = SpeedGatePacketReassembler(nowMs = { now })
+        val packet = samplePacket()
+
+        assertEquals(0, reassembler.append(stalledStx + packet).size)
+        now += 1_999
+        assertEquals(0, reassembler.append(packet).size, "정상 분할 수신일 수 있는 동안은 기다린다")
+        now += 1
+        val extracted = reassembler.append(packet)
+
+        assertEquals(3, extracted.size)
+        extracted.forEach { assertTrue(packet.contentEquals(it)) }
+        assertEquals(0, reassembler.pendingByteCount())
+    }
+
+    @Test
+    fun `느리게 오는 정상 패킷은 안에 온전한 패킷이 없으면 버리지 않는다`() {
+        var now = 1_000L
+        val reassembler = SpeedGatePacketReassembler(nowMs = { now })
+        val packet = samplePacket()
+
+        assertEquals(0, reassembler.append(packet.copyOfRange(0, 10)).size)
+        now += 5_000
+        assertEquals(0, reassembler.append(packet.copyOfRange(10, 20)).size)
+        now += 5_000
+        val extracted = reassembler.append(packet.copyOfRange(20, packet.size))
+
+        assertEquals(1, extracted.size)
+        assertTrue(packet.contentEquals(extracted[0]))
+    }
+
+    @Test
+    fun `새 미완성 패킷의 대기 시간은 앞 패킷과 따로 잰다`() {
+        var now = 1_000L
+        val reassembler = SpeedGatePacketReassembler(nowMs = { now })
+        val packet = samplePacket()
+
+        reassembler.append(packet.copyOfRange(0, 10))
+        now += 1_900
+        // 앞 패킷이 끝나고 새 가짜 STX의 대기가 시작된다.
+        assertEquals(1, reassembler.append(packet.copyOfRange(10, packet.size) + stalledStx + packet).size)
+        now += 200
+        assertEquals(0, reassembler.append(ByteArray(0)).size)
+        now += 1_800
+        assertEquals(1, reassembler.append(ByteArray(0)).size)
     }
 }

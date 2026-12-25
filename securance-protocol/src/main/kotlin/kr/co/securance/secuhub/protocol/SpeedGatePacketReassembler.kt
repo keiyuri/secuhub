@@ -10,9 +10,16 @@ package kr.co.securance.secuhub.protocol
  * 순수 Kotlin 상태 머신이라 프레임워크 없이 단위테스트 가능하며, securance-server에서는
  * Reactor Netty의 `ByteToMessageDecoder`(또는 이에 준하는 핸들러) 안에서 커넥션별로
  * 인스턴스 하나씩 물려 사용한다(커넥션당 상태를 가지므로 공유 금지).
+ *
+ * 본문 중간의 0x02를 STX로 오인하면 임의의 길이(최대 8192)가 찰 때까지 정상 패킷이 묶인다. 같은 미완성 프레임이
+ * [INCOMPLETE_STALL_MS] 넘게 완성되지 않고 그 뒤에 체크섬까지 맞는 패킷이 있으면 가짜로 보고 버린다(GateControl·SecurePro와
+ * 같은 규칙). 시간을 두는 이유는 프레임처럼 보이는 바이트를 담은 정상 패킷이 나뉘어 오는 중일 수 있어서다.
+ *
+ * @param nowMs 단조 증가 시계(ms). 시험에서 바꾼다.
  */
 class SpeedGatePacketReassembler(
     private val maxBufferSize: Int = SpeedGateProtocolConstants.MAX_REASSEMBLY_BUFFER_SIZE,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : PacketReassembler {
     // 누적 버퍼를 매 append마다 `buffer + chunk`로 통째로 재할당하던 이전 구현은, 한 패킷이 여러
     // 작은 조각(극단적으로는 1바이트씩)으로 나뉘어 도착하는 스트리밍 시나리오에서 매번 지금까지
@@ -22,6 +29,10 @@ class SpeedGatePacketReassembler(
     // `buffer[i]`/`buffer.size` 참조를 `data[i]`/`size`로 바꾼 것 외에 동일하다.
     private var data: ByteArray = ByteArray(0)
     private var size: Int = 0
+
+    /** 버퍼 맨 앞의 미완성 프레임을 기다리기 시작한 시각. 기다리지 않으면 null. */
+    private var incompleteSinceMs: Long? = null
+    private var lastResyncScanMs: Long? = null
 
     /**
      * 새로 수신한 바이트를 누적 버퍼에 더하고, 그 결과 완성된 패킷들을 순서대로 반환한다.
@@ -36,6 +47,7 @@ class SpeedGatePacketReassembler(
 
         val packets = mutableListOf<ByteArray>()
         var cursor = 0
+        var waitingIncomplete = false
 
         while (true) {
             val stxIndex = findStx(cursor) ?: break
@@ -58,6 +70,12 @@ class SpeedGatePacketReassembler(
             // 패킷 전체가 아직 도착하지 않았으면 다음 append를 기다린다.
             if (size - stxIndex < declaredLength) {
                 cursor = stxIndex
+                val recovered = validPacketBehindStalled(stxIndex)
+                if (recovered != null) {
+                    cursor = recovered
+                    continue
+                }
+                waitingIncomplete = true
                 break
             }
 
@@ -75,6 +93,7 @@ class SpeedGatePacketReassembler(
             cursor = stxIndex + declaredLength
         }
 
+        if (!waitingIncomplete) incompleteSinceMs = null
         compact(cursor)
 
         if (size > maxBufferSize) {
@@ -86,6 +105,7 @@ class SpeedGatePacketReassembler(
             // 정상 패킷을 살릴 수 있다. 재동기화할 STX가 전혀 없으면(순수 잡음) 그때는 전량 폐기한다.
             val resyncIndex = findStx(1)
             compact(resyncIndex ?: size)
+            incompleteSinceMs = null
         }
 
         return packets
@@ -93,6 +113,32 @@ class SpeedGatePacketReassembler(
 
     /** 현재 누적 버퍼에 남아있는(아직 완성되지 않은) 바이트 수. 테스트/모니터링용. */
     fun pendingByteCount(): Int = size
+
+    /** 미완성 프레임이 오래 멈춰 있으면 그 뒤의 온전한 패킷 위치를, 더 기다려야 하면 null을 돌려준다. */
+    private fun validPacketBehindStalled(stxIndex: Int): Int? {
+        val now = nowMs()
+        val since = incompleteSinceMs
+        // 기다리던 프레임은 압축 뒤 항상 버퍼 맨 앞에 있다. 앞이 아니면 이번에 처음 보는 프레임이다.
+        if (stxIndex != 0 || since == null) {
+            incompleteSinceMs = now
+            return null
+        }
+        if (now - since < INCOMPLETE_STALL_MS) return null
+        // 작은 조각을 계속 보내 매번 버퍼 전체를 다시 훑게 만드는 것을 막는다.
+        if (lastResyncScanMs?.let { now - it < RESYNC_SCAN_INTERVAL_MS } == true) return null
+        lastResyncScanMs = now
+        return (stxIndex + 1..size - SpeedGateProtocolConstants.MIN_PACKET_LENGTH).firstOrNull(::isValidPacketAt)
+    }
+
+    private fun isValidPacketAt(start: Int): Boolean {
+        if (data[start] != SpeedGateProtocolConstants.STX) return false
+        val length = readPacketLength(start)
+        if (length !in SpeedGateProtocolConstants.MIN_PACKET_LENGTH..SpeedGateProtocolConstants.MAX_PACKET_LENGTH) return false
+        val end = start + length
+        if (end > size) return false
+        if (data[end - 2] != SpeedGateProtocolConstants.PACKET_CHECKSUM_FIXED || data[end - 1] != SpeedGateProtocolConstants.ETX) return false
+        return SpeedGatePacketCodec.verifyChecksum(data.copyOfRange(start, end))
+    }
 
     private fun findStx(from: Int): Int? {
         for (i in from until size) {
@@ -127,5 +173,7 @@ class SpeedGatePacketReassembler(
 
     companion object {
         private const val INITIAL_CAPACITY = 256
+        private const val INCOMPLETE_STALL_MS = 2_000L
+        private const val RESYNC_SCAN_INTERVAL_MS = 500L
     }
 }

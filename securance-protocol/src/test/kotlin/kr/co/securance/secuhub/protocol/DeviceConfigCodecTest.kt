@@ -82,4 +82,10 @@ class DeviceConfigCodecTest {
     }
 
     private fun bytes(hex: String): ByteArray = hex.split("-").map { it.toInt(16).toByte() }.toByteArray()
+
+    @Test
+    fun `빈 이름은 장치의 이름을 지우므로 만들지 않는다`() {
+        assertFailsWith<IllegalArgumentException> { DeviceConfigCodec.buildFunctionName(1, "") }
+        assertFailsWith<IllegalArgumentException> { DeviceConfigCodec.buildFunctionName(1, "   ") }
+    }
 }

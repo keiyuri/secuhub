@@ -133,6 +133,42 @@ class PacketDifferTest {
         assertEquals(listOf(1, 2, 3), PacketDiffer.laneNumbersOf(packet))
     }
 
+    /** 레인 수를 0으로 선언하고 상태 블록 [blocks]개와 로그 [logs]건을 실은 패킷. */
+    private fun zeroLanePacket(blocks: Int, logs: Int): ByteArray {
+        val body = ByteArray(
+            SpeedGateProtocolConstants.DATA_INFO_LENGTH +
+                blocks * SpeedGateProtocolConstants.STATUS_DATA_LENGTH +
+                logs * SpeedGateProtocolConstants.LOG_ENTRY_LENGTH,
+        )
+        if (blocks > 0) body[SpeedGateProtocolConstants.DATA_INFO_LENGTH] = 1 // GATE LANE NUMBER
+        return SpeedGatePacketCodec.buildPacket(
+            address = SpeedGatePacketCodec.buildAddress(comSlot = 1, controller = 1, deviceNumber = 1),
+            command1 = SpeedGateProtocolConstants.Command1.SEND_DATA,
+            command2 = SpeedGateProtocolConstants.Command2.READ,
+            objectCode = SpeedGateProtocolConstants.ObjectCode.GATE_STATUS,
+            dataInfoLength = SpeedGateProtocolConstants.DATA_INFO_LENGTH,
+            dataCount = logs,
+            dataLength = SpeedGateProtocolConstants.LOG_ENTRY_LENGTH,
+            payload = body,
+        )
+    }
+
+    @Test
+    fun `레인 수 0은 상태 블록이 실려 있으면 1로 본다`() {
+        for (logs in 0..3) {
+            assertEquals(1, PacketDiffer.laneCountOf(zeroLanePacket(blocks = 1, logs = logs)), "로그 ${logs}건")
+        }
+        assertEquals(listOf(1), PacketDiffer.laneNumbersOf(zeroLanePacket(blocks = 1, logs = 0)))
+        assertEquals(1, GateStatusAnalyzer.analyze(zeroLanePacket(blocks = 1, logs = 2)).size)
+    }
+
+    @Test
+    fun `상태 블록 없이 로그만 실은 패킷은 레인 0으로 남긴다`() {
+        for (logs in 0..5) {
+            assertEquals(0, PacketDiffer.laneCountOf(zeroLanePacket(blocks = 0, logs = logs)), "로그 ${logs}건")
+        }
+    }
+
     @Test
     fun `laneNumbersOf는 레인 블록이 중간에 잘린 패킷에서 잘린 블록 이후는 무시한다`() {
         // 적대적 리뷰 지적 회귀 테스트: 예전에는 블록의 첫 바이트만 packet 범위 안이면 통과시켜,
@@ -257,5 +293,18 @@ class PacketDifferTest {
         val result = PacketDiffer.diff(previous, current)
 
         assertTrue(result.tailChanged)
+    }
+
+    @Test
+    fun `레인 블록이 꼬리 4바이트를 침범하면 그 레인은 읽지 않는다`() {
+        // 레인 수를 2로 잘못 선언하고 상태 1개와 로그 2건(72바이트)을 실으면 둘째 블록(74바이트)이 꼬리까지 걸친다.
+        val packet = zeroLanePacket(blocks = 1, logs = 2)
+        packet[SpeedGateProtocolConstants.HEADER_LENGTH + SpeedGateProtocolConstants.DATA_INFO_LENGTH - 1] = 2
+        val logStart = SpeedGateProtocolConstants.HEADER_LENGTH + SpeedGateProtocolConstants.DATA_INFO_LENGTH +
+            SpeedGateProtocolConstants.STATUS_DATA_LENGTH
+        packet[logStart] = 0x08 // 로그의 EventType이 레인 번호로 읽히던 자리
+
+        assertEquals(listOf(1), PacketDiffer.laneNumbersOf(packet))
+        assertEquals(1, GateStatusAnalyzer.analyze(packet).size)
     }
 }

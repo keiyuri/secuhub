@@ -124,7 +124,7 @@ object GateControlCommandBuilder {
     /**
      * #12 GateModeChange 명령을 만든다(레거시 `GenerateCmdBody`, 93바이트 바디).
      *
-     * @param laneNo 레인 번호(0~255) — 2026-07-28 확정 규칙대로 바이트 값 그대로 인코딩한다.
+     * @param laneNo 레인 번호(1~255) — 2026-07-28 확정 규칙대로 바이트 값 그대로 인코딩한다.
      *   **주의**: [SpeedGatePacketCodec.buildControlCommand]는 같은 "레인 번호" 개념에 1~32
      *   ([SpeedGateProtocolConstants.MAX_LANE_COUNT])만 허용한다 — 이쪽(레거시 모드변경/모터설정
      *   화면 재현 경로)과는 범위가 다르니 두 빌더의 laneNo 검증 기대치를 섞지 않는다.
@@ -135,6 +135,7 @@ object GateControlCommandBuilder {
      *   도입 전까지는 항상 null로 호출된다).
      * @param timeDataSecu 보안 시간대 3바이트(위와 동일).
      * @param lastMode 리셋(AC 등)과 예약 해제([SCHEDULE_RELEASE_TYPE])에만 쓰는 마지막 보고 모드([GateLastMode]).
+     * @param resetLayout 리셋에만 쓰는 리셋 바이트 배치. AC 리셋은 두 배치가 같다.
      */
     fun buildModeChangeCommand(
         laneNo: Int,
@@ -142,8 +143,9 @@ object GateControlCommandBuilder {
         timeDataUser: ByteArray? = null,
         timeDataSecu: ByteArray? = null,
         lastMode: GateLastMode? = null,
+        resetLayout: ResetLayout = ResetLayout.SPEC,
     ): ByteArray {
-        require(laneNo in 0..255) { "레인 번호는 0~255 범위여야 합니다: $laneNo" }
+        require(laneNo in 1..255) { "레인 번호는 1~255 범위여야 합니다: $laneNo" }
         val body = ByteArray(93)
         body[0] = laneNo.toByte()
 
@@ -187,9 +189,7 @@ object GateControlCommandBuilder {
         }
 
         // 리셋 바이트 배치는 [SpeedGateControlCommand] 한 곳에서만 정의한다.
-        SpeedGateControlCommand.ofLegacyCode(ctrlTp1)?.takeIf { it.isReset }?.let { reset ->
-            reset.resetBytes.forEach { (offset, value) -> body[offset] = value }
-        }
+        SpeedGateControlCommand.ofLegacyCode(ctrlTp1)?.applyResetTo(body, resetLayout)
         // 리셋과 예약 해제는 모드를 바꾸는 명령이 아니므로 장비의 마지막 모드를 다시 싣는다.
         if (SpeedGateControlCommand.ofLegacyCode(ctrlTp1)?.isReset == true || normalizedControlType == SCHEDULE_RELEASE_TYPE) {
             lastMode?.applyTo(body)
@@ -212,7 +212,7 @@ object GateControlCommandBuilder {
      * 문구는 #12(모드변경)에 대해서만 유효한 것으로 정정한다.
      */
     fun buildMotorSetupCommand(laneNo: Int, main: MotorParams, sub: MotorParams): ByteArray {
-        require(laneNo in 0..255) { "레인 번호는 0~255 범위여야 합니다: $laneNo" }
+        require(laneNo in 1..255) { "레인 번호는 1~255 범위여야 합니다: $laneNo" }
         val body = ByteArray(17)
         body[0] = laneNo.toByte()
         body[1] = main.initSpeed.toByte()

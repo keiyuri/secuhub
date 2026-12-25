@@ -68,7 +68,7 @@ class QueuedControlAndResolutionTest {
         return registry
     }
 
-    private fun lastModeLookup() = GateLastModeLookup(registryWith(null), mock(OprStatusRepository::class.java))
+    private fun lastModeLookup() = GateLastModeLookup(registryWith(null), mock(OprStatusRepository::class.java), ServerModeConfig())
 
     @Suppress("UNCHECKED_CAST")
     private fun <T> anyNonNull(): T {

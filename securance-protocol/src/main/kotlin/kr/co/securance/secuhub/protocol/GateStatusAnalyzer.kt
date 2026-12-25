@@ -182,9 +182,10 @@ object GateStatusAnalyzer {
         if (laneCount <= 0) return emptyList()
 
         val blockStart = SpeedGateProtocolConstants.HEADER_LENGTH + SpeedGateProtocolConstants.DATA_INFO_LENGTH
+        val lastStart = packet.size - SpeedGateProtocolConstants.TAIL_LENGTH - SpeedGateProtocolConstants.STATUS_DATA_LENGTH
         return (0 until laneCount).mapNotNull { index ->
             val offset = blockStart + index * SpeedGateProtocolConstants.STATUS_DATA_LENGTH
-            analyzeLane(packet, offset)
+            if (offset > lastStart) null else analyzeLane(packet, offset)
         }
     }
 

@@ -1,5 +1,7 @@
 package kr.co.securance.secuhub.protocol
 
+import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants.ControlBodyOffset
+
 /**
  * SpeedGate 계열 게이트로 보내는 제어 명령 종류.
  *
@@ -14,12 +16,14 @@ package kr.co.securance.secuhub.protocol
  * @property legacyCode 레거시 `sControlType` 문자열 코드(2자) — DB `tb_data_snd.snd_type_cd`
  *   호환 및 로그 추적을 위해 보존한다.
  * @property modeByte 본문 오프셋 [SpeedGateProtocolConstants.ControlBodyOffset.CONTROL_MODE]에 채울 값.
- * @property resetBytes 본문의 리셋 구간에 채울 (오프셋 → 값). 비어 있으면 리셋 명령이 아니다.
+ * @property resetCode [ResetLayout.LEGACY]에서 20번 바이트에 채울 리셋 종류. null이면 리셋 명령이 아니다.
+ * @property specOffsets [ResetLayout.SPEC]에서 0x01을 채울 오프셋.
  */
 enum class SpeedGateControlCommand(
     val legacyCode: String,
     val modeByte: Byte,
-    val resetBytes: Map<Int, Byte> = emptyMap(),
+    private val resetCode: Byte? = null,
+    private val specOffsets: List<Int> = emptyList(),
 ) {
     // ── 운영 모드 변경 ───────────────────────────────────────────────
     /** 기본(정상) 모드로 복귀. */
@@ -57,23 +61,22 @@ enum class SpeedGateControlCommand(
 
     // ── 리셋/장애 해제 ───────────────────────────────────────────────
     //
-    // 모드 바이트는 레거시대로 Normal(0x01)이다. 리셋 바이트는 문서의 항목별 오프셋에 0x01을 싣는다 —
-    // 레거시의 종류별 번호(MT=0x04, MB=0x05)는 문서상 "변화 없음"이라 장비가 리셋하지 않는다.
+    // 모드 바이트는 레거시대로 Normal(0x01)이다. 리셋 바이트의 배치는 [ResetLayout]으로 고른다.
 
     /** 게이트 시스템 전체 리셋(레거시 `AC` — SR_F_GateReset/btnSystemReset). */
-    RESET_SYSTEM("AC", 0x01, mapOf(20 to 0x01)),
+    RESET_SYSTEM("AC", 0x01, 1, listOf(ControlBodyOffset.RESET_CODE)),
 
     /** 운영 센서 장애 해제(레거시 `OS`). */
-    RESET_OPERATION_SENSOR("OS", 0x01, mapOf(20 to 0x02)),
+    RESET_OPERATION_SENSOR("OS", 0x01, 2, listOf(ControlBodyOffset.RESET_CODE)),
 
     /** 안전 센서 장애 해제(레거시 `SS`). */
-    RESET_SAFETY_SENSOR("SS", 0x01, mapOf(20 to 0x03)),
+    RESET_SAFETY_SENSOR("SS", 0x01, 3, listOf(ControlBodyOffset.RESET_CODE)),
 
     /** 모터 장애 해제(레거시 `MT`). */
-    RESET_MOTOR("MT", 0x01, mapOf(22 to 0x01, 23 to 0x01)),
+    RESET_MOTOR("MT", 0x01, 4, listOf(ControlBodyOffset.RESET_MAIN_MOTOR, ControlBodyOffset.RESET_SUB_MOTOR)),
 
     /** 메인보드 리셋(레거시 `MB`). */
-    RESET_BOARD("MB", 0x01, mapOf(21 to 0x01)),
+    RESET_BOARD("MB", 0x01, 5, listOf(ControlBodyOffset.RESET_MAIN_BOARD)),
 
     // ── Fast Gate 전용 (3차 스프린트, `FastGate Protocol Ver1_2020102601_01.md` 기준) ──────
     //
@@ -93,7 +96,20 @@ enum class SpeedGateControlCommand(
 
     /** 리셋/장애 해제 계열 명령인지 여부. */
     val isReset: Boolean
-        get() = resetBytes.isNotEmpty()
+        get() = resetCode != null
+
+    /** SPEC 문서에 칸이 없어 AC 전원 리셋으로 대신 나가는 명령인지. 호출 측이 로그로 남긴다. */
+    fun isAcFallback(layout: ResetLayout): Boolean =
+        layout == ResetLayout.SPEC && (this == RESET_OPERATION_SENSOR || this == RESET_SAFETY_SENSOR)
+
+    /** 제어 본문에 리셋 바이트를 싣는다. 리셋 명령이 아니면 아무것도 바꾸지 않는다. */
+    internal fun applyResetTo(body: ByteArray, layout: ResetLayout) {
+        val code = resetCode ?: return
+        when (layout) {
+            ResetLayout.LEGACY -> body[ControlBodyOffset.RESET_CODE] = code
+            ResetLayout.SPEC -> specOffsets.forEach { body[it] = 0x01 }
+        }
+    }
 
     companion object {
         /** 레거시 문자열 코드(대소문자 무시)로 명령을 찾는다. 알 수 없으면 null. */
@@ -142,6 +158,7 @@ enum class SpeedGateSecurityMode(val legacyCode: String, val value: Byte, val de
  * @property userTime 사용자 통행 시간 데이터 3바이트(스케줄 화면). null이면 0으로 둔다.
  * @property securityTime 보안 시간 데이터 3바이트(스케줄 화면). null이면 0으로 둔다.
  * @property lastMode 리셋 명령에만 쓰는 마지막 보고 모드. null(모름)이면 Normal로 보낸다.
+ * @property resetLayout 리셋 명령에만 쓰는 리셋 바이트 배치.
  */
 data class SpeedGateControlPayload(
     val command: SpeedGateControlCommand,
@@ -149,6 +166,7 @@ data class SpeedGateControlPayload(
     val userTime: ByteArray? = null,
     val securityTime: ByteArray? = null,
     val lastMode: GateLastMode? = null,
+    val resetLayout: ResetLayout = ResetLayout.SPEC,
 ) {
     init {
         require(userTime == null || userTime.size == TIME_DATA_LENGTH) {
@@ -164,6 +182,7 @@ data class SpeedGateControlPayload(
             command == other.command &&
             securityMode == other.securityMode &&
             lastMode == other.lastMode &&
+            resetLayout == other.resetLayout &&
             (userTime?.contentEquals(other.userTime) ?: (other.userTime == null)) &&
             (securityTime?.contentEquals(other.securityTime) ?: (other.securityTime == null))
 
@@ -171,6 +190,7 @@ data class SpeedGateControlPayload(
         var result = command.hashCode()
         result = 31 * result + (securityMode?.hashCode() ?: 0)
         result = 31 * result + (lastMode?.hashCode() ?: 0)
+        result = 31 * result + resetLayout.hashCode()
         result = 31 * result + (userTime?.contentHashCode() ?: 0)
         result = 31 * result + (securityTime?.contentHashCode() ?: 0)
         return result

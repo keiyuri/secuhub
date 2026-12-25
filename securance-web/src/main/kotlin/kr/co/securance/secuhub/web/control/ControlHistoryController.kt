@@ -83,7 +83,8 @@ class ControlHistoryController(
         // 쿼리 파라미터(오타/봇 스캔 등)가 들어오면 DateTimeParseException이 그대로 올라가 500
         // 에러 페이지가 노출됐다.
         val to = toDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: today
-        var from = fromDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: today.minusDays(7)
+        // 종료일 기준으로 잡는다. 오늘 기준이면 과거 종료일만 골랐을 때 시작일이 더 늦어 결과가 항상 비었다.
+        var from = fromDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: to.minusDays(7)
 
         // 다른 리포트(LogReportController/AccessReportController)와 동일하게 조회기간 상한을 둔다
         // (코드 리뷰 지적, 2026-08-28) — 이 화면만 상한이 없어 넓은 기간을 반복 조회하면 매 요청마다

@@ -52,6 +52,9 @@ class UserManagementService(
         const val AUTH_COLUMN_LENGTH = 50
 
         val CONTROL_CHARS = Regex("\\p{Cntrl}")
+
+        /** 수정·삭제 주소(`/admin/users/{id}`)에 들어가면 서버가 요청을 거부하는 문자. */
+        val UNSAFE_ID = Regex("""[/\\;%\p{Cntrl}\u2028\u2029]|^\.{1,2}$""")
     }
 
     private val logger = LoggerFactory.getLogger(UserManagementService::class.java)
@@ -136,6 +139,9 @@ class UserManagementService(
 
     @Transactional
     fun create(form: UserForm, currentUserId: String? = null) {
+        // 이런 계정은 등록한 뒤 화면에서 수정하거나 지울 수 없다. 기존 계정의 수정은 막지 않도록 등록 때만 검사한다.
+        require(!UNSAFE_ID.containsMatchIn(form.userId)) { "아이디에는 / \\ ; % 문자를 쓸 수 없고, 마침표만으로 만들 수 없습니다." }
+        require(form.userId == form.userId.trim()) { "아이디 앞뒤에는 공백을 넣을 수 없습니다." }
         require(!userRepository.existsById(form.userId)) { "이미 존재하는 아이디입니다: ${form.userId}" }
         val (authLoc, authGrp) = requestedScope(form)
         val user = AppUser(

@@ -70,7 +70,7 @@ class DirectGateControlServiceTest {
     @Test
     fun `접속되지 않은 게이트에는 NOT_CONNECTED를 반환한다`() {
         val registry = RecordingRegistry()
-        val service = DirectGateControlService(registry, GateDbWriteQueue(1), mock(DataSendRepository::class.java), GateLastModeLookup(registry, mock(OprStatusRepository::class.java)))
+        val service = DirectGateControlService(registry, GateDbWriteQueue(1), mock(DataSendRepository::class.java), GateLastModeLookup(registry, mock(OprStatusRepository::class.java), ServerModeConfig()))
 
         val result = service.send(GateControlRequest("192.168.0.99", 1, SpeedGateControlCommand.OPEN))
 
@@ -82,7 +82,7 @@ class DirectGateControlServiceTest {
     fun `제어 명령은 커넥션 액터 체인을 통해 전송된다`() {
         val registry = RecordingRegistry()
         val state = newState("192.168.0.10", registry)
-        val service = DirectGateControlService(registry, GateDbWriteQueue(1), mock(DataSendRepository::class.java), GateLastModeLookup(registry, mock(OprStatusRepository::class.java)))
+        val service = DirectGateControlService(registry, GateDbWriteQueue(1), mock(DataSendRepository::class.java), GateLastModeLookup(registry, mock(OprStatusRepository::class.java), ServerModeConfig()))
 
         val result = service.send(
             GateControlRequest("192.168.0.10", 1, SpeedGateControlCommand.OPEN, requestedBy = "admin"),
@@ -105,7 +105,7 @@ class DirectGateControlServiceTest {
         val registry = RecordingRegistry()
         val state = newState("192.168.0.11", registry)
         val repository = mock(DataSendRepository::class.java)
-        val service = DirectGateControlService(registry, GateDbWriteQueue(1), repository, GateLastModeLookup(registry, mock(OprStatusRepository::class.java)))
+        val service = DirectGateControlService(registry, GateDbWriteQueue(1), repository, GateLastModeLookup(registry, mock(OprStatusRepository::class.java), ServerModeConfig()))
 
         val result = service.send(
             GateControlRequest("192.168.0.11", 1, SpeedGateControlCommand.RESET_MOTOR, requestedBy = "operator1"),
@@ -137,7 +137,7 @@ class DirectGateControlServiceTest {
     fun `전송이 거부되면 REJECTED를 반환한다`() {
         val registry = RecordingRegistry().apply { acceptSend = false }
         val state = newState("192.168.0.12", registry)
-        val service = DirectGateControlService(registry, GateDbWriteQueue(1), mock(DataSendRepository::class.java), GateLastModeLookup(registry, mock(OprStatusRepository::class.java)))
+        val service = DirectGateControlService(registry, GateDbWriteQueue(1), mock(DataSendRepository::class.java), GateLastModeLookup(registry, mock(OprStatusRepository::class.java), ServerModeConfig()))
 
         val result = service.send(GateControlRequest("192.168.0.12", 1, SpeedGateControlCommand.CLOSE))
 
@@ -151,7 +151,7 @@ class DirectGateControlServiceTest {
         val registry = RecordingRegistry().apply { acceptSend = false }
         val state = newState("192.168.0.13", registry)
         val repository = mock(DataSendRepository::class.java)
-        val service = DirectGateControlService(registry, GateDbWriteQueue(1), repository, GateLastModeLookup(registry, mock(OprStatusRepository::class.java)))
+        val service = DirectGateControlService(registry, GateDbWriteQueue(1), repository, GateLastModeLookup(registry, mock(OprStatusRepository::class.java), ServerModeConfig()))
 
         service.send(GateControlRequest("192.168.0.13", 1, SpeedGateControlCommand.CLOSE))
 

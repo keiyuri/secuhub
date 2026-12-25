@@ -51,7 +51,12 @@ object SpeedGateProtocolConstants {
 
     // ── 패킷 전체 길이 유효 범위(재조립 시 손상 패킷 판별용) ──────────
     const val MIN_PACKET_LENGTH = HEADER_LENGTH + 0 + TAIL_LENGTH // 최소: 헤더+테일(31)
-    const val MAX_PACKET_LENGTH = 65536
+
+    /**
+     * 가장 긴 상태 패킷은 레인 32개일 때 2,444바이트이고 나머지가 로그 자리다. 상한이 크면 잡음 속의 가짜 STX가 선언한
+     * 길이를 채울 때까지 뒤따르는 정상 패킷이 묶이므로, 같은 장비를 쓰는 GateControl·SecurePro 서버와 같은 값으로 둔다.
+     */
+    const val MAX_PACKET_LENGTH = 8192
 
     /**
      * 프레임 재조립 누적 버퍼 하드 캡 — 초과 시 재동기화(적대적 리뷰 지적).
@@ -98,7 +103,7 @@ object SpeedGateProtocolConstants {
 
         /**
          * 문서 `GATE RESET CONTROL`(20~27)의 첫 바이트 — AC 전원 리셋. 항목마다 한 바이트이고 0x01만
-         * 동작한다. 문서에 없는 센서 장애 해제는 레거시대로 이 자리에 0x02/0x03을 싣는다.
+         * 동작한다. [ResetLayout.LEGACY]에서는 이 자리에 리셋 종류(1~5)를 싣는다.
          */
         const val RESET_CODE = 20
         const val RESET_MAIN_BOARD = 21

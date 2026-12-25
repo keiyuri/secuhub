@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.server.config
 
+import kr.co.securance.secuhub.protocol.ResetLayout
 import kr.co.securance.secuhub.server.db.StatusSaveRule
 import org.springframework.boot.context.properties.ConfigurationProperties
 
@@ -83,6 +84,9 @@ data class ServerModeConfig(
 
     /** 통행 수·개폐처럼 이벤트가 아닌 상태 변화를 모아 DB에 갱신하는 간격(분, 3~10). */
     val statusSaveIntervalMinutes: Long = StatusSaveRule.DEFAULT_INTERVAL_MINUTES,
+
+    /** 리셋 명령의 바이트 배치. 현장 펌웨어에 맞춘다. 알 수 없는 값이면 기동하지 않는다. */
+    val resetLayout: ResetLayout = ResetLayout.SPEC,
 ) {
     init {
         require(statusSaveIntervalMinutes in StatusSaveRule.MIN_INTERVAL_MINUTES..StatusSaveRule.MAX_INTERVAL_MINUTES) {

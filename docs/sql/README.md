@@ -4,6 +4,8 @@
 `DbSchemaStartupChecker`가 누락만 로그로 알린다). 이 폴더의 SQL은 DBA가 수동 적용하는 참고용이며,
 파일명의 V번호는 과거 Flyway 이력의 흔적일 뿐 자동 실행되지 않는다. 신규 DB는 V1부터 순서대로 적용한다. 저장 프로시저/함수는 `routines.sql`(IF NOT EXISTS, 없는 것만 생성)로 적용한다.
 
+V1~V10만으로 만든 DB에는 GateControl 서버용 표와 열(`tb_data_rcv_anal.fire_close_yn` 등)이 없어 `usp_process_analysis_v4`가 실행되지 않는다. 이 앱은 호출하지 않는다. GateControl 서버와 DB를 함께 쓰려면 GateControl 저장소의 `docs/db/setup` 스크립트로 만든다.
+
 ## 기존 환경 업그레이드
 
 새 jar를 배포하기 전에 순서대로 확인한다. 앱은 `ddl-auto: none`이라 SQL을 빠뜨려도 기동하며, 해당 기능에서만 오류가 난다.

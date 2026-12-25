@@ -84,7 +84,9 @@ object StatusSaveRule {
     private fun keyOf(packet: ByteArray): ByteArray? {
         if (packet.size < STATUS_START + SpeedGateProtocolConstants.TAIL_LENGTH) return null
         fun at(index: Int) = packet[index].toInt() and 0xFF
-        val lanes = at(STATUS_START - 1)
+        // 레인 1대짜리 펌웨어는 레인 수를 0으로 보낸다. 그대로 읽으면 해석 불가로 처리되어 통행마다 새 행이 쌓인다.
+        // 0이 아닌 값은 laneCountOf의 상한에 걸리지 않게 그대로 두어, 실제 길이와 맞지 않는 선언을 계속 걸러낸다.
+        val lanes = at(STATUS_START - 1).let { if (it == 0) PacketDiffer.laneCountOf(packet) else it }
         val countOffset = SpeedGateProtocolConstants.HeaderOffset.DATA_COUNT
         val logs = (at(countOffset) shl 8) or at(countOffset + 1)
         val logEnd = STATUS_START + lanes * UNIT + logs * LOG_LENGTH

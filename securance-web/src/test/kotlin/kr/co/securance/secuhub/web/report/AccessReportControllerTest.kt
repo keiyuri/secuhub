@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.report
 
+import kr.co.securance.secuhub.web.common.DisplayFormatUtil
 import kr.co.securance.secuhub.web.common.ExcelExportService
 import kr.co.securance.secuhub.web.gate.GateGroupService
 import kr.co.securance.secuhub.web.gate.GateLocationService
@@ -53,7 +54,7 @@ private class TestReportWebApp
 // AccessReportController가 아니라 정적 리소스 핸들러로 떨어져 404가 났다). 컨트롤러 빈을
 // 명시적으로 @Import해 스캔에 의존하지 않게 한다.
 @WebMvcTest(AccessReportController::class)
-@Import(AccessReportController::class)
+@Import(AccessReportController::class, DisplayFormatUtil::class)
 class AccessReportControllerTest {
 
     @Autowired

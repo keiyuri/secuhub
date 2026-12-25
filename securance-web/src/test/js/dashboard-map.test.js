@@ -25,7 +25,7 @@ describe('대시보드 위치 지도', () => {
         <section class="rt-map-location d-none" data-loc-id="2"></section>
       </div>`;
     response = () => Promise.resolve({ ok: true, json: () => Promise.resolve([
-      { grpId: 11, total: 2, offline: 1, faults: 3 },
+      { grpId: 11, total: 2, offline: 1, faults: 1234 },
       { grpId: 12, total: 2, offline: 1, faults: 0 },
       { grpId: 13, total: 2, offline: 0, faults: 0 },
     ]) });
@@ -48,7 +48,7 @@ describe('대시보드 위치 지도', () => {
   test('장애, 미연결, 정상 순으로 판정하고 장치가 없는 그룹은 정상으로 보이지 않는다', async () => {
     await load();
     expect(labels()).toEqual(['■ 정문', '✕ 후문', '● 옥상', '◌ 빈 그룹']);
-    expect(document.querySelector('[data-grp-id="11"]').title).toContain('미해결 장애 3건');
+    expect(document.querySelector('[data-grp-id="11"]').title).toContain('미해결 장애 1,234건');
   });
 
   test('상태를 읽지 못하면 확인 불가로 되돌린다', async () => {

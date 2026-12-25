@@ -8,6 +8,7 @@ import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.LaneEventCount
 import kr.co.securance.secuhub.domain.repository.LaneFaultCount
 import kr.co.securance.secuhub.domain.repository.LanePassageCount
+import kr.co.securance.secuhub.web.common.DisplayFormat
 import kr.co.securance.secuhub.domain.repository.OprStatusRepository
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
@@ -124,9 +125,9 @@ class DashboardService(
         val open = summary.unresolvedErrorCount ?: 0
         val fires = faults.orEmpty().firstOrNull { it.code == FaultType.FIRE.code }?.unresolved ?: 0
         val problems = buildList {
-            if (open > 0) add("미해결 장애 ${open}건" + if (fires > 0) "(화재 ${fires}건)" else "")
-            if (offline > 0) add("미연결 ${offline}대")
-            if (unknown > 0) add("연결 확인 불가 ${unknown}대")
+            if (open > 0) add("미해결 장애 ${DisplayFormat.count(open)}건" + if (fires > 0) "(화재 ${DisplayFormat.count(fires)}건)" else "")
+            if (offline > 0) add("미연결 ${DisplayFormat.count(offline)}대")
+            if (unknown > 0) add("연결 확인 불가 ${DisplayFormat.count(unknown)}대")
             if (summary.totalGateCount == null) add("장치 상태를 읽지 못했습니다")
             if (faults == null) add("장애 통계를 읽지 못했습니다")
         }
@@ -135,7 +136,7 @@ class DashboardService(
             summary.totalGateCount == null || faults == null -> BannerLevel.UNKNOWN
             summary.totalGateCount == 0L -> return DashboardBanner(BannerLevel.UNKNOWN, "표시할 장치가 없습니다")
             offline + unknown > 0 -> BannerLevel.WARN
-            else -> return DashboardBanner(BannerLevel.OK, "장치 ${summary.totalGateCount}대가 모두 연결되어 있고 미해결 장애가 없습니다")
+            else -> return DashboardBanner(BannerLevel.OK, "장치 ${DisplayFormat.count(summary.totalGateCount)}대가 모두 연결되어 있고 미해결 장애가 없습니다")
         }
         return DashboardBanner(level, problems.joinToString(" · "))
     }
@@ -148,18 +149,13 @@ class DashboardService(
             dtlLaneNo = row.dtlLaneNo,
             // 분석을 끈 장치는 장치 목록에 없다. 팝업처럼 분석 행에 남은 이름을 쓴다.
             deviceName = names[row.dtlIp to row.dtlLaneNo].orEmpty().ifEmpty { textOf(row.descGateName) },
-            occurredAt = formatDate(row.analDate),
+            occurredAt = DisplayFormat.dateTime(row.analDate),
             fault = fault,
             typeName = if (fault) FaultType.of(row).label else events,
             description = if (fault) FaultType.describe(row) else events,
             resolved = row.resolveYn == "Y",
         )
     }
-
-    /** `yyyyMMddHHmm...`을 읽기 쉽게 바꾼다. 형식이 다르면 원래 값을 그대로 둔다. */
-    private fun formatDate(value: String): String =
-        if (value.length < 12 || !value.all(Char::isDigit)) value
-        else "${value.substring(0, 4)}-${value.substring(4, 6)}-${value.substring(6, 8)} ${value.substring(8, 10)}:${value.substring(10, 12)}"
 
     companion object {
         private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd")

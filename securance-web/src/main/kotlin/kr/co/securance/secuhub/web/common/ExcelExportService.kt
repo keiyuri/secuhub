@@ -6,6 +6,8 @@ import org.apache.poi.xssf.streaming.SXSSFWorkbook
 import org.springframework.stereotype.Service
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 /**
  * 레거시 `SR_C_Excel.DtToExcel`(각 화면 코드비하인드에서 DataTable을 엑셀로 직접 변환하던 방식)을
@@ -27,18 +29,27 @@ class ExcelExportService {
     ) {
         SXSSFWorkbook(100).use { workbook ->
             val sheet = workbook.createSheet("Sheet1")
+            val countStyle = workbook.createCellStyle().apply { dataFormat = workbook.createDataFormat().getFormat("#,##0") }
+            // 기본 너비로는 일시가 옆 칸에 가려 잘린다. GateControl 엑셀과 같은 너비를 쓴다.
+            headers.indices.forEach { sheet.setColumnWidth(it, COLUMN_WIDTH_CHARS * 256) }
 
             val headerRow = sheet.createRow(0)
             headers.forEachIndexed { idx, title -> headerRow.createCell(idx).setCellValue(title) }
 
             rows.forEachIndexed { rowIdx, row ->
                 val sheetRow = sheet.createRow(rowIdx + 1)
-                row.forEachIndexed { colIdx, value -> sheetRow.createCell(colIdx).setValue(value) }
+                row.forEachIndexed { colIdx, value ->
+                    val cell = sheetRow.createCell(colIdx)
+                    cell.setValue(value)
+                    // 레인·코드 같은 Int에는 쉼표를 넣지 않는다. SecurePro 엑셀처럼 건수(Long)에만 넣는다.
+                    if (value is Long) cell.cellStyle = countStyle
+                }
             }
 
             response.contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            // GateControl·SecurePro처럼 저장 시각을 붙여, 여러 번 받아도 어느 때의 결과인지 알 수 있게 한다.
             // 한글 파일명은 RFC 5987 encoding 없이 그대로 내려보내면 브라우저별로 깨질 수 있어 인코딩한다.
-            val encodedName = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20")
+            val encodedName = URLEncoder.encode("${fileName}_${LocalDateTime.now().format(FILE_TIME)}", StandardCharsets.UTF_8).replace("+", "%20")
             response.setHeader("Content-Disposition", "attachment; filename*=UTF-8''$encodedName.xlsx")
 
             workbook.write(response.outputStream)
@@ -67,6 +78,8 @@ class ExcelExportService {
         if (raw.isNotEmpty() && raw[0] in FORMULA_TRIGGER_CHARS) "'$raw" else raw
 
     private companion object {
+        const val COLUMN_WIDTH_CHARS = 17
+        val FILE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
         val FORMULA_TRIGGER_CHARS = charArrayOf('=', '+', '-', '@', '\t', '\r')
     }
 }

@@ -3,6 +3,7 @@ package kr.co.securance.secuhub.web.report
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.servlet.http.HttpServletResponse
 import kr.co.securance.secuhub.domain.repository.OprStatusRepository
+import kr.co.securance.secuhub.web.common.DisplayFormat
 import kr.co.securance.secuhub.web.common.ExcelExportService
 import kr.co.securance.secuhub.web.gate.GateGroupService
 import kr.co.securance.secuhub.web.gate.GateLocationService
@@ -140,7 +141,7 @@ class AccessReportController(
         if (page.totalElements > AccessReportService.MAX_EXPORT_ROWS) {
             response.sendError(
                 HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, // 413 — Jakarta Servlet API의 표준 상수명(SC_PAYLOAD_TOO_LARGE 없음)
-                "조회 결과가 ${AccessReportService.MAX_EXPORT_ROWS}건을 초과합니다(총 ${page.totalElements}건). " +
+                "조회 결과가 ${DisplayFormat.count(AccessReportService.MAX_EXPORT_ROWS)}건을 초과합니다(총 ${DisplayFormat.count(page.totalElements)}건). " +
                     "조회 기간을 좁혀 다시 시도하세요.",
             )
             return
@@ -150,7 +151,11 @@ class AccessReportController(
             fileName = "이용자통계",
             headers = listOf("일시", "순번", "레인", "통행", "입", "출", "도어"),
             rows = page.content.map {
-                listOf(it.id.oprDate, it.id.oprSeq, it.id.dtlLaneNo, it.userCount, it.inCount, it.outCount, it.doorCount)
+                listOf(
+                    DisplayFormat.dateTime(it.id.oprDate), it.id.oprSeq, it.id.dtlLaneNo,
+                    // 인원은 Long으로 넘겨야 천 단위 쉼표가 붙는다(ExcelExportService 참고).
+                    it.userCount?.toLong(), it.inCount?.toLong(), it.outCount?.toLong(), it.doorCount?.toLong(),
+                )
             },
         )
     }

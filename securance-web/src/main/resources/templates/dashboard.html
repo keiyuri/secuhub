@@ -115,13 +115,13 @@
            적용되게 한다. -->
       <div class="row">
         <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-online-count', ${view.summary.onlineGateCount ?: '—'}, '온라인 게이트', 'bi-hdd-network', 'success', '/gates/reset', '자세히')}"></div></div>
+               'rt-online-count', ${view.summary.onlineGateCount}, '온라인 게이트', 'bi-hdd-network', 'success', '/gates/reset', '자세히')}"></div></div>
         <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-offline-count', ${view.summary.offlineGateCount ?: '—'}, '오프라인 게이트', 'bi-hdd-network-fill', 'danger', '/gates/reset', '자세히')}"></div></div>
+               'rt-offline-count', ${view.summary.offlineGateCount}, '오프라인 게이트', 'bi-hdd-network-fill', 'danger', '/gates/reset', '자세히')}"></div></div>
         <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-unresolved-count', ${view.summary.unresolvedErrorCount ?: '—'}, '미해결 장애(7일)', 'bi-exclamation-triangle', 'warning', '/reports/events?resolveYn=N&amp;faultOnly=true', '자세히')}"></div></div>
+               'rt-unresolved-count', ${view.summary.unresolvedErrorCount}, '미해결 장애(7일)', 'bi-exclamation-triangle', 'warning', '/reports/events?resolveYn=N&amp;faultOnly=true', '자세히')}"></div></div>
         <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-traffic-count', ${view.summary.todayTrafficCount ?: '—'}, '오늘 통행량', 'bi-people', 'info', '/control/history', '자세히')}"></div></div>
+               'rt-traffic-count', ${view.summary.todayTrafficCount}, '오늘 통행량', 'bi-people', 'info', '/control/history', '자세히')}"></div></div>
       </div>
     </div>
   </div>
@@ -241,11 +241,11 @@
         <th:block id="trafficBody" th:remove="tag">
           <div class="row text-center rt-values">
             <div class="col-4"><div class="text-muted small">입장</div>
-              <div id="rt-people-in" class="fs-3" th:text="${view.summary.people?.inCount ?: '—'}">0</div></div>
+              <div id="rt-people-in" class="fs-3" th:text="${@displayFormat.count(view.summary.people?.inCount)}">0</div></div>
             <div class="col-4"><div class="text-muted small">퇴장</div>
-              <div id="rt-people-out" class="fs-3" th:text="${view.summary.people?.outCount ?: '—'}">0</div></div>
+              <div id="rt-people-out" class="fs-3" th:text="${@displayFormat.count(view.summary.people?.outCount)}">0</div></div>
             <div class="col-4"><div class="text-muted small">잔류</div>
-              <div id="rt-people-remaining" class="fs-3" th:text="${view.summary.people?.remaining ?: '—'}">0</div></div>
+              <div id="rt-people-remaining" class="fs-3" th:text="${@displayFormat.count(view.summary.people?.remaining)}">0</div></div>
           </div>
         </th:block>
       </div>
@@ -264,9 +264,9 @@
               </tr>
               <tr th:each="stat : ${view.faultStats}">
                 <td th:text="${stat.name}">유형</td>
-                <td class="text-end" th:text="${stat.total}">0</td>
-                <td class="text-end" th:text="${stat.resolved}">0</td>
-                <td class="text-end" th:classappend="${stat.unresolved > 0 ? 'fw-bold text-danger' : ''}" th:text="${stat.unresolved}">0</td>
+                <td class="text-end" th:text="${@displayFormat.count(stat.total)}">0</td>
+                <td class="text-end" th:text="${@displayFormat.count(stat.resolved)}">0</td>
+                <td class="text-end" th:classappend="${stat.unresolved > 0 ? 'fw-bold text-danger' : ''}" th:text="${@displayFormat.count(stat.unresolved)}">0</td>
               </tr>
             </tbody>
           </table>
@@ -285,7 +285,7 @@
               </tr>
               <tr th:each="stat : ${view.eventStats}">
                 <td th:text="${stat.name}">유형</td>
-                <td class="text-end" th:text="${stat.count}">0</td>
+                <td class="text-end" th:text="${@displayFormat.count(stat.count)}">0</td>
               </tr>
             </tbody>
           </table>

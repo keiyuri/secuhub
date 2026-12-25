@@ -12,6 +12,7 @@ import kr.co.securance.secuhub.domain.entity.GateDetail
 import kr.co.securance.secuhub.domain.entity.GateGroup
 import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
+import kr.co.securance.secuhub.web.common.DisplayFormat
 import kr.co.securance.secuhub.web.common.ExcelExportService
 import kr.co.securance.secuhub.web.dashboard.DashboardService
 import kr.co.securance.secuhub.web.dashboard.FaultType
@@ -157,6 +158,7 @@ class EventReportController(
         val result = eventReportService.search(filter, page, PAGE_SIZE)
         model.addAttribute("result", result)
         model.addAttribute("faultTexts", result.content.associate { it.analId to faultText(it) })
+        model.addAttribute("resolveTexts", result.content.associate { it.analId to resolveText(it) })
         return "reports/events"
     }
 
@@ -180,7 +182,7 @@ class EventReportController(
         if (page.totalElements > EventReportService.MAX_EXPORT_ROWS) {
             response.sendError(
                 HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE,
-                "조회 결과가 ${EventReportService.MAX_EXPORT_ROWS}건을 초과합니다(총 ${page.totalElements}건). 조회 기간을 좁혀 다시 시도하세요.",
+                "조회 결과가 ${DisplayFormat.count(EventReportService.MAX_EXPORT_ROWS)}건을 초과합니다(총 ${DisplayFormat.count(page.totalElements)}건). 조회 기간을 좁혀 다시 시도하세요.",
             )
             return
         }
@@ -192,11 +194,12 @@ class EventReportController(
             rows = rows.map {
                 listOf(
                     // "유형" 컬럼도 같은 이유로 anal_tp를 내보낸다(analType은 항상 'B').
-                    it.analDate, it.analTp, IpMaskingUtil.display(it.dtlIp), it.dtlLaneNo,
+                    DisplayFormat.dateTime(it.analDate), DisplayFormat.analType(it.analTp), IpMaskingUtil.display(it.dtlIp), it.dtlLaneNo,
                     it.descFireAlarm, it.descMainMotorError, it.descSlaveMotorError,
                     // 미해결 화재·비상 행의 처리자·시각은 "확인한 운영자"와 "신호가 꺼진 시각"이라 해결로 보이면 안 된다.
-                    it.resolveYn, it.resolveUser.takeIf { _ -> it.resolveYn == "Y" },
-                    it.resolveDate?.takeIf { _ -> it.resolveYn == "Y" }?.toString(), faultText(it),
+                    // 해결할 것이 없는 행의 "-"는 수식 방지 규칙에 걸려 "'-"가 되므로 빈 칸으로 둔다.
+                    resolveText(it).takeUnless { text -> text == "-" }, it.resolveUser.takeIf { _ -> it.resolveYn == "Y" },
+                    DisplayFormat.dateTime(it.resolveDate?.takeIf { _ -> it.resolveYn == "Y" }), faultText(it),
                 )
             },
         )
@@ -204,6 +207,8 @@ class EventReportController(
 
     /** 화재·모터 열에 나오지 않는 센서·통신·전원 장애도 무엇인지 알 수 있게 한다. 장애가 아니면 비운다. */
     private fun faultText(row: DataReceiveAnalysis): String = if (FaultType.isFault(row)) FaultType.describe(row) else ""
+
+    private fun resolveText(row: DataReceiveAnalysis): String = DisplayFormat.resolved(row.resolveYn, FaultType.isFault(row))
 
     private fun toFilter(
         locId: Long?, grpId: Long?, dtlIp: String?, analType: String?, resolveYn: String?, faultOnly: Boolean,

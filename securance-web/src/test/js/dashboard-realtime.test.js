@@ -275,6 +275,17 @@ describe('상태 배너와 요약 값', () => {
     expect(text('rt-people-in')).toBe('0');
   });
 
+  test('건수는 처음 그린 화면과 같이 천 단위 쉼표를 넣는다', () => {
+    push({
+      summary: { people: { inCount: 1234567, outCount: 0, remaining: 1000 } },
+      faultStats: [{ name: '화재 경보', total: 12345, resolved: 1000, unresolved: 11345 }],
+    });
+    expect(text('rt-people-in')).toBe('1,234,567');
+    expect(text('rt-people-remaining')).toBe('1,000');
+    const cells = [...document.getElementById('rt-fault-stats').rows[0].cells].map((c) => c.textContent);
+    expect(cells).toEqual(['화재 경보', '12,345', '1,000', '11,345']);
+  });
+
   test('목록의 DB 값은 이스케이프하고 장치명이 없으면 가린 IP를 쓴다', () => {
     push({ activities: [
       { dtlIp: '10.0.0.1', dtlLaneNo: 1, deviceName: '<img src=x>', occurredAt: 't', fault: true, typeName: '화재 경보', resolved: false },

@@ -2,6 +2,7 @@ package kr.co.securance.secuhub.web.dashboard
 
 import kr.co.securance.secuhub.domain.entity.GateGroup
 import kr.co.securance.secuhub.domain.entity.GateLocation
+import kr.co.securance.secuhub.web.common.DisplayFormatUtil
 import kr.co.securance.secuhub.web.common.IpDisplayUtil
 import kr.co.securance.secuhub.web.gate.GateGroupService
 import kr.co.securance.secuhub.web.gate.GateLocationService
@@ -31,7 +32,7 @@ class DashboardWebTestConfiguration
 
 /** 대시보드 템플릿을 실제로 렌더링한다 — 값이 없을 때(null)와 있을 때, 지도 배치를 확인한다. */
 @WebMvcTest(DashboardController::class)
-@Import(DashboardController::class, DashboardMapService::class, IpDisplayUtil::class)
+@Import(DashboardController::class, DashboardMapService::class, IpDisplayUtil::class, DisplayFormatUtil::class)
 class DashboardRenderingTest {
 
     @Autowired private lateinit var mockMvc: MockMvc
@@ -59,10 +60,10 @@ class DashboardRenderingTest {
     fun `읽은 값을 배너와 표에 그린다`() {
         val html = render(
             DashboardView(
-                summary = DashboardSummary(3, 1, 2, 14, 4, 0, PeopleCount(9, 4)),
+                summary = DashboardSummary(3, 1, 2, 14, 4, 0, PeopleCount(12345, 4)),
                 recentErrors = listOf(ActivityRow("192.0.2.1", 1, "", "2026-12-24 11:05", true, "모터 오류", "MAIN MOTOR", false)),
                 banner = DashboardBanner(BannerLevel.CRIT, "미해결 장애 2건"),
-                faultStats = listOf(FaultStat("fire", "화재 경보", 7, 5)),
+                faultStats = listOf(FaultStat("fire", "화재 경보", 7000, 5)),
                 eventStats = listOf(EventStat("02", "뒤따름", 6)),
                 activities = listOf(ActivityRow("192.0.2.1", 2, "정문 2", "2026-12-24 11:06", false, "뒤따름", "뒤따름", false)),
             ),
@@ -70,9 +71,10 @@ class DashboardRenderingTest {
 
         assertContains(html, "■ 장애")
         assertContains(html, "text-bg-danger")
-        assertContains(html, Regex("id=\"rt-people-remaining\"[^>]*>5<"))
+        assertContains(html, Regex("id=\"rt-people-remaining\"[^>]*>12,341<"))
         assertContains(html, "*.*.2.1")
         assertFalse(html.contains("192.0.2.1"), "장치명이 없을 때도 IP 원본을 화면에 내보내지 않는다")
+        listOf("12,345", "7,000", "6,995").forEach { assertContains(html, ">$it<") }
         assertContains(html, "정문 2")
         assertContains(html, ">이벤트</span>")
         // 카드 본문이 두 번 렌더링되면 실시간 갱신이 앞쪽 하나에만 반영된다.

@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.scheduler.job
 
+import kotlinx.coroutines.awaitCancellation
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistry
 import kr.co.securance.secuhub.server.connection.GateConnectionState
 import org.mockito.Mockito
@@ -22,6 +23,9 @@ class FakeGateConnectionRegistry(
 
     /** [sendToConnection] 호출 이력(레인 무관 커넥션 단위 전송, `ReqStatusJob`용). */
     val sentToConnectionCalls = CopyOnWriteArrayList<Pair<String, ByteArray>>()
+
+    /** 전송이 끝나지 않는(막힌) 커넥션. */
+    val stuckIps = CopyOnWriteArrayList<String>()
 
     private val states = ConcurrentHashMap<String, GateConnectionState>()
 
@@ -53,6 +57,7 @@ class FakeGateConnectionRegistry(
 
     override suspend fun sendToConnection(dtlIp: String, packet: ByteArray): Boolean {
         sentToConnectionCalls.add(dtlIp to packet)
+        if (dtlIp in stuckIps) awaitCancellation()
         return sendResult
     }
 }

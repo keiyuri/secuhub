@@ -14,6 +14,8 @@ const GATE_TREE_PATH = path.resolve(
   '../../main/resources/static/js/gate-tree.js',
 );
 
+const realDocument = global.document;
+
 /** require 캐시를 비워 매 테스트마다 IIFE를 새로 실행한다(모듈 내부 상태 격리). */
 function loadGateTree() {
   delete require.cache[require.resolve(GATE_TREE_PATH)];
@@ -556,5 +558,71 @@ describe('setupContextMenu', () => {
     const post = vi.fn(() => new Promise(() => {}));
     triggerAction('reset-motor', { confirm: () => true, post });
     expect(post.mock.calls[0].slice(1, 4)).toEqual(['k5', '1', 'RESET_MOTOR']);
+  });
+});
+
+describe('loadTree — 조회 실패', () => {
+  const TREE = [{ locId: 1, locName: '본관', groups: [] }];
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  let container;
+
+  beforeEach(() => {
+    global.document = realDocument; // 앞 describe들이 최소 mock으로 바꿔 둔 채 끝난다.
+    document.body.innerHTML = '<div id="t" data-loading="true"></div>';
+    container = document.getElementById('t');
+  });
+
+  test('한 번 그린 뒤 조회에 실패하면 이전 상태가 현재 상태로 보이지 않게 알리고, 성공하면 되돌린다', async () => {
+    const { loadTree } = loadGateTree();
+    const ok = { ok: true, json: () => Promise.resolve(TREE) };
+    global.fetch = vi.fn().mockResolvedValueOnce(ok).mockRejectedValue(new Error('끊김'));
+    loadTree(container);
+    await flush();
+    loadTree(container);
+    await flush();
+    loadTree(container);
+    await flush();
+
+    expect(container.classList.contains('gt-stale')).toBe(true);
+    expect(container.querySelectorAll('.gt-stale-notice').length).toBe(1);
+    expect(container.textContent).toContain('본관');
+
+    global.fetch = vi.fn().mockResolvedValue(ok);
+    loadTree(container);
+    await flush();
+    expect(container.classList.contains('gt-stale')).toBe(false);
+    expect(container.querySelector('.gt-stale-notice')).toBeNull();
+  });
+
+  test('첫 조회가 실패한 뒤에도 안내가 남고 트리는 다음 조회에서 그려진다', async () => {
+    const { loadTree } = loadGateTree();
+    global.fetch = vi.fn().mockRejectedValueOnce(new Error('끊김'))
+      .mockResolvedValue({ ok: true, json: () => Promise.resolve(TREE) });
+    loadTree(container);
+    await flush();
+    expect(container.textContent).toContain('불러오지 못했습니다');
+    loadTree(container);
+    await flush();
+    expect(container.textContent).toContain('본관');
+  });
+
+  test('응답이 없는 동안 요청을 쌓지 않고, 오래 걸리면 끊고 실패로 알린다', async () => {
+    vi.useFakeTimers();
+    try {
+      const { loadTree } = loadGateTree();
+      global.fetch = vi.fn((url, options) => new Promise((resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new Error('abort')));
+      }));
+      container.removeAttribute('data-loading');
+      loadTree(container);
+      loadTree(container);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(container.classList.contains('gt-stale')).toBe(true);
+      loadTree(container);
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

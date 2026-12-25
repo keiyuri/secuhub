@@ -106,4 +106,16 @@ class DashboardWebSocketHandlerTest {
         verify(revoked).close(CloseStatus.POLICY_VIOLATION)
         kotlin.test.assertFalse(handler.hasSessions())
     }
+
+    @Test
+    fun `전송에 실패한 세션은 닫아서 화면이 바로 다시 연결하게 한다`() {
+        val handler = DashboardWebSocketHandler(registry)
+        val failing = session("failing-1")
+        `when`(failing.sendMessage(org.mockito.ArgumentMatchers.any())).thenThrow(RuntimeException("전송 실패"))
+        handler.afterConnectionEstablished(failing)
+
+        handler.sendToUsers(handler.connectedUsers(), "payload")
+
+        verify(failing).close(CloseStatus.SESSION_NOT_RELIABLE)
+    }
 }

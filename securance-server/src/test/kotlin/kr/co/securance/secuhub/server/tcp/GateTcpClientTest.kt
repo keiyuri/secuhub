@@ -350,6 +350,31 @@ class GateTcpClientTest {
     }
 
     @Test
+    fun `등록 전에 상대가 정상 종료로 닫아도 다음 주기에 다시 연결한다`() {
+        // 위 시험은 RST(강제 종료)로 닫는 경우다. 게이트가 FIN(정상 종료)으로 닫아도 IP 예약이 남지 않아야 한다.
+        val fakeGate = ServerSocket(0).also { fakeGateServer = it }
+        val accepts = CountDownLatch(3)
+        Thread {
+            while (!fakeGate.isClosed) {
+                val socket = runCatching { fakeGate.accept() }.getOrNull() ?: break
+                runCatching { socket.close() }
+                accepts.countDown()
+            }
+        }.apply { isDaemon = true; start() }
+
+        val gateDetailRepository = mock(GateDetailRepository::class.java)
+        `when`(gateDetailRepository.findByUseYnTrueOrderByDtlIp()).thenReturn(listOf(gateDetail("127.0.0.1", 1)))
+        `when`(gateDetailRepository.findLaneInfoByDtlIp(eqOf("127.0.0.1"))).thenAnswer {
+            Thread.sleep(300)
+            emptyList<GateLaneInfo>()
+        }
+
+        newClient(gateDetailRepository, fakeGate.localPort).start()
+
+        assertTrue(accepts.await(8, TimeUnit.SECONDS), "끊긴 뒤 다시 연결하지 않았습니다.")
+    }
+
+    @Test
     fun `지원하지 않는 게이트 타입이면 연결을 시도하지 않는다`() {
         val fakeGate = ServerSocket(0).also { fakeGateServer = it }
         val accepted = CountDownLatch(1)

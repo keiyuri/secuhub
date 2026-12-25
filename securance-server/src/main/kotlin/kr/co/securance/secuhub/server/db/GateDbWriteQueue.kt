@@ -212,14 +212,16 @@ open class GateDbWriteQueue(
     private val shards: List<Channel<GateDbWriteTask>> = List(shardCount) { Channel(capacity = 1000) }
     private val droppedCount = AtomicLong(0)
 
+    // Channel은 쌓인 개수를 알려 주지 않으므로 따로 센다.
+    private val pendingCount = AtomicLong(0)
+
     // 종료 취소로 중단된 작업. 큐에서 이미 꺼냈으므로 따로 모아야 대체 저장을 거친다.
     private val interruptedTasks = ConcurrentLinkedQueue<GateDbWriteTask>()
 
     /**
      * maxAttempts를 모두 소진하고도 끝내 실패한 작업 수(적대적 리뷰 지적) — 예전에는 로그 한 줄만
      * 남기고 카운터가 전혀 없어, 이런 작업이 얼마나 쌓이는지 프로그램적으로 확인할 방법이 없었다.
-     * [droppedCount]와 마찬가지로 지금은 이 값을 노출만 하고 별도 알림/메트릭 연동은 하지 않는다 —
-     * Actuator/Micrometer 도입은 별도 의사결정이 필요한 아키텍처 변경이라 범위 밖으로 남겨둔다.
+     * [droppedCount]·[pendingCount]와 함께 `securance-app`의 `GateMetrics`가 `/actuator/metrics`로 내보낸다.
      */
     private val finalFailureCount = AtomicLong(0)
 
@@ -248,8 +250,11 @@ open class GateDbWriteQueue(
         // trySend는 큐가 가득 찼을 때 호출 스레드를 블로킹하지 않고 즉시 실패를 반환한다.
         // (trySendBlocking을 쓰면 슬롯이 빌 때까지 호출 스레드가 그대로 멈춰버려,
         //  공유 액터 스레드풀 전체가 DB 지연에 의해 고갈될 수 있다.)
+        // 워커가 먼저 꺼내 음수가 되지 않도록 넣기 전에 센다.
+        pendingCount.incrementAndGet()
         val result = shards[shardIndex].trySend(task)
         if (result.isFailure) {
+            pendingCount.decrementAndGet()
             droppedCount.incrementAndGet()
             logger.error("DB 쓰기 큐가 가득 차 작업을 드롭했습니다: shard={}, op={}", shardIndex, task.operationName)
             runFallback(task, shardIndex)
@@ -257,6 +262,9 @@ open class GateDbWriteQueue(
     }
 
     fun droppedCount(): Long = droppedCount.get()
+
+    /** 샤드 전체에서 아직 처리하지 못하고 쌓여 있는 작업 수. 처리 중인 작업은 빠진다. */
+    fun pendingCount(): Long = pendingCount.get()
 
     /** maxAttempts를 모두 소진하고도 끝내 실패한 작업의 누적 건수. */
     fun finalFailureCount(): Long = finalFailureCount.get()
@@ -389,6 +397,7 @@ open class GateDbWriteQueue(
 
     private suspend fun runShardWorker(shardIndex: Int, shard: Channel<GateDbWriteTask>) {
         for (task in shard) {
+            pendingCount.decrementAndGet()
             try {
                 processTask(shardIndex, task)
             } catch (ex: CancellationException) {
@@ -434,6 +443,7 @@ open class GateDbWriteQueue(
     private suspend fun processTask(shardIndex: Int, task: GateDbWriteTask) {
         var attempt = 0
         var succeeded = false
+        var lastFailure: Exception? = null
         while (!succeeded && attempt < task.maxAttempts) {
             attempt++
             // 블로킹 호출을 전용 풀에 위임한다. withTimeout이 실제로 감싸는 건 execution.await()라는
@@ -469,9 +479,12 @@ open class GateDbWriteQueue(
                     shardIndex, task.operationName, attempt, task.maxAttempts, ex,
                 )
             } catch (ex: Exception) {
+                // DB 장애 때는 모든 작업이 시도마다 실패한다. 매번 스택을 남기면 로그 용량 상한을 금방 채워
+                // 장애가 시작된 시점의 기록이 지워지므로, 스택은 최종 실패에서 한 번만 남긴다.
+                lastFailure = ex
                 logger.warn(
-                    "DB 쓰기 실패(shard={}, op={}, attempt={}/{})",
-                    shardIndex, task.operationName, attempt, task.maxAttempts, ex,
+                    "DB 쓰기 실패(shard={}, op={}, attempt={}/{}): {}",
+                    shardIndex, task.operationName, attempt, task.maxAttempts, ex.toString(),
                 )
             }
             // 재시도 전에는 지수 백오프로 잠깐 쉰다 — DB 장애 시 즉시 3연타로 부하를 더하지 않기 위함.
@@ -482,7 +495,7 @@ open class GateDbWriteQueue(
         }
         if (!succeeded) {
             finalFailureCount.incrementAndGet()
-            logger.error("DB 쓰기 최종 실패: shard={}, op={}", shardIndex, task.operationName)
+            logger.error("DB 쓰기 최종 실패: shard={}, op={}", shardIndex, task.operationName, lastFailure)
             runFallback(task, shardIndex)
         }
     }

@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kr.co.securance.secuhub.common.exception.GateTaskRejectedException
 import org.slf4j.LoggerFactory
@@ -56,7 +58,8 @@ class GateConnectionActor(
                 } catch (ex: CancellationException) {
                     // close()에 의한 정상적인 취소 — 에러가 아니므로 그대로 전파해 코루틴이 조용히 끝나게 한다.
                     throw ex
-                } catch (ex: Exception) {
+                } catch (ex: Throwable) {
+                    // Error까지 잡지 않으면 이 루프만 죽고 소켓은 살아 있어, 그 게이트의 패킷이 재접속 전까지 처리되지 않는다.
                     logger.error("커넥션[{}] 액터 작업 처리 중 예외 발생", connectionKey, ex)
                 }
             }
@@ -95,7 +98,8 @@ class GateConnectionActor(
                 try {
                     task()
                     completion.complete(Unit)
-                } catch (ex: Exception) {
+                } catch (ex: Throwable) {
+                    // Error도 알려야 completion.await()로 기다리는 쪽(동시 실행이 금지된 잡 포함)이 영원히 멈추지 않는다.
                     completion.completeExceptionally(ex)
                     throw ex // 액터 루프의 기존 예외 로그도 그대로 남긴다.
                 }
@@ -108,7 +112,9 @@ class GateConnectionActor(
         return try {
             completion.await()
             true
-        } catch (ex: Exception) {
+        } catch (ex: Throwable) {
+            // 기다리던 쪽이 취소된 것은 전송 실패가 아니므로 그대로 전파한다.
+            currentCoroutineContext().ensureActive()
             false
         } finally {
             pendingCompletions -= completion

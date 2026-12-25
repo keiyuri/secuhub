@@ -152,19 +152,48 @@
     applySelectionHighlight(container);
   }
 
+  // 조회가 실패해도 트리는 남겨 둔다(제어 대상을 고를 수 있어야 한다). 대신 이전 온라인 표시를
+  // 현재 상태로 오인하지 않도록 흐리게 하고 알린다. 다음 성공 때 render가 통째로 다시 그려 지운다.
+  function markStale(container) {
+    container.classList.add('gt-stale');
+    if (container.querySelector('.gt-stale-notice')) return;
+    var notice = document.createElement('div');
+    notice.className = 'gt-stale-notice text-danger small';
+    notice.setAttribute('role', 'status');
+    notice.textContent = '게이트 상태를 새로 읽지 못하고 있습니다. 아래 연결 표시는 마지막으로 받은 값입니다.';
+    container.insertBefore(notice, container.firstChild);
+  }
+
+  // 응답이 없는 서버에 5초마다 요청을 쌓지 않도록 한 번에 하나만 보내고, 너무 오래 걸리면 끊는다.
+  var REQUEST_TIMEOUT_MS = 15000;
+  var loading = false;
+
   function loadTree(container) {
-    fetch('/api/gate-tree', { headers: { Accept: 'application/json' } })
+    if (loading) return;
+    loading = true;
+    var controller = new AbortController();
+    var timeout = setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS);
+    fetch('/api/gate-tree', { headers: { Accept: 'application/json' }, signal: controller.signal })
       .then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.json();
       })
-      .then(function (tree) { render(container, tree); })
+      .then(function (tree) {
+        container.classList.remove('gt-stale');
+        render(container, tree);
+      })
       .catch(function () {
         if (container.getAttribute('data-loading') === 'true') {
           container.innerHTML = '<div class="text-danger small">트리를 불러오지 못했습니다.</div>';
+        } else {
+          markStale(container);
         }
       })
-      .finally(function () { container.removeAttribute('data-loading'); });
+      .finally(function () {
+        clearTimeout(timeout);
+        loading = false;
+        container.removeAttribute('data-loading');
+      });
   }
 
   // ---- 우클릭 제어 메뉴 ----
@@ -739,6 +768,7 @@
       '.gate-tree .gt-dtl-list{list-style:none;margin:0;padding-left:1.5rem}' +
       '.gate-tree .gt-dtl{padding:.1rem .25rem;cursor:context-menu;border-radius:.25rem}' +
       '.gate-tree .gt-status{font-size:.6rem;margin-right:.25rem}' +
+      '.gate-tree.gt-stale .gt-status{opacity:.25}' +
       // [모바일 터치 선택 지원] 롱프레스(500ms)로 우리 JS가 제어 메뉴를 여는데, 그 사이 iOS/Android
       // 기본 동작(텍스트 선택 말풍선, iOS 콜아웃 메뉴)이 먼저 끼어들면 두 UI가 동시에 뜨는 충돌이
       // 생긴다. 노드 한 줄 영역에서는 텍스트 선택/콜아웃을 꺼서 우리 메뉴만 뜨도록 한다.
@@ -829,6 +859,7 @@
       renderGroup: renderGroup,
       renderLocation: renderLocation,
       render: render,
+      loadTree: loadTree,
       selectNode: selectNode,
       nodeKeyOf: nodeKeyOf,
       setupContextMenu: setupContextMenu,

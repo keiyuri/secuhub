@@ -92,4 +92,14 @@ class GateConnectionActorTest {
             val result = withTimeout(5_000) { pendingAwait.await() }
             assertEquals(false, result)
         }
+
+    @Test
+    fun `작업이 Error를 던져도 대기자가 깨어나고 다음 작업을 계속 처리한다`() = runBlocking {
+        // Error에 작업 루프가 죽으면 연결은 살아 있는데 그 게이트의 패킷이 재접속 전까지 처리되지 않는다.
+        val actor = GateConnectionActor("192.168.0.5", Dispatchers.Default, queueCapacity = 10)
+
+        assertEquals(false, withTimeout(3_000) { actor.submitAndAwait { throw AssertionError("의도한 오류") } })
+        assertEquals(true, withTimeout(3_000) { actor.submitAndAwait { } })
+        actor.close()
+    }
 }

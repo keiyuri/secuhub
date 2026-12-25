@@ -51,6 +51,17 @@ describe('대시보드 위치 지도', () => {
     expect(document.querySelector('[data-grp-id="11"]').title).toContain('미해결 장애 1,234건');
   });
 
+  test('응답이 오지 않으면 끊고 확인 불가로 되돌린다', async () => {
+    await load();
+    fetch.mockImplementation((url, options) => new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new Error('abort')));
+    }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(labels()[2]).toBe('● 옥상');
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(labels().every((label) => label.startsWith('◌'))).toBe(true);
+  });
+
   test('상태를 읽지 못하면 확인 불가로 되돌린다', async () => {
     await load();
     response = () => Promise.resolve({ ok: false, status: 500 });

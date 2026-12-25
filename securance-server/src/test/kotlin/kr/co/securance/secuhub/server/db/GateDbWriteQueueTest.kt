@@ -679,4 +679,22 @@ class GateDbWriteQueueTest {
 
         assertTrue(fallbackRan.await(1, TimeUnit.SECONDS), "DB 장애 중 종료해도 처리 중이던 로그는 보존해야 한다")
     }
+
+    @Test
+    fun `쌓인 작업 수는 처리 중인 작업을 빼고 세고 다 처리하면 0이 된다`() {
+        val queue = GateDbWriteQueue(shardCount = 1)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val done = CountDownLatch(3)
+        queue.enqueue(GateDbWriteTask(partitionKey = "a", operationName = "BLOCK") { started.countDown(); release.await(); done.countDown() })
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        repeat(2) { queue.enqueue(GateDbWriteTask(partitionKey = "a", operationName = "WAIT") { done.countDown() }) }
+
+        assertEquals(2, queue.pendingCount())
+        release.countDown()
+        assertTrue(done.await(3, TimeUnit.SECONDS))
+        assertEquals(0, queue.pendingCount())
+
+        queue.shutdown()
+    }
 }

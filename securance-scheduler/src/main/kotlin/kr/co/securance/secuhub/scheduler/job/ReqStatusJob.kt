@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import kr.co.securance.secuhub.scheduler.config.SchedulerProperties
 import kr.co.securance.secuhub.server.connection.GateConnectionRegistry
 import kr.co.securance.secuhub.server.connection.GateConnectionState
@@ -14,6 +15,7 @@ import org.quartz.JobExecutionContext
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.scheduling.quartz.QuartzJobBean
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * 게이트 상태 능동 조회 잡 — 레거시 `ClsQuartzJobReqStatus`에 대응한다.
@@ -62,9 +64,13 @@ class ReqStatusJob : QuartzJobBean() {
             // 케이스 등)에 걸려 영구적으로 거부될 수 있으므로, 레인 소유권과 무관한
             // sendToConnection을 쓴다.
             val packet = state.codec.buildStatusRequest()
-            val sent = registry.sendToConnection(state.dtlIp, packet)
+            // 이 잡은 동시 실행이 금지돼 있어, 막힌 게이트 하나를 끝까지 기다리면 모든 게이트의 상태 조회가
+            // 멈추고 유휴 제한에 걸려 멀쩡한 연결까지 끊긴다. 요청은 이미 그 커넥션의 대기열에 있으므로 기다리기만 그만둔다.
+            val sent = withTimeoutOrNull(SEND_WAIT) { registry.sendToConnection(state.dtlIp, packet) }
 
-            if (sent) {
+            if (sent == null) {
+                logger.warn("[ReqStatus] 상태 조회 전송이 {} 안에 끝나지 않아 기다리지 않습니다: ip={}", SEND_WAIT, state.dtlIp)
+            } else if (sent) {
                 logger.debug("[ReqStatus] 상태 조회 전송: ip={}", state.dtlIp)
             } else {
                 logger.warn("[ReqStatus] 상태 조회 전송 실패(연결 없음/대기열 초과 등): ip={}", state.dtlIp)
@@ -73,5 +79,10 @@ class ReqStatusJob : QuartzJobBean() {
             // 커넥션 하나의 처리 실패가 다른 커넥션의 상태 조회에 영향을 주지 않도록 여기서 흡수한다.
             logger.error("[ReqStatus] 상태 조회 처리 중 오류: ip={}", state.dtlIp, ex)
         }
+    }
+
+    private companion object {
+        /** 게이트 하나의 전송을 기다리는 상한. 1,000대가 모두 느려도 유휴 제한(기본 90초) 안에 한 주기가 끝나는 값이다. */
+        val SEND_WAIT = 3.seconds
     }
 }

@@ -6,6 +6,8 @@
   if (!widget) return;
 
   var POLL_INTERVAL_MS = 5000;
+  // 응답이 없으면 실패도 오지 않아 이전 색이 계속 남는다. 이 시간이 지나면 끊어 확인 불가로 되돌린다.
+  var REQUEST_TIMEOUT_MS = 15000;
   var STORAGE_KEY = 'dashboard-map-location';
   var STATE_CLASS = { fault: 'text-bg-danger', offline: 'text-bg-dark', ok: 'text-bg-success', unknown: 'text-bg-secondary' };
   var select = document.getElementById('rt-map-select');
@@ -42,14 +44,18 @@
   function refresh() {
     var section = currentSection();
     if (document.hidden || !section) return;
-    fetch('/gates/locations/' + section.getAttribute('data-loc-id') + '/map/status', { headers: { Accept: 'application/json' } })
+    var controller = new AbortController();
+    var timeout = setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS);
+    fetch('/gates/locations/' + section.getAttribute('data-loc-id') + '/map/status',
+      { headers: { Accept: 'application/json' }, signal: controller.signal })
       .then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.json();
       })
       .then(function (list) { apply(section, list); })
       // 읽지 못하면 이전 색이 현재 상태로 보이지 않게 확인 불가로 되돌린다.
-      .catch(function () { apply(section, null); });
+      .catch(function () { apply(section, null); })
+      .finally(function () { clearTimeout(timeout); });
   }
 
   function show(locId) {

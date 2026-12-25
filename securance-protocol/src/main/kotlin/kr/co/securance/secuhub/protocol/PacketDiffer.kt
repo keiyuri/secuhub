@@ -123,18 +123,33 @@ object PacketDiffer {
      */
     fun laneOffsetsOf(packet: ByteArray): Map<Int, Int> {
         val count = laneCountOf(packet)
+        // 꼬리 4바이트는 본문이 아니다. 포함하면 레인 수를 잘못 선언한 패킷에서 로그와 꼬리를 레인으로 읽는다.
+        val bodyEnd = packet.size - SpeedGateProtocolConstants.TAIL_LENGTH
         return (0 until count).mapNotNull { idx ->
             val offset = STATUS_BLOCK_START + idx * SpeedGateProtocolConstants.STATUS_DATA_LENGTH
-            if (offset + SpeedGateProtocolConstants.STATUS_DATA_LENGTH > packet.size) return@mapNotNull null
+            if (offset + SpeedGateProtocolConstants.STATUS_DATA_LENGTH > bodyEnd) return@mapNotNull null
             val lane = packet[offset].toInt() and 0xFF
             if (lane !in 1..SpeedGateProtocolConstants.MAX_LANE_COUNT) null else lane to offset
         }.toMap()
     }
 
-    /** DataInfo의 `LOCAL GATE LANE COUNT` 필드(오프셋 71, 즉 Header+DataInfo의 마지막 바이트)를 읽는다. */
+    /**
+     * DataInfo의 `LOCAL GATE LANE COUNT` 필드(오프셋 71, 즉 Header+DataInfo의 마지막 바이트)를 읽는다.
+     *
+     * 레인 1대짜리 펌웨어는 0을 보내므로 상태 블록이 실려 있으면 1로 본다(프로토콜 문서 부록과 같은 규칙). 그대로 0으로
+     * 읽으면 게이트가 오프라인으로 표시되고 상태 블록이 로그로 저장된다. 상태 블록 없이 로그만 실은 패킷은 길이가 로그
+     * 구간과 정확히 같으므로(74+36n은 36의 배수가 될 수 없다) 0으로 두어 로그를 잃지 않는다.
+     */
     fun laneCountOf(packet: ByteArray): Int {
         if (packet.size <= LANE_COUNT_OFFSET) return 0
-        return (packet[LANE_COUNT_OFFSET].toInt() and 0xFF).coerceAtMost(SpeedGateProtocolConstants.MAX_LANE_COUNT)
+        val declared = packet[LANE_COUNT_OFFSET].toInt() and 0xFF
+        if (declared != 0) return declared.coerceAtMost(SpeedGateProtocolConstants.MAX_LANE_COUNT)
+
+        val body = packet.size - STATUS_BLOCK_START - SpeedGateProtocolConstants.TAIL_LENGTH
+        val dataCount = SpeedGateProtocolConstants.HeaderOffset.DATA_COUNT
+        val logs = ((packet[dataCount].toInt() and 0xFF) shl 8) or (packet[dataCount + 1].toInt() and 0xFF)
+        val logsOnly = body == logs * SpeedGateProtocolConstants.LOG_ENTRY_LENGTH
+        return if (body < SpeedGateProtocolConstants.STATUS_DATA_LENGTH || logsOnly) 0 else 1
     }
 
     /**

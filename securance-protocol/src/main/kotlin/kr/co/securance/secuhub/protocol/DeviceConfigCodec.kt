@@ -36,6 +36,8 @@ object DeviceConfigCodec {
     }
 
     fun buildFunctionName(laneNo: Int, name: String): ByteArray {
+        // 빈 이름은 0x00 32바이트로 나가 장치에 저장된 이름을 지운다.
+        require(name.isNotBlank()) { "이름을 입력해 주세요." }
         require(name.length <= FUNCTION_NAME_LENGTH && name.all { it.code in 0x20..0x7E }) {
             "이름은 영문·숫자 ${FUNCTION_NAME_LENGTH}자 이하여야 합니다."
         }

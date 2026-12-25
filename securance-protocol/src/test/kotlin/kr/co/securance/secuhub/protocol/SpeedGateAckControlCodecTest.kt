@@ -127,25 +127,58 @@ class SpeedGateAckControlCodecTest {
         }
     }
 
-    @Test
-    fun `리셋 명령은 문서의 항목 바이트(20~23)에 1을 채우고 모드에는 Normal을 채운다`() {
-        // 문서 GATE RESET CONTROL: [20]=AC 전원, [21]=메인보드, [22]=메인 모터, [23]=서브 모터. 0x01만 동작한다.
-        // 센서 리셋은 문서에 항목이 없어 레거시 값(오프셋 20에 0x02/0x03)을 유지한다.
-        val expected = mapOf(
-            SpeedGateControlCommand.RESET_SYSTEM to mapOf(20 to 0x01),
-            SpeedGateControlCommand.RESET_BOARD to mapOf(21 to 0x01),
-            SpeedGateControlCommand.RESET_MOTOR to mapOf(22 to 0x01, 23 to 0x01),
-            SpeedGateControlCommand.RESET_OPERATION_SENSOR to mapOf(20 to 0x02),
-            SpeedGateControlCommand.RESET_SAFETY_SENSOR to mapOf(20 to 0x03),
-        )
+    private fun resetBytesOf(body: ByteArray): Map<Int, Int> =
+        (20..27).filter { body[it] != 0.toByte() }.associateWith { body[it].toInt() and 0xFF }
 
+    /** 두 빌더(서버 코덱·웹 화면)가 같은 배치로 만드는지도 함께 본다. */
+    private fun assertResetBytes(layout: ResetLayout, expected: Map<SpeedGateControlCommand, Map<Int, Int>>) {
+        assertEquals(SpeedGateControlCommand.entries.filter { it.isReset }.toSet(), expected.keys)
         for ((command, bytes) in expected) {
-            val body = controlBodyOf(SpeedGatePacketCodec.buildControlCommand(3, command))
-            assertTrue(command.isReset, "$command 은(는) 리셋 명령이어야 한다")
+            val body = controlBodyOf(
+                SpeedGatePacketCodec.buildControlCommand(3, SpeedGateControlPayload(command, resetLayout = layout)),
+            )
             assertEquals(0x01, body[SpeedGateProtocolConstants.ControlBodyOffset.CONTROL_MODE].toInt() and 0xFF)
-            val actual = (20..27).filter { body[it] != 0.toByte() }.associateWith { body[it].toInt() and 0xFF }
-            assertEquals(bytes, actual, "$command 리셋 바이트")
+            assertEquals(bytes, resetBytesOf(body), "$layout $command 리셋 바이트")
+            val web = GateControlCommandBuilder.buildModeChangeCommand(3, command.legacyCode, resetLayout = layout)
+            assertEquals(body.toList(), controlBodyOf(web).toList(), "$layout $command 두 빌더의 본문")
         }
+    }
+
+    @Test
+    fun `LEGACY 배치는 20번 바이트에 리셋 종류 1~5를 싣는다`() {
+        // GateControl SR_C_ResetLayout, SecurePro GateSettingFrame.ApplyReset의 기본 배치와 같다.
+        assertResetBytes(
+            ResetLayout.LEGACY,
+            mapOf(
+                SpeedGateControlCommand.RESET_SYSTEM to mapOf(20 to 1),
+                SpeedGateControlCommand.RESET_OPERATION_SENSOR to mapOf(20 to 2),
+                SpeedGateControlCommand.RESET_SAFETY_SENSOR to mapOf(20 to 3),
+                SpeedGateControlCommand.RESET_MOTOR to mapOf(20 to 4),
+                SpeedGateControlCommand.RESET_BOARD to mapOf(20 to 5),
+            ),
+        )
+    }
+
+    @Test
+    fun `SPEC 배치는 문서의 항목별 바이트에 1을 싣는다`() {
+        // 문서 GATE RESET CONTROL: [20]=AC 전원, [21]=메인보드, [22]=메인 모터, [23]=서브 모터. 0x01만 동작한다.
+        // 센서 리셋은 문서에 칸이 없어 SecurePro·GateControl처럼 AC 전원 칸으로 대신한다.
+        assertResetBytes(
+            ResetLayout.SPEC,
+            mapOf(
+                SpeedGateControlCommand.RESET_SYSTEM to mapOf(20 to 1),
+                SpeedGateControlCommand.RESET_OPERATION_SENSOR to mapOf(20 to 1),
+                SpeedGateControlCommand.RESET_SAFETY_SENSOR to mapOf(20 to 1),
+                SpeedGateControlCommand.RESET_MOTOR to mapOf(22 to 1, 23 to 1),
+                SpeedGateControlCommand.RESET_BOARD to mapOf(21 to 1),
+            ),
+        )
+    }
+
+    @Test
+    fun `배치를 정하지 않으면 SPEC으로 보낸다`() {
+        val body = controlBodyOf(SpeedGatePacketCodec.buildControlCommand(1, SpeedGateControlCommand.RESET_MOTOR))
+        assertEquals(mapOf(22 to 1, 23 to 1), resetBytesOf(body))
     }
 
     @Test

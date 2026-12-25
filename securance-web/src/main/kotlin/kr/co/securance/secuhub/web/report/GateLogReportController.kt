@@ -78,6 +78,8 @@ object GateLogEventTypeLabels {
         LogEventCodec.EventType.DATA_OBJECT -> "데이터 객체"
         LogEventCodec.EventType.SYSTEM -> "시스템"
         LogEventCodec.EventType.COMMUNICATION -> "통신"
+        LogEventCodec.EventType.GATE_LOG -> "게이트 로그"
+        LogEventCodec.EventType.GATE_DATA_OBJECT -> "게이트 데이터 객체"
         else -> "기타(0x%02X)".format(eventType)
     }
 
@@ -88,6 +90,8 @@ object GateLogEventTypeLabels {
         (LogEventCodec.EventType.DATA_OBJECT.toInt() and 0xFF) to "데이터 객체",
         (LogEventCodec.EventType.SYSTEM.toInt() and 0xFF) to "시스템",
         (LogEventCodec.EventType.COMMUNICATION.toInt() and 0xFF) to "통신",
+        (LogEventCodec.EventType.GATE_LOG.toInt() and 0xFF) to "게이트 로그",
+        (LogEventCodec.EventType.GATE_DATA_OBJECT.toInt() and 0xFF) to "게이트 데이터 객체",
     )
 }
 

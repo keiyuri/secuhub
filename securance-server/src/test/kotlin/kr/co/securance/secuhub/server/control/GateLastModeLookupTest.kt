@@ -11,6 +11,7 @@ import kr.co.securance.secuhub.domain.repository.NetStateRepository
 import kr.co.securance.secuhub.domain.repository.OprStatusRepository
 import kr.co.securance.secuhub.protocol.GateLastMode
 import kr.co.securance.secuhub.protocol.GateProtocolCodecRegistry
+import kr.co.securance.secuhub.protocol.ResetLayout
 import kr.co.securance.secuhub.protocol.SpeedFlapGateProtocolCodec
 import kr.co.securance.secuhub.protocol.SpeedGateControlCommand
 import kr.co.securance.secuhub.protocol.SpeedGateProtocolConstants
@@ -39,7 +40,7 @@ class GateLastModeLookupTest {
     private val registry = GateConnectionRegistryImpl(
         mock(NetStateRepository::class.java), GateDbWriteQueue(shardCount = 1), mock(GateDetailRepository::class.java), ServerModeConfig(),
     )
-    private val lookup = GateLastModeLookup(registry, repository)
+    private val lookup = GateLastModeLookup(registry, repository, ServerModeConfig())
 
     private fun connect(status: ByteArray?) = registry.register(
         GateConnectionState(
@@ -118,5 +119,18 @@ class GateLastModeLookupTest {
         verify(sends, org.mockito.Mockito.times(2)).save(captor.capture())
         val body = HexCodec.fromHex(captor.value.sndRaw).drop(SpeedGateProtocolConstants.HEADER_LENGTH)
         assertEquals(listOf<Byte>(6, 2), body.subList(1, 3))
+    }
+
+    @Test
+    fun `리셋 명령은 설정한 배치로 만든다`() {
+        val request = GateControlRequest(ip, 1, SpeedGateControlCommand.RESET_MOTOR)
+        for ((layout, expected) in mapOf(
+            ResetLayout.LEGACY to listOf<Byte>(4, 0, 0, 0),
+            ResetLayout.SPEC to listOf<Byte>(0, 0, 1, 1),
+        )) {
+            val payload = GateLastModeLookup(registry, repository, ServerModeConfig(resetLayout = layout)).payloadOf(request)
+            val body = codec.buildControlCommand(1, payload).drop(SpeedGateProtocolConstants.HEADER_LENGTH)
+            assertEquals(expected, body.subList(20, 24), "$layout")
+        }
     }
 }

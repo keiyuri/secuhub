@@ -63,6 +63,8 @@ object LogEventCodec {
         const val DATA_OBJECT: Byte = 0x10
         const val SYSTEM: Byte = 0x18
         const val COMMUNICATION: Byte = 0x20
+        const val GATE_LOG: Byte = 0x30
+        const val GATE_DATA_OBJECT: Byte = 0x40
     }
 
     /** 문서 "Door Status" 값. */
@@ -119,20 +121,20 @@ object LogEventCodec {
 
     /**
      * 6바이트 BCD(Year,Month,Day,Hour,Min,Sec)를 [LocalDateTime]으로 디코딩한다. 문서 예시
-     * ("0x20 → 2020")대로 Year는 2000을 더한다. BCD 값이 달력으로 성립하지 않으면(노이즈/손상
-     * 엔트리, 예: 월=13) 예외 대신 null을 반환한다 — 엔트리 1건의 시각 파싱 실패로 전체 배치
+     * ("0x20 → 2020")대로 Year는 2000을 더한다. BCD가 아니거나 달력으로 성립하지 않으면(노이즈/손상
+     * 엔트리, 예: 0x1A, 월=13) 예외 대신 null을 반환한다 — 엔트리 1건의 시각 파싱 실패로 전체 배치
      * 디코딩이 예외로 중단되면 안 된다([SpeedGateLogCodec.decodeEventTime]과 동일한 방어).
      */
-    private fun decodeEventTime(entry: ByteArray): LocalDateTime? = try {
-        val year = 2000 + SpeedGatePacketCodec.fromBcd(entry[Offset.EVENT_TIME])
-        val month = SpeedGatePacketCodec.fromBcd(entry[Offset.EVENT_TIME + 1])
-        val day = SpeedGatePacketCodec.fromBcd(entry[Offset.EVENT_TIME + 2])
-        val hour = SpeedGatePacketCodec.fromBcd(entry[Offset.EVENT_TIME + 3])
-        val minute = SpeedGatePacketCodec.fromBcd(entry[Offset.EVENT_TIME + 4])
-        val second = SpeedGatePacketCodec.fromBcd(entry[Offset.EVENT_TIME + 5])
-        LocalDateTime.of(year, month, day, hour, minute, second)
-    } catch (ex: DateTimeException) {
-        null
+    private fun decodeEventTime(entry: ByteArray): LocalDateTime? {
+        val time = entry.copyOfRange(Offset.EVENT_TIME, Offset.EVENT_TIME + EVENT_TIME_LENGTH)
+        if (!time.all(SpeedGatePacketCodec::isBcd)) return null
+        val (year, month, day, hour, minute) = time.map(SpeedGatePacketCodec::fromBcd)
+        val second = SpeedGatePacketCodec.fromBcd(time.last())
+        return try {
+            LocalDateTime.of(2000 + year, month, day, hour, minute, second)
+        } catch (ex: DateTimeException) {
+            null
+        }
     }
 
     /**

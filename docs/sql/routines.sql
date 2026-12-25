@@ -4,6 +4,10 @@
 -- 모든 객체는 CREATE ... IF NOT EXISTS 이므로 이미 있는 객체는 건드리지 않고 없는 것만 생성한다
 -- (기존 객체를 갱신하려면 DBA가 직접 DROP 후 적용). DEFINER는 제거해 적용 계정이 소유자가 된다.
 -- 선행 조건: 테이블/시퀀스(V1__init_schema.sql)와 뷰가 존재해야 실행 시 오류가 없다.
+-- 덤프와 다른 점: usp_process_analysis_v4의 모터 장애 해제 조건은 두 모터가 모두 정상일 때(AND)로 고쳤다(원본은 OR라 한쪽 모터 고장이 바로 해제됐다).
+-- 이미 이 프로시저가 있는 DB는 이 파일로 바뀌지 않는다. 앱은 이 프로시저를 호출하지 않으며, 같은 DB를 GateControl 서버가 쓰면
+-- GateControl 저장소의 docs/db/setup 08번 이후 스크립트를 적용한다(안전 센서 설명·화재 수동 해제 등 그 뒤의 보정도 거기에만 있다).
+-- 이 저장소의 V1~V10만으로 만든 DB에서는 usp_process_analysis_v4가 실행되지 않는다(tb_data_rcv_anal.fire_close_yn 등이 없다). 이 프로시저를 쓰려면 GateControl 스크립트로 DB를 만든다.
 -- Flyway V2 임시 헬퍼 _v2_fail_on_baseline_drift는 포함하지 않는다(더 이상 필요 없음).
 
 
@@ -1920,7 +1924,7 @@ proc_main: BEGIN
               AND anal_date >= DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 1 DAY),'%Y%m%d%H00');
         END IF;
 
-        IF vB_GSt10 = 0 OR vB_GSt11 = 0 THEN
+        IF vB_GSt10 = 0 AND vB_GSt11 = 0 THEN
             UPDATE tb_data_rcv_anal
             SET resolve_yn = 'Y', resolve_date = NOW(), resolve_user = 'SYSTEM'
             WHERE err_type = 3 AND resolve_yn = 'N'

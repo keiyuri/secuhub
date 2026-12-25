@@ -175,7 +175,7 @@ class GateControlCommandBuilderTest {
     }
 
     @Test
-    fun `모드변경 빌더의 리셋 코드도 문서의 항목 바이트를 채운다`() {
+    fun `모드변경 빌더는 SPEC 배치에서 문서의 항목 바이트를 채운다`() {
         val expected = mapOf(
             "AC" to mapOf(20 to 0x01),
             "MB" to mapOf(21 to 0x01),
@@ -183,7 +183,7 @@ class GateControlCommandBuilderTest {
         )
 
         for ((code, bytes) in expected) {
-            val packet = GateControlCommandBuilder.buildModeChangeCommand(1, code)
+            val packet = GateControlCommandBuilder.buildModeChangeCommand(1, code, resetLayout = ResetLayout.SPEC)
             val actual = (20..27).filter { packet[27 + it] != 0.toByte() }
                 .associateWith { packet[27 + it].toInt() and 0xFF }
             assertEquals(bytes, actual, "$code 리셋 바이트")
@@ -196,5 +196,12 @@ class GateControlCommandBuilderTest {
             val packet = GateControlCommandBuilder.buildModeChangeCommand(1, code + "LM")
             assertEquals(mode, packet[28].toInt() and 0xFF, code)
         }
+    }
+
+    @Test
+    fun `레인 0은 문서에 없는 번호라 명령을 만들지 않는다`() {
+        val motor = GateControlCommandBuilder.MotorParams(1, 1, 1, 1, 1, 1)
+        assertFailsWith<IllegalArgumentException> { GateControlCommandBuilder.buildModeChangeCommand(laneNo = 0, controlType = "CCLM") }
+        assertFailsWith<IllegalArgumentException> { GateControlCommandBuilder.buildMotorSetupCommand(laneNo = 0, main = motor, sub = motor) }
     }
 }

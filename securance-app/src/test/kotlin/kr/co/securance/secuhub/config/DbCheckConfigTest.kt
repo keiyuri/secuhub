@@ -24,4 +24,14 @@ class DbCheckConfigTest {
         assertTrue(sql.isNotEmpty())
         assertEquals(emptyList(), missing)
     }
+
+    // OR이면 한쪽 모터만 고장 난 패킷이 방금 넣은 장애 행을 같은 호출에서 스스로 해제해, 모터 장애가 목록에 남지 않는다.
+    @Test
+    fun `분석 프로시저는 두 모터가 모두 정상일 때만 모터 장애를 해제한다`() {
+        val routines = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "docs/sql/routines.sql") }.first { it.isFile }.readText()
+
+        val conditions = Regex("IF\\s+vB_GSt10\\s*=\\s*0\\s+(\\w+)\\s+vB_GSt11\\s*=\\s*0\\s+THEN").findAll(routines).map { it.groupValues[1] }.toList()
+
+        assertEquals(listOf("AND"), conditions)
+    }
 }

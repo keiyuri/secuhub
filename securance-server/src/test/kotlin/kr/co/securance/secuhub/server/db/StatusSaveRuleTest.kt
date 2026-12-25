@@ -81,6 +81,17 @@ class StatusSaveRuleTest {
     }
 
     @Test
+    fun `레인 수를 0으로 보내는 1레인 장치도 통행이 바뀔 때마다 새 행을 만들지 않는다`() {
+        val laneCountAt = SpeedGateProtocolConstants.HEADER_LENGTH + SpeedGateProtocolConstants.DATA_INFO_LENGTH - 1
+        fun undeclared(vararg values: Pair<Int, Int>) = packet(*values).also { it[laneCountAt] = 0 }
+
+        assertEquals(StatusSaveRule.Decision(StatusSaveAction.NONE, true), decide(undeclared(), undeclared(9 to 1)))
+        assertEquals(StatusSaveAction.UPDATE, decide(undeclared(), undeclared(9 to 1), interval).action)
+        assertEquals(StatusSaveAction.INSERT, decide(undeclared(), undeclared(2 to 1)).action)
+        assertEquals(StatusSaveAction.INSERT, decide(undeclared(), undeclared(64 to 1)).action)
+    }
+
+    @Test
     fun `시스템 시계가 뒤로 가도 갱신이 멈추지 않는다`() {
         assertEquals(StatusSaveAction.UPDATE, decide(packet(), packet(), Duration.ofSeconds(-30)).action)
     }

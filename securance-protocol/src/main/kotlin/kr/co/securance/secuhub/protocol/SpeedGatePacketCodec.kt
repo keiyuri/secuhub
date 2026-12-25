@@ -56,6 +56,12 @@ object SpeedGatePacketCodec {
         return (((decimal / 10) shl 4) or (decimal % 10)).toByte()
     }
 
+    /** 두 자리가 모두 0~9인지. 손상된 바이트를 그럴듯한 숫자로 읽지 않게 [fromBcd] 전에 확인한다. */
+    fun isBcd(byte: Byte): Boolean {
+        val v = byte.toInt() and 0xFF
+        return (v ushr 4) <= 9 && (v and 0x0F) <= 9
+    }
+
     /** 1바이트 BCD 값을 0~99 범위의 십진수로 디코딩한다. */
     fun fromBcd(byte: Byte): Int {
         val v = byte.toInt() and 0xFF
@@ -244,7 +250,7 @@ object SpeedGatePacketCodec {
      *
      * @param laneNo 대상 레인 번호(1~32, [SpeedGateProtocolConstants.MAX_LANE_COUNT] 기준). 바이트
      *   값 그대로 인코딩한다(레인 10 → 0x0A). **주의**: `GateControlCommandBuilder.buildModeChangeCommand`/
-     *   `buildMotorSetupCommand`는 같은 "레인 번호" 개념에 0~255 범위를 허용한다 — 별개의 레거시 재현
+     *   `buildMotorSetupCommand`는 같은 "레인 번호" 개념에 1~255 범위를 허용한다 — 별개의 레거시 재현
      *   경로(2026-07-28 확정 규칙, 웹 모드변경/모터설정 화면 전용)라 범위가 다르다. 두 빌더를 섞어
      *   laneNo 검증 기대치를 맞바꾸지 않는다.
      * @param payload 명령/보안등급/스케줄 시간 데이터 묶음([SpeedGateControlPayload]).
@@ -259,7 +265,7 @@ object SpeedGatePacketCodec {
         val body = ByteArray(SpeedGateProtocolConstants.CONTROL_BODY_LENGTH)
         body[offsets.LANE_NUMBER] = laneNo.toByte()
         body[offsets.CONTROL_MODE] = payload.command.modeByte
-        payload.command.resetBytes.forEach { (offset, value) -> body[offset] = value }
+        payload.command.applyResetTo(body, payload.resetLayout)
         if (payload.command.isReset) payload.lastMode?.applyTo(body)
 
         // 보안 등급/시간 데이터는 "지정하지 않으면 0"이 곧 "변경 없음"이다 — 레거시도 해당

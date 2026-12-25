@@ -1,5 +1,7 @@
 package kr.co.securance.secuhub.scheduler.job
 
+import java.time.Duration
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import kotlinx.coroutines.Dispatchers
 import kr.co.securance.secuhub.protocol.SpeedFlapGateProtocolCodec
 import kr.co.securance.secuhub.scheduler.config.SchedulerProperties
@@ -89,5 +91,18 @@ class ReqStatusJobTest {
         job.execute(context) // 예외 없이 완료되어야 한다.
 
         assertEquals(2, registry.sentToConnectionCalls.size)
+    }
+
+    @Test
+    fun `응답하지 않는 커넥션이 있어도 주기가 끝난다`() {
+        // 동시 실행이 금지된 잡이라, 한 게이트가 끝나지 않으면 모든 게이트의 상태 조회가 멈춘다.
+        val registry = FakeGateConnectionRegistry(sendResult = true)
+        registry.stuckIps += "192.168.0.40"
+        registry.addConnection(buildState("192.168.0.40"))
+        registry.addConnection(buildState("192.168.0.41"))
+
+        assertTimeoutPreemptively(Duration.ofSeconds(8)) { buildJob(registry).execute(context) }
+
+        assertEquals(setOf("192.168.0.40", "192.168.0.41"), registry.sentToConnectionCalls.map { it.first }.toSet())
     }
 }

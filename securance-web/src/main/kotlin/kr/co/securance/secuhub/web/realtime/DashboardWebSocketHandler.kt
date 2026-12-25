@@ -73,7 +73,11 @@ class DashboardWebSocketHandler(
             if (!session.isOpen) return@removeIf true
             if (!target(session)) return@removeIf false
             runCatching { session.sendMessage(message) }
-                .onFailure { log.warn("WebSocket 전송 실패, 세션 제거: {}", session.id, it) }
+                .onFailure {
+                    log.warn("WebSocket 전송 실패, 세션 제거: {}", session.id, it)
+                    // 목록에서만 빼면 연결은 열려 있어, 화면은 스스로 이상을 알아챌 때까지(30초) 알림을 받지 못한다.
+                    runCatching { session.close(CloseStatus.SESSION_NOT_RELIABLE) }
+                }
                 .isFailure
         }
     }

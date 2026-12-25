@@ -27,6 +27,9 @@ spring:
       # 커넥션 풀에서 커넥션을 얻지 못할 때(풀 고갈/DB 응답 없음) 대기하는 상한.
       # 기본값(30초)은 GateDbWriteQueue 샤드 워커를 너무 오래 묶어둔다.
       connection-timeout: 5000
+      # 쓰기 샤드(db-writer-shards) 전부가 동시에 커넥션을 쥐어도 화면 조회·스케줄 잡 몫이 남아야 한다.
+      # Hikari 기본값 10으로는 샤드 8개가 느려지는 순간 2개만 남아 화면까지 멈춘다. 샤드를 늘리면 같이 늘린다.
+      maximum-pool-size: ${SECURANCE_DB_POOL_SIZE:20}
       validation-timeout: 3000
       data-source-properties:
         # 코루틴의 withTimeout()은 협조적 취소만 되는 suspend 코드에만 효과가 있고, JDBC 호출처럼
@@ -164,6 +167,7 @@ securance:
 
 # 헬스체크/메트릭(2026-08-13 코드 리뷰 지적) — 게이트 TCP 연결/DB 쓰기 큐 적체 등 장애를
 # 로그 파일 육안 확인 없이도 외부 모니터링(Prometheus 등)에서 감지할 수 있게 최소한만 노출한다.
+# 게이트 연결 수·쓰기 큐 적체는 /actuator/metrics의 securance.* 지표로 본다(GateMetrics).
 # /actuator/health는 SecurityConfig에서 permitAll, 나머지 액추에이터 경로는 ROLE_ADMIN 필요.
 management:
   endpoints:

@@ -150,6 +150,8 @@ object SpeedGateProtocolConstants {
         const val TIME_ZONE_MODE: Byte = 0x55
         /** Holiday. 'H' */
         const val HOLIDAY: Byte = 0x48
+        /** Time Zone Mode2(날짜별 스케줄). 'V' */
+        const val DAILY_SCHEDULE: Byte = 0x56
         /** Time Zone Mode(Multi). 'W' */
         const val TIME_ZONE_MODE_MULTI: Byte = 0x57
         /** Speed Gate Log — 로그 데이터 전용(계획서 3.8절, 3차 스프린트에서 구조화 파싱 구현). 'a' */

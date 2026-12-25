@@ -95,6 +95,19 @@ class SecurityConfigTest {
     }
 
     @Test
+    fun `외부 사이트로의 폼 전송과 플러그인 삽입을 막는 헤더를 보낸다`() {
+        mockMvc.get("/login").andExpect {
+            header {
+                string(
+                    "Content-Security-Policy",
+                    "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
+                )
+                string("Referrer-Policy", "same-origin")
+            }
+        }
+    }
+
+    @Test
     fun `정적 리소스 경로는 인증 없이 접근할 수 있다`() {
         mockMvc.get("/vendor/probe").andExpect { status { isOk() } }
         mockMvc.get("/js/probe").andExpect { status { isOk() } }

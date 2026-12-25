@@ -13,6 +13,7 @@ import org.springframework.security.core.session.SessionRegistry
 import org.springframework.security.core.session.SessionRegistryImpl
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter
 import org.springframework.security.web.session.HttpSessionEventPublisher
 
 /**
@@ -184,6 +185,12 @@ class SecurityConfig {
             // 클릭재킹 방어는 유지하면서 동일 출처 iframe만 허용하도록 SAMEORIGIN으로 좁힌다.
             headers {
                 frameOptions { sameOrigin = true }
+                // 화면에 인라인 스크립트가 많아 script-src는 제한하지 않는다. 대신 끼워 넣은 마크업이 입력값을
+                // 외부로 보내거나(form-action) 스크립트 경로를 바꾸는 것(base-uri)을 막는다.
+                contentSecurityPolicy {
+                    policyDirectives = "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+                }
+                referrerPolicy { policy = ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN }
                 // HSTS는 서버가 아니라 도메인 단위로 모든 포트에 1년간 적용된다. 공유기가 다른 포트를
                 // 다른 장비로 넘기면 그 장비의 HTTP 화면까지 막힐 수 있어, 설정으로 켠 곳에서만 보낸다.
                 httpStrictTransportSecurity {

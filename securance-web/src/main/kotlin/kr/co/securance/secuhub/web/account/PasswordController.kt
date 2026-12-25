@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.account
 
+import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import kr.co.securance.secuhub.domain.repository.AppUserRepository
@@ -76,6 +77,7 @@ class PasswordController(
         binding: BindingResult,
         model: Model,
         redirectAttributes: RedirectAttributes,
+        request: HttpServletRequest,
     ): String {
         if (authentication == null) return "redirect:/login"
         val failure = if (binding.hasErrors()) {
@@ -84,6 +86,8 @@ class PasswordController(
             passwordChangeService.change(authentication.name, form)
         }
         if (failure == null) {
+            // 비밀번호는 쿠키가 샜다고 의심할 때도 바꾼다. 세션 ID를 그대로 두면 훔친 쿠키가 계속 통한다.
+            if (request.getSession(false) != null) request.changeSessionId()
             redirectAttributes.addFlashAttribute("message", "비밀번호를 변경했습니다.")
             return "redirect:/account/password"
         }

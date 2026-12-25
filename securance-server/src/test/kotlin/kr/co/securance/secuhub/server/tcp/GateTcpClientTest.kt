@@ -85,6 +85,7 @@ class GateTcpClientTest {
         clientPort: Int,
         registry: GateConnectionRegistryImpl = newRegistry(gateDetailRepository),
         reconnectIntervalSeconds: Long = 1,
+        idleTimeoutSeconds: Long = ServerModeConfig().idleTimeoutSeconds,
         packetHandler: GatePacketHandler = GatePacketHandler { _, _ -> },
     ): GateTcpClient {
         val config = ServerModeConfig(
@@ -92,6 +93,7 @@ class GateTcpClientTest {
             clientPort = clientPort,
             clientReconnectIntervalSeconds = reconnectIntervalSeconds,
             actorQueueCapacity = 10,
+            idleTimeoutSeconds = idleTimeoutSeconds,
         )
         return GateTcpClient(
             config = config,
@@ -372,6 +374,33 @@ class GateTcpClientTest {
         newClient(gateDetailRepository, fakeGate.localPort).start()
 
         assertTrue(accepts.await(8, TimeUnit.SECONDS), "끊긴 뒤 다시 연결하지 않았습니다.")
+    }
+
+    @Test
+    fun `레인 조회가 유휴 제한 시간보다 오래 걸려 끊겨도 다음 주기에 다시 연결한다`() {
+        // DB가 느리면 등록 전에 유휴 제한으로 소켓이 닫히고 핸들러는 오류가 아니라 취소로 끝난다.
+        // 그때 IP 예약이 남으면 DB가 회복된 뒤에도 재기동 전까지 그 게이트에 연결하지 않는다.
+        val fakeGate = ServerSocket(0).also { fakeGateServer = it }
+        val accepts = CountDownLatch(2)
+        val sockets = java.util.concurrent.CopyOnWriteArrayList<Socket>()
+        Thread {
+            while (!fakeGate.isClosed) {
+                sockets += runCatching { fakeGate.accept() }.getOrNull() ?: break
+                accepts.countDown()
+            }
+        }.apply { isDaemon = true; start() }
+
+        val gateDetailRepository = mock(GateDetailRepository::class.java)
+        `when`(gateDetailRepository.findByUseYnTrueOrderByDtlIp()).thenReturn(listOf(gateDetail("127.0.0.1", 1)))
+        `when`(gateDetailRepository.findLaneInfoByDtlIp(eqOf("127.0.0.1"))).thenAnswer {
+            Thread.sleep(2000)
+            emptyList<GateLaneInfo>()
+        }
+
+        newClient(gateDetailRepository, fakeGate.localPort, idleTimeoutSeconds = 1).start()
+
+        assertTrue(accepts.await(8, TimeUnit.SECONDS), "유휴 제한으로 끊긴 뒤 다시 연결하지 않았습니다.")
+        sockets.forEach { runCatching { it.close() } }
     }
 
     @Test

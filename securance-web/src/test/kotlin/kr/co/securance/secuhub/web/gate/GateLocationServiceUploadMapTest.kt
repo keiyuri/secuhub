@@ -91,6 +91,21 @@ class GateLocationServiceUploadMapTest {
         assertFalse(oldFile.exists(), "커밋 후에는 옛 배치도 파일이 삭제돼야 한다")
     }
 
+    @Test
+    fun `저장된 배치도 이름이 폴더 밖을 가리키면 그 파일을 지우지 않고 없는 것으로 본다`(@TempDir outside: Path) {
+        // loc_map은 레거시 클라이언트도 쓰는 공유 DB 값이라 이 앱이 만든 이름이라고 믿을 수 없다.
+        val victim = outside.resolve("victim.txt").toFile().apply { writeText("지우면 안 됨") }
+        val escaped = imageDir.relativize(victim.toPath()).toString()
+        assertFalse(service.mapImageFileExists(escaped))
+
+        val location = locationRepository.saveAndFlush(GateLocation(locName = "테스트위치", locMap = escaped))
+        service.uploadMap(location.locId!!, MockMultipartFile("file", "new.png", "image/png", pngBytes()))
+        TestTransaction.flagForCommit()
+        TestTransaction.end()
+
+        assertTrue(victim.exists())
+    }
+
     private fun upload(bytes: ByteArray, name: String = "new.png"): GateLocation {
         val location = locationRepository.saveAndFlush(GateLocation(locName = "테스트위치"))
         service.uploadMap(location.locId!!, MockMultipartFile("file", name, "image/png", bytes))

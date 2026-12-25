@@ -53,4 +53,27 @@ class OutgoingFrameValidatorTest {
         assertNotNull(OutgoingFrameValidator.rejectReason(GateControlCommandBuilder.buildMotorSetupCommand(1, motor, motor), 3))
         assertNotNull(OutgoingFrameValidator.rejectReason(DeviceConfigCodec.buildNcNo(1, true), 3))
     }
+
+    @Test
+    fun `레인별 스케줄 명령도 다른 레인을 가리키면 거부한다`() {
+        val objects = mapOf(
+            SpeedGateProtocolConstants.ObjectCode.DAILY_SCHEDULE to 52,
+            SpeedGateProtocolConstants.ObjectCode.TIME_ZONE_MODE_MULTI to 25,
+        )
+        for ((objectCode, length) in objects) {
+            val frame = SpeedGatePacketCodec.buildPacket(
+                address = SpeedGatePacketCodec.ZERO_ADDRESS,
+                command1 = SpeedGateProtocolConstants.Command1.SEND_DATA,
+                command2 = SpeedGateProtocolConstants.Command2.WRITE,
+                objectCode = objectCode,
+                dataInfoLength = 0,
+                dataCount = 1,
+                dataLength = length,
+                payload = ByteArray(length).also { it[0] = 1 },
+            )
+
+            assertNull(OutgoingFrameValidator.rejectReason(frame, 1))
+            assertNotNull(OutgoingFrameValidator.rejectReason(frame, 3))
+        }
+    }
 }

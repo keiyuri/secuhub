@@ -20,6 +20,8 @@ object OutgoingFrameValidator {
         ObjectCode.SERVO_MOTOR,
         ObjectCode.GATE_FUNCTION,
         ObjectCode.NC_NO_MODE,
+        ObjectCode.DAILY_SCHEDULE,
+        ObjectCode.TIME_ZONE_MODE_MULTI,
     )
 
     /** @return 보내면 안 되는 이유. 보내도 되면 null. */

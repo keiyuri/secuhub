@@ -38,6 +38,7 @@ import reactor.netty.tcp.TcpClient
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * CLIENT 모드(backend → gate) TCP 아웃바운드 연결 — 레거시 `SpeedServer.ClientModeMonitor`/
@@ -221,6 +222,13 @@ class GateTcpClient(
         inbound.withConnection { rawConnection = it }
         val connection = rawConnection ?: return Mono.empty()
 
+        // 예약은 이 시도에서 한 번만 해제한다. 등록 뒤 오래 지나 취소될 때 또 해제하면, 다음 주기가 새로 잡은
+        // 같은 IP의 예약을 풀어 중복 연결이 생길 수 있다.
+        val reservationReleased = AtomicBoolean()
+        fun releaseReservation() {
+            if (reservationReleased.compareAndSet(false, true)) releaseConnecting(deviceIp)
+        }
+
         return mono {
             // 재확인 주기 사이 레이스로 이미 다른 시도가 먼저 등록됐다면(예: 이전 사이클의 연결
             // 시도가 이번 사이클보다 늦게 완료) 방금 연 소켓을 버린다 — 레거시
@@ -228,7 +236,7 @@ class GateTcpClient(
             if (registry.findConnection(deviceIp) != null) {
                 logger.warn("[CLIENT 모드] 연결 경쟁 감지 — 방금 연 소켓을 닫습니다: {}", deviceIp)
                 connection.dispose()
-                releaseConnecting(deviceIp)
+                releaseReservation()
                 return@mono
             }
 
@@ -251,7 +259,7 @@ class GateTcpClient(
             // 이 시점부터는 registry.findConnection(deviceIp) != null이 다음 재확인 사이클의
             // 필터 역할을 대신하므로 예약을 해제한다 — 연결이 끊길 때까지 계속 들고 있을 필요가
             // 없다(connectingIps KDoc 참고).
-            releaseConnecting(deviceIp)
+            releaseReservation()
             connection.onDispose {
                 clientScope.launch { registry.closeConnectionIfCurrent(deviceIp, state, updateNetState = true) }
             }
@@ -268,10 +276,14 @@ class GateTcpClient(
 
             inbound.receive().asByteArray().asFlow().collect { chunk -> inboundProcessor.onChunkReceived(state, chunk) }
         }.doOnError { ex ->
-            // register() 이전 단계(예: DB 조회)에서 예외가 나면 위의 명시적 releaseConnecting 지점을
-            // 거치지 않으므로 여기서도 한 번 더 해제한다 — 이미 해제됐다면 remove()는 안전한 no-op.
-            releaseConnecting(deviceIp)
+            // register() 이전 단계(예: DB 조회)에서 예외가 나면 위의 명시적 해제 지점을 거치지 않으므로
+            // 여기서도 해제한다.
+            releaseReservation()
             logger.error("[CLIENT 모드] 커넥션[{}] 인바운드 처리 중 처리되지 않은 예외로 소켓을 닫습니다.", deviceIp, ex)
+        }.doOnCancel {
+            // 레인 조회가 유휴 제한보다 오래 걸려 소켓이 먼저 닫히면 오류가 아니라 취소로 끝난다. 여기서
+            // 해제하지 않으면 DB가 회복돼도 재기동 전까지 이 게이트에 다시 연결하지 않는다.
+            releaseReservation()
         }.then()
     }
 

@@ -79,7 +79,13 @@ class GateLocationService(
      * "지도"를 눌렀을 때 "그룹 아이콘만 보이고 지도 이미지는 안 보인다"는 증상의 실제 원인이었다.
      * 파일 존재 여부를 서버에서 미리 확인해, 없으면 원인이 분명한 안내로 대체한다.
      */
-    fun mapImageFileExists(fileName: String): Boolean = File(File(imageDir).absoluteFile, fileName).exists()
+    fun mapImageFileExists(fileName: String): Boolean = mapImageFile(fileName)?.isFile == true
+
+    /** loc_map은 레거시 클라이언트도 쓰는 공유 DB 값이라, 배치도 폴더 바로 아래를 가리킬 때만 파일로 다룬다. */
+    private fun mapImageFile(fileName: String): File? {
+        val dir = File(imageDir).absoluteFile.normalize()
+        return File(dir, fileName).normalize().takeIf { it.parentFile == dir }
+    }
 
     @Transactional
     fun create(form: GateLocationForm) {
@@ -163,7 +169,7 @@ class GateLocationService(
         if (oldFileName != null) {
             TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
                 override fun afterCommit() {
-                    File(dir, oldFileName).takeIf { it.exists() }?.delete()
+                    mapImageFile(oldFileName)?.takeIf { it.isFile }?.delete()
                 }
             })
         }

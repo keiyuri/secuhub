@@ -108,6 +108,33 @@ class DashboardWebSocketHandlerTest {
     }
 
     @Test
+    fun `로그인한 사용자의 세션 ID가 목록에서 사라지면 열려 있던 WebSocket을 끊는다`() {
+        // 비밀번호를 바꾸면 세션 ID가 바뀐다. 옛 ID로 연 연결을 남기면 뒤에 그 계정을 막아도 끊을 수 없다.
+        val handler = DashboardWebSocketHandler(registry)
+        val stale = session("ws-1")
+        `when`(stale.attributes).thenReturn(mutableMapOf<String, Any>("HTTP.SESSION.ID" to "http-old"))
+        `when`(stale.principal).thenReturn(java.security.Principal { "kim" })
+        handler.afterConnectionEstablished(stale)
+
+        handler.sendToUsers(handler.connectedUsers(), "payload")
+
+        verify(stale, never()).sendMessage(org.mockito.ArgumentMatchers.any())
+        verify(stale).close(CloseStatus.POLICY_VIOLATION)
+    }
+
+    @Test
+    fun `로그인 없이 붙은 세션은 목록에 없어도 끊지 않는다`() {
+        val handler = DashboardWebSocketHandler(registry)
+        val anonymous = session("ws-1")
+        `when`(anonymous.attributes).thenReturn(mutableMapOf<String, Any>("HTTP.SESSION.ID" to "http-1"))
+        handler.afterConnectionEstablished(anonymous)
+
+        handler.sendToUsers(handler.connectedUsers(), "payload")
+
+        verify(anonymous).sendMessage(org.mockito.ArgumentMatchers.any())
+    }
+
+    @Test
     fun `전송에 실패한 세션은 닫아서 화면이 바로 다시 연결하게 한다`() {
         val handler = DashboardWebSocketHandler(registry)
         val failing = session("failing-1")

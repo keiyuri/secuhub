@@ -89,9 +89,12 @@ class DashboardWebSocketHandler(
     private fun closeRevoked() {
         sessions.removeIf { session ->
             val httpSessionId = session.attributes[HttpSessionHandshakeInterceptor.HTTP_SESSION_ID_ATTR_NAME] as? String
-            if (httpSessionId == null || sessionRegistry.getSessionInformation(httpSessionId)?.isExpired != true) {
-                return@removeIf false
-            }
+                ?: return@removeIf false
+            val information = sessionRegistry.getSessionInformation(httpSessionId)
+            // 로그인한 세션이 목록에 없으면 로그아웃했거나 비밀번호 변경으로 ID가 바뀐 것이다. 남겨 두면 뒤에
+            // 계정을 막아도 만료 표시가 이 연결에 닿지 않는다. 로그인 없이 붙은 세션은 원래 목록에 없다.
+            val revoked = if (information == null) session.principal != null else information.isExpired
+            if (!revoked) return@removeIf false
             runCatching { session.close(CloseStatus.POLICY_VIOLATION) }
                 .onFailure { log.warn("만료된 세션의 WebSocket 종료 실패: {}", session.id, it) }
             true

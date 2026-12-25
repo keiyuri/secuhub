@@ -2,6 +2,7 @@ package kr.co.securance.secuhub.web.report
 
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.web.common.ExcelExportService
+import kr.co.securance.secuhub.web.common.DisplayFormatUtil
 import kr.co.securance.secuhub.web.common.IpDisplayUtil
 import kr.co.securance.secuhub.web.Pager
 import kr.co.securance.secuhub.web.gate.GateGroupService
@@ -28,7 +29,7 @@ import kotlin.test.assertFalse
 
 /** 이벤트 이력의 "장애만 보기" — 대시보드 링크로 들어왔을 때의 기간·표시와 조건 유지를 확인한다. */
 @WebMvcTest(EventReportController::class)
-@Import(EventReportController::class, IpDisplayUtil::class, Pager::class)
+@Import(EventReportController::class, IpDisplayUtil::class, DisplayFormatUtil::class, Pager::class)
 class EventReportControllerTest {
 
     @Autowired private lateinit var mockMvc: MockMvc

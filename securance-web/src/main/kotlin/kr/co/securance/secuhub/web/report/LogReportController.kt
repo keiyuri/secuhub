@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletResponse
 import kr.co.securance.secuhub.common.util.IpMaskingUtil
 import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
+import kr.co.securance.secuhub.web.common.DisplayFormat
 import kr.co.securance.secuhub.web.common.ExcelExportService
 import kr.co.securance.secuhub.web.gate.GateGroupService
 import kr.co.securance.secuhub.web.gate.GateLocationService
@@ -191,7 +192,7 @@ class LogReportController(
         if (page.totalElements > LogReportService.MAX_EXPORT_ROWS) {
             response.sendError(
                 HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE,
-                "조회 결과가 ${LogReportService.MAX_EXPORT_ROWS}건을 초과합니다(총 ${page.totalElements}건). 조회 기간을 좁혀 다시 시도하세요.",
+                "조회 결과가 ${DisplayFormat.count(LogReportService.MAX_EXPORT_ROWS)}건을 초과합니다(총 ${DisplayFormat.count(page.totalElements)}건). 조회 기간을 좁혀 다시 시도하세요.",
             )
             return
         }
@@ -201,7 +202,12 @@ class LogReportController(
             fileName = "통신로그",
             headers = listOf("발생일시", "유형", "IP", "레인", "설명"),
             // "유형" 컬럼도 같은 이유로 anal_tp를 내보낸다(analType은 항상 'B').
-            rows = rows.map { listOf(it.analDate, it.analTp, IpMaskingUtil.display(it.dtlIp), it.dtlLaneNo, logReportService.buildDescription(it)) },
+            rows = rows.map {
+                listOf(
+                    DisplayFormat.dateTime(it.analDate), DisplayFormat.analType(it.analTp), IpMaskingUtil.display(it.dtlIp),
+                    it.dtlLaneNo, logReportService.buildDescription(it),
+                )
+            },
         )
     }
 

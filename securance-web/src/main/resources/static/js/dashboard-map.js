@@ -32,7 +32,7 @@
       var s = byGroup[marker.getAttribute('data-grp-id')];
       if (!statuses) return paint(marker, 'unknown', '◌', '상태를 읽지 못했습니다');
       if (!s) return paint(marker, 'unknown', '◌', '등록된 장치가 없습니다');
-      var counts = '장치 ' + s.total + '대, 미연결 ' + s.offline + '대, 미해결 장애 ' + s.faults + '건';
+      var counts = '장치 ' + s.total.toLocaleString('en-US') + '대, 미연결 ' + s.offline.toLocaleString('en-US') + '대, 미해결 장애 ' + s.faults.toLocaleString('en-US') + '건';
       if (s.faults > 0) return paint(marker, 'fault', '■', counts);
       if (s.offline > 0) return paint(marker, 'offline', '✕', counts);
       return paint(marker, 'ok', '●', counts);

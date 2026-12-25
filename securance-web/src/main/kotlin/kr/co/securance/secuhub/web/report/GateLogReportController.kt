@@ -6,6 +6,7 @@ import kr.co.securance.secuhub.common.util.IpMaskingUtil
 import kr.co.securance.secuhub.domain.entity.GateLog
 import kr.co.securance.secuhub.domain.repository.GateLogRepository
 import kr.co.securance.secuhub.protocol.LogEventCodec
+import kr.co.securance.secuhub.web.common.DisplayFormat
 import kr.co.securance.secuhub.web.common.ExcelExportService
 import kr.co.securance.secuhub.web.common.gateIpMatches
 import kr.co.securance.secuhub.web.menu.MenuProvider
@@ -72,6 +73,8 @@ class GateLogReportService(private val gateLogRepository: GateLogRepository, pri
 
 /** 화면/엑셀 공통으로 쓰는 Event Type 표시명 — [LogEventCodec.EventType] 값 매핑. */
 object GateLogEventTypeLabels {
+    // 템플릿이 T(...)로 부르므로 정적 메서드여야 한다. 아니면 조회 결과가 있을 때 화면이 500 오류가 된다.
+    @JvmStatic
     fun label(eventType: Int): String = when (eventType.toByte()) {
         LogEventCodec.EventType.ACCESS -> "출입(Access)"
         LogEventCodec.EventType.PARKING -> "주차(Parking)"
@@ -135,7 +138,7 @@ class GateLogReportController(
         if (page.totalElements > GateLogReportService.MAX_EXPORT_ROWS) {
             response.sendError(
                 HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE,
-                "조회 결과가 ${GateLogReportService.MAX_EXPORT_ROWS}건을 초과합니다(총 ${page.totalElements}건). 조회 기간을 좁혀 다시 시도하세요.",
+                "조회 결과가 ${DisplayFormat.count(GateLogReportService.MAX_EXPORT_ROWS)}건을 초과합니다(총 ${DisplayFormat.count(page.totalElements)}건). 조회 기간을 좁혀 다시 시도하세요.",
             )
             return
         }
@@ -149,7 +152,7 @@ class GateLogReportController(
             ),
             rows = rows.map {
                 listOf(
-                    it.eventTime.toString(), IpMaskingUtil.display(it.dtlIp), it.dtlLaneNo, GateLogEventTypeLabels.label(it.eventType),
+                    DisplayFormat.dateTimeSeconds(it.eventTime), IpMaskingUtil.display(it.dtlIp), it.dtlLaneNo, GateLogEventTypeLabels.label(it.eventType),
                     it.code, it.errCode, it.operationMode, it.doorStatus, it.functionCode,
                     it.userData1, it.userData2,
                 )

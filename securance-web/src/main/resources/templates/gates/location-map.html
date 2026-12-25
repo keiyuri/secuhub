@@ -208,7 +208,7 @@
             const marker = container.querySelector('.group-marker[data-grp-id="' + s.grpId + '"]');
             if (!marker) return;
             marker.style.background = s.faults > 0 ? '#dc3545' : s.offline > 0 ? '#6c757d' : '#198754';
-            marker.title = marker.dataset.grpName + ' — 게이트 ' + s.total + ', 미연결 ' + s.offline + ', 미해결 장애 ' + s.faults;
+            marker.title = marker.dataset.grpName + ' — 게이트 ' + s.total.toLocaleString('en-US') + ', 미연결 ' + s.offline.toLocaleString('en-US') + ', 미해결 장애 ' + s.faults.toLocaleString('en-US');
           });
         })
         .catch(function () {

@@ -57,7 +57,7 @@
     <div class="card-header">
       <h3 class="card-title">
         조회 결과
-        <span class="badge text-bg-secondary" th:text="${result.totalElements} + '건'">0건</span>
+        <span class="badge text-bg-secondary" th:text="${@displayFormat.count(result.totalElements)} + '건'">0건</span>
       </h3>
     </div>
     <div class="table-responsive">
@@ -73,11 +73,11 @@
             <td colspan="8" class="text-center text-muted">조회된 이력이 없습니다.</td>
           </tr>
           <tr th:each="row : ${result.content}">
-            <td th:text="${row.sndDate}">일시</td>
+            <td class="text-nowrap" th:text="${@displayFormat.dateTimeSeconds(row.sndDate)}">일시</td>
             <td th:text="${@ipDisplay.mask(row.dtlIp)}">IP</td>
             <td th:text="${row.dtlLaneNo}">0</td>
             <td th:text="${row.sndTypeCd}">명령</td>
-            <td th:text="${row.sndYn}">N</td>
+            <td th:text="${@displayFormat.sent(row.sndYn)}">대기</td>
             <td th:switch="${row.chkYn}">
               <span th:case="'Y'">확인됨</span>
               <span th:case="'N'">대기</span>

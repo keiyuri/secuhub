@@ -48,32 +48,33 @@
   </div>
 
   <div class="row" th:if="${result != null}">
-    <div class="col-lg-3 col-6" th:replace="~{fragments/widgets/small-box :: smallBox(null, ${result.totalIn}, '입', 'bi-arrow-down-circle', 'primary', null, null)}"></div>
-    <div class="col-lg-3 col-6" th:replace="~{fragments/widgets/small-box :: smallBox(null, ${result.totalOut}, '출', 'bi-arrow-up-circle', 'secondary', null, null)}"></div>
-    <div class="col-lg-3 col-6" th:replace="~{fragments/widgets/small-box :: smallBox(null, ${result.totalDoor}, '도어', 'bi-door-open', 'info', null, null)}"></div>
+    <!--/* th:replace는 자기 태그의 class까지 없앤다. 열 너비가 살아 있도록 감싸는 div에 둔다(dashboard.html과 같음). */-->
+    <div class="col-lg-3 col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(null, ${result.totalIn}, '입', 'bi-arrow-down-circle', 'primary', null, null)}"></div></div>
+    <div class="col-lg-3 col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(null, ${result.totalOut}, '출', 'bi-arrow-up-circle', 'secondary', null, null)}"></div></div>
+    <div class="col-lg-3 col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(null, ${result.totalDoor}, '도어', 'bi-door-open', 'info', null, null)}"></div></div>
   </div>
 
   <div class="card card-outline card-primary" th:if="${result != null}">
     <div class="card-header">
       <h3 class="card-title">
         상세 내역
-        <span class="badge text-bg-secondary" th:text="${result.rows.totalElements} + '건'">0건</span>
+        <span class="badge text-bg-secondary" th:text="${@displayFormat.count(result.rows.totalElements)} + '건'">0건</span>
       </h3>
     </div>
     <div class="table-responsive">
       <table class="table table-sm table-striped mb-0">
-        <thead><tr><th>일시</th><th>레인</th><th>통행</th><th>입</th><th>출</th><th>도어</th></tr></thead>
+        <thead><tr><th>일시</th><th>레인</th><th class="text-end">통행</th><th class="text-end">입</th><th class="text-end">출</th><th class="text-end">도어</th></tr></thead>
         <tbody>
           <tr th:if="${result.rows.empty}">
             <td colspan="6" class="text-center text-muted">조회된 데이터가 없습니다.</td>
           </tr>
           <tr th:each="row : ${result.rows.content}">
-            <td th:text="${row.id.oprDate}">일시</td>
+            <td class="text-nowrap" th:text="${@displayFormat.dateTime(row.id.oprDate)}">일시</td>
             <td th:text="${row.id.dtlLaneNo}">0</td>
-            <td th:text="${row.userCount}">0</td>
-            <td th:text="${row.inCount}">0</td>
-            <td th:text="${row.outCount}">0</td>
-            <td th:text="${row.doorCount}">0</td>
+            <td class="text-end" th:text="${@displayFormat.count(row.userCount)}">0</td>
+            <td class="text-end" th:text="${@displayFormat.count(row.inCount)}">0</td>
+            <td class="text-end" th:text="${@displayFormat.count(row.outCount)}">0</td>
+            <td class="text-end" th:text="${@displayFormat.count(row.doorCount)}">0</td>
           </tr>
         </tbody>
       </table>

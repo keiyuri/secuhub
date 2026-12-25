@@ -51,8 +51,13 @@
   function setText(id, value) {
     var el = document.getElementById(id);
     if (!el) return;
-    var text = value === null || value === undefined ? '—' : String(value);
+    var text = value === null || value === undefined ? '—' : countText(value);
     if (el.textContent !== text) el.textContent = text;
+  }
+
+  // 서버가 처음 그린 값(DisplayFormat.count)과 같은 모양이어야 갱신될 때 쉼표가 사라지지 않는다.
+  function countText(value) {
+    return typeof value === 'number' ? value.toLocaleString('en-US') : String(value);
   }
 
   function applySummary(payload) {
@@ -67,11 +72,11 @@
     setText('rt-people-remaining', people.remaining);
 
     renderRows('rt-fault-stats', payload.faultStats, 4, '', '통계를 읽지 못했습니다.', function (stat) {
-      return cell(stat.name) + cell(stat.total, 'text-end') + cell(stat.resolved, 'text-end') +
-        cell(stat.unresolved, 'text-end' + (stat.unresolved > 0 ? ' fw-bold text-danger' : ''));
+      return cell(stat.name) + cell(countText(stat.total), 'text-end') + cell(countText(stat.resolved), 'text-end') +
+        cell(countText(stat.unresolved), 'text-end' + (stat.unresolved > 0 ? ' fw-bold text-danger' : ''));
     });
     renderRows('rt-event-stats', payload.eventStats, 2, '', '통계를 읽지 못했습니다.', function (stat) {
-      return cell(stat.name) + cell(stat.count, 'text-end');
+      return cell(stat.name) + cell(countText(stat.count), 'text-end');
     });
     renderRows('rt-recent-errors', payload.recentErrors, 5, '최근 미해결 장애가 없습니다.', '목록을 읽지 못했습니다.', function (row) {
       return placeCells(row) + cell(row.typeName, 'text-nowrap') + cell(row.description);

@@ -80,7 +80,7 @@
     <div class="card-header">
       <h3 class="card-title">
         조회 결과
-        <span class="badge text-bg-secondary" th:text="${result.totalElements} + '건'">0건</span>
+        <span class="badge text-bg-secondary" th:text="${@displayFormat.count(result.totalElements)} + '건'">0건</span>
       </h3>
     </div>
     <div class="table-responsive">
@@ -91,16 +91,16 @@
             <td colspan="9" class="text-center text-muted">조회된 이벤트가 없습니다.</td>
           </tr>
           <tr th:each="row : ${result.content}">
-            <td th:text="${row.analDate}">일시</td>
+            <td class="text-nowrap" th:text="${@displayFormat.dateTime(row.analDate)}">일시</td>
             <!-- 버그 수정(2026-08-14): row.analType은 항상 'B' — 실제 유형(NOR/EVT/PLM/STA)은 anal_tp -->
-            <td th:text="${row.analTp}">유형</td>
+            <td th:text="${@displayFormat.analType(row.analTp)}">유형</td>
             <td th:text="${@ipDisplay.mask(row.dtlIp)}">IP</td>
             <td th:text="${row.dtlLaneNo}">0</td>
             <td th:text="${row.descFireAlarm}">-</td>
             <td th:text="${row.descMainMotorError}">-</td>
             <td th:text="${row.descSlaveMotorError}">-</td>
             <td th:text="${faultTexts[row.analId]}">-</td>
-            <td th:text="${row.resolveYn}">N</td>
+            <td class="text-nowrap" th:text="${resolveTexts[row.analId]}">미해결</td>
           </tr>
         </tbody>
       </table>

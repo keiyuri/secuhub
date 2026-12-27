@@ -16,6 +16,12 @@ const GATE_TREE_PATH = path.resolve(
 
 const realDocument = global.document;
 
+// 아래 테스트들은 document·window를 최소 mock으로 바꿔 끼운다. 새 jsdom 환경에서는 둘 다 getter 전용이라
+// 대입할 수 있게 다시 정의한다.
+for (const name of ['document', 'window']) {
+  Object.defineProperty(global, name, { value: global[name], writable: true, configurable: true });
+}
+
 /** require 캐시를 비워 매 테스트마다 IIFE를 새로 실행한다(모듈 내부 상태 격리). */
 function loadGateTree() {
   delete require.cache[require.resolve(GATE_TREE_PATH)];

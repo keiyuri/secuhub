@@ -171,6 +171,9 @@ class SecurityConfig {
                     authorize(anyRequest, permitAll)
                 }
             }
+            exceptionHandling {
+                accessDeniedHandler = ExpiredLoginFormHandler()
+            }
             formLogin {
                 loginPage = "/login"
                 defaultSuccessUrl("/dashboard", true)

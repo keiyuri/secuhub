@@ -4,6 +4,7 @@ import org.apache.coyote.http11.Http11NioProtocol
 import org.apache.tomcat.util.net.NioChannel
 import org.apache.tomcat.util.net.NioEndpoint
 import org.apache.tomcat.util.net.SocketBufferHandler
+import java.util.concurrent.Semaphore
 import javax.net.ssl.SSLContext
 
 /**
@@ -23,11 +24,17 @@ class SchemeRedirectProtocol private constructor(private val redirecting: Endpoi
 
     private class Endpoint : NioEndpoint() {
         var tlsRedirectContext: SSLContext? = null
+        private val tlsRedirectSlots = Semaphore(MAX_TLS_REDIRECTS)
 
         override fun createChannel(buffer: SocketBufferHandler): NioChannel {
             if (isSSLEnabled) return HttpToHttpsChannel(buffer, this)
             val context = tlsRedirectContext ?: return super.createChannel(buffer)
-            return HttpsToHttpChannel(buffer, context)
+            return HttpsToHttpChannel(buffer, context, tlsRedirectSlots)
         }
+    }
+
+    private companion object {
+        /** 브라우저 하나가 한 주소에 여는 접속(6개)보다 넉넉하고, 작업 스레드(기본 200)에 비해 작게 둔다. */
+        const val MAX_TLS_REDIRECTS = 8
     }
 }

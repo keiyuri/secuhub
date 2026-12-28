@@ -14,8 +14,10 @@ import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory
 import org.springframework.boot.web.server.Ssl
 import org.springframework.boot.web.server.WebServer
 import org.springframework.boot.web.servlet.ServletContextInitializer
+import java.io.IOException
 import java.io.InputStream
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyStore
@@ -173,6 +175,36 @@ class SchemeRedirectTest {
 
             assertTrue(response.startsWith("HTTP/1.1 307"), response)
             assertTrue("\r\nLocation: http://localhost:$port/dashboard?x=1\r\n" in response, response)
+        }
+    }
+
+    @Test
+    fun `멈춘 TLS 접속이 몰려도 전환이 붙잡는 스레드 수는 제한된다`() {
+        val port = start(https = false)
+        // TLS 시작 바이트만 보내고 멈춘 접속. 자리를 차지한 것은 시간 초과까지 열려 있다.
+        val stalled = List(20) {
+            plain(port).apply {
+                getOutputStream().write(byteArrayOf(0x16, 0x03, 0x01))
+                getOutputStream().flush()
+                soTimeout = 100 // 순서대로 확인하므로, 전부 더해도 서버의 시간 초과보다 짧아야 한다.
+            }
+        }
+        try {
+            Thread.sleep(300)
+            val held = stalled.count { socket ->
+                try {
+                    socket.getInputStream().read() != -1
+                } catch (e: SocketTimeoutException) {
+                    true
+                } catch (e: IOException) {
+                    false
+                }
+            }
+
+            assertEquals(8, held)
+            assertTrue(exchange(plain(port), request("/", port)).startsWith("HTTP/1.1 200"))
+        } finally {
+            stalled.forEach { it.close() }
         }
     }
 

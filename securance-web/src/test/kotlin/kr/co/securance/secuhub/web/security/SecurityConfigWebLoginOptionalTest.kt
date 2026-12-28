@@ -31,7 +31,7 @@ private class TestSecurityAppWebLoginOptional
  * 그대로 유지되는지 검증한다(2026-08-12 사용자 확인 항목).
  */
 @SpringBootTest(classes = [TestSecurityAppWebLoginOptional::class], webEnvironment = SpringBootTest.WebEnvironment.MOCK)
-@TestPropertySource(properties = ["securance.security.web-login-required=false"])
+@TestPropertySource(properties = ["securance.security.web-login-required=false", "securance.clients.file=build/test-clients/optional.ctlg"])
 class SecurityConfigWebLoginOptionalTest {
 
     @Autowired

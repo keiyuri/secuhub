@@ -43,6 +43,7 @@ import kotlin.test.assertTrue
         // 실제 게이트 포트(28010)를 점유하지 않도록 임의 포트를 쓴다(GateTcpServer.boundPort 참고).
         "securance.server.port=0",
         "securance.security.login-ip-max-failures=7",
+        "securance.clients.file=build/test-clients/app.ctlg",
     ],
 )
 class SecuranceApplicationTests {

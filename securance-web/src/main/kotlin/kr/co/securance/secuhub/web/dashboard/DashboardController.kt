@@ -13,12 +13,14 @@ class DashboardController(
     private val mapService: DashboardMapService,
     private val menuProvider: MenuProvider,
     private val scopeProvider: AccessScopeProvider,
+    private val systemStatusService: SystemStatusService,
 ) {
     @GetMapping("/", "/dashboard")
     fun dashboard(model: Model): String {
         model.addAttribute("menu", menuProvider.menu())
-        model.addAttribute("pageTitle", "대시보드")
+        model.addAttribute("pageTitle", "모니터링")
         model.addAttribute("view", dashboardService.loadDashboard(scopeProvider.allowedLanes()))
+        model.addAttribute("system", systemStatusService.load())
         model.addAttribute("mapLocations", mapService.locations())
         return "dashboard"
     }

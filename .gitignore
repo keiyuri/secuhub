@@ -47,3 +47,9 @@ CLAUDE.md
 
 # 저장 실패 게이트 로그 보존 파일
 data/gate-log-spool/
+
+# 라이선스 개인 키는 커밋하지 않는다(공개 키 public-key.lic만 넣는다)
+private*.lic
+
+# 개발 실행에서 생기는 등록 IP 목록
+**/data/*.ctlg

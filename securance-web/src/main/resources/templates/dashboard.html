@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <!--/*
-  계획서 5.2절: 위젯 추가/수정 가능한 관리자 대시보드.
-  Phase 3(계획서 4절 확정 결정: "WebSocket + 폴링")부터 배너·지표·통계·목록이
-  dashboard-realtime.js를 통해 실시간 갱신된다 — id="rt-*"는 그 스크립트가 갱신 대상을
-  찾는 훅이다(서버 최초 렌더값은 페이지 로드 직후 값, 이후 WebSocket push로 대체됨).
+  배치는 SecurePro 모니터링 화면(MainWindow.xaml의 DashboardPanel)을 따른다:
+  머리글 → [서버 상태·핵심 수치 / 미해결 장애] + 게이트 지도 → 장애·이벤트·서버 PC 타일 →
+  최근 이벤트(7) | 서버 문제(3) → 알림 띠. 게이트 트리는 원본 화면에는 없지만 제어 메뉴를 쓰므로 맨 아래에 둔다.
+  id="rt-*"는 dashboard-realtime.js가 WebSocket 값으로 갱신하는 자리다.
 */-->
 <html xmlns:th="http://www.thymeleaf.org"
       xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
@@ -14,126 +14,115 @@
   <style>
     /* 새 값을 받지 못하는 동안 화면의 값이 현재 값으로 읽히지 않게 흐리게 한다. */
     .rt-stale .rt-values { opacity: .5; }
-    .connectedSortable > .card { margin-bottom: 1rem; }
-    .connectedSortable th { white-space: nowrap; }
-    .rt-feed { max-height: 420px; overflow: auto; }
+    .app-content .card { margin-bottom: 1rem; }
+    .rt-feed { max-height: 320px; overflow: auto; }
+    .rt-feed th { white-space: nowrap; }
     .rt-map { position: relative; }
     .rt-map img { width: 100%; height: auto; display: block; }
     .rt-map .rt-map-group { position: absolute; transform: translate(-50%, -50%); }
     .rt-map-group { white-space: nowrap; }
+    .rt-kpi-value { font-size: 2.1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .rt-tiles { display: flex; gap: .5rem; text-align: center; }
+    .rt-tiles > div { flex: 1 1 0; min-width: 0; }
+    .rt-ticker { overflow: hidden; white-space: nowrap; }
+    .rt-ticker-track { display: inline-block; padding-left: 100%; animation: rt-marquee 40s linear infinite; }
+    .rt-ticker-track > span { margin-right: 3rem; }
+    .rt-ticker:hover .rt-ticker-track, .rt-ticker:focus .rt-ticker-track { animation-play-state: paused; }
+    @keyframes rt-marquee { to { transform: translateX(-100%); } }
+    @media (prefers-reduced-motion: reduce) {
+      .rt-ticker { overflow: auto; }
+      .rt-ticker-track { padding-left: 0; animation: none; }
+    }
   </style>
 
-  <!--/* 상태 배너. 갱신 시각은 매초 바뀌므로 화면 낭독기가 읽는 영역(role=status) 밖에 둔다. */-->
-  <div id="rt-banner" class="d-flex flex-wrap align-items-center gap-3 rounded p-3 mb-3"
-       th:with="level=${view.banner.level.name()}"
-       th:attr="data-level=${level}"
-       th:classappend="${level == 'OK' ? 'text-bg-success' : level == 'WARN' ? 'text-bg-warning' : level == 'CRIT' ? 'text-bg-danger' : 'text-bg-secondary'}">
-    <div role="status" class="d-flex flex-wrap align-items-center gap-3">
-      <strong id="rt-banner-label" class="fs-4" th:text="${view.banner.label}">◌ 확인 불가</strong>
-      <span id="rt-banner-detail" th:text="${view.banner.detail}">상태</span>
-    </div>
-    <span id="rt-banner-updated" class="ms-auto small"></span>
+  <!--/* 머리글: 마지막 갱신 | 실시간 연결 표시·시계. 갱신 시각은 매초 바뀌므로 role=status 밖에 둔다. */-->
+  <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+    <span id="rt-banner-updated" class="small text-body-secondary"></span>
+    <span id="rt-live" class="ms-auto badge rounded-pill text-bg-secondary">○ 연결 중</span>
+    <span id="rt-clock" class="text-body-secondary font-monospace"></span>
   </div>
+  <div id="rt-reconnect" class="alert alert-warning py-2 d-none" role="alert">서버와 연결이 끊겼습니다. 다시 연결하는 중…</div>
 
-  <!-- 1행: 게이트 트리뷰(왼쪽) + 요약 지표(SmallBox, 오른쪽 가로 배치) — 2026-08-21 레이아웃 개편.
-       Phase 10: #18 대시보드 게이트 트리뷰 — LOC/GRP/DTL 3계층 + 연결상태 아이콘 + 우클릭 제어 메뉴.
-       레거시 UI 원본이 이 워크스페이스에 없어 계획서 요구사항만으로 신규 설계했다(2026-08-12
-       사용자 확인 — GateTreeApiController 참고).
-       2026-08-12(B8): SmallBox id는 fragment가 <h3>에 직접 부착한다 — 이전의 DOM-순서 기반 사후 부착
-       스크립트는 카드 재배치 시 엉뚱한 박스가 갱신될 수 있어 제거했다.
-       2026-08-21: bodyContent 프래그먼트(~{::#id})를 th:replace 대상 div의 "형제"로 따로 두면
-       Thymeleaf가 카드 안에 삽입할 때와, 원래 위치를 그대로 처리할 때 두 번 렌더링한다(재현/검증
-       완료 — 이 div 자체는 th:replace로 완전히 대체되어 사라지지만, 형제로 남겨둔 원본 소스는
-       평범한 DOM 노드로서 별도로 남아 그대로 출력된다). 그 결과 카드 밖에 "불러오는 중..." 같은
-       갱신되지 않는 원본 placeholder가 그대로 노출되는 버그가 있었다. bodyContent를 th:replace
-       대상 div "자신의 자식"으로 옮기고 자기 자신의 id를 셀렉터로 참조하면, 추출 후 바깥쪽 div
-       전체가 th:replace로 통째로 사라지므로 중복이 생기지 않는다(사용자 요청으로 최소 재현 후 수정).
-  -->
-  <!-- 2026-08-21(2차): align-items-stretch로 두면 게이트 트리뷰(col-lg-8)의 "내용에 맞춘 자연스러운
-       높이"가 행 높이를 결정해버려, 위치/그룹이 많을 때 트리 카드가 오른쪽 SmallBox 2x2 합계보다
-       훨씬 길어지고 반대로 SmallBox 쪽에 빈 공간만 늘어나는 문제가 있었다(사용자 지적). 대신
-       align-items-start로 각 컬럼이 자기 내용 기준 자연 높이를 갖게 한 뒤, gate-tree.js가 오른쪽
-       컬럼(SmallBox 합계)의 실측 높이를 읽어 왼쪽 컬럼에 그대로 지정한다 — 트리 쪽이 넘치면 내부
-       스크롤로 처리해 항상 오늘 통행량 박스 하단에 맞춰진다. -->
-  <div class="row align-items-start">
-    <div class="col-lg-8 d-flex flex-column gate-tree-col">
-      <div id="widget-gate-tree-src" th:replace="~{fragments/widgets/card :: card(
-             'widget-gate-tree', '게이트 트리뷰', 'primary', 'outline',
-             true, true, false, ~{::#gateTreeBody})}">
-        <th:block id="gateTreeBody" th:remove="tag">
-          <div id="gate-tree" class="gate-tree" data-loading="true">
-            <div class="text-muted small">불러오는 중...</div>
+  <div class="row">
+    <div class="col-xl-7 d-flex flex-column">
+      <!--/* 상태 배너 */-->
+      <div id="rt-banner" class="d-flex flex-wrap align-items-center gap-3 rounded p-3 mb-3"
+           th:with="level=${view.banner.level.name()}"
+           th:attr="data-level=${level}"
+           th:classappend="${level == 'OK' ? 'text-bg-success' : level == 'WARN' ? 'text-bg-warning' : level == 'CRIT' ? 'text-bg-danger' : 'text-bg-secondary'}">
+        <div role="status" class="d-flex flex-wrap align-items-center gap-3">
+          <strong id="rt-banner-label" class="fs-4" th:text="${view.banner.label}">◌ 확인 불가</strong>
+          <span id="rt-banner-detail" th:text="${view.banner.detail}">상태</span>
+        </div>
+        <span id="rt-problem-badge" class="ms-auto badge rounded-pill text-bg-light"
+              th:classappend="${system.problems.isEmpty() ? 'd-none' : ''}" th:text="|문제 ${system.problems.size()}건|">문제</span>
+      </div>
+
+      <!--/* 핵심 수치 타일 */-->
+      <div class="row rt-values">
+        <div class="col-md-4 d-flex">
+          <div class="card w-100"><div class="card-body" id="rt-devices">
+            <div class="text-body-secondary"><i class="bi bi-hdd-network"></i> <a class="link-secondary text-decoration-none" th:href="@{/gates/reset}">연결된 장치</a></div>
+            <div class="rt-kpi-value"><span id="rt-online-count" th:text="${@displayFormat.count(view.summary.onlineGateCount)}">0</span>
+              <span class="fs-5 text-body-secondary">/ <span id="rt-total-count" th:text="${@displayFormat.count(view.summary.totalGateCount)}">0</span></span></div>
+            <div class="small text-body-secondary">미연결 <span id="rt-offline-count" th:text="${@displayFormat.count(view.summary.offlineGateCount)}">0</span>대</div>
+          </div></div>
+        </div>
+        <div class="col-md-4 d-flex">
+          <div class="card w-100"><div class="card-body">
+            <div class="text-body-secondary"><i class="bi bi-display"></i> 등록 클라이언트</div>
+            <div class="rt-kpi-value" id="rt-clients" th:text="|${system.clients} / ${system.maxClients}|">0 / 5</div>
+            <div class="small text-body-secondary">등록 주소 / 라이선스 한도</div>
+          </div></div>
+        </div>
+        <div class="col-md-4 d-flex">
+          <div class="card w-100"><div class="card-body">
+            <div class="text-body-secondary"><i class="bi bi-people"></i> 오늘 잔류 인원</div>
+            <div class="rt-kpi-value" id="rt-people-remaining" th:text="${@displayFormat.count(view.summary.people?.remaining)}">0</div>
+            <div class="small text-body-secondary">입장 <span id="rt-people-in" th:text="${@displayFormat.count(view.summary.people?.inCount)}">0</span>
+              · 퇴장 <span id="rt-people-out" th:text="${@displayFormat.count(view.summary.people?.outCount)}">0</span>
+              · <a class="link-secondary" th:href="@{/control/history}">통행 <span id="rt-traffic-count" th:text="${@displayFormat.count(view.summary.todayTrafficCount)}">0</span></a></div>
+          </div></div>
+        </div>
+      </div>
+
+      <!--/* 미해결 장애 */-->
+      <div class="card card-outline card-danger flex-grow-1">
+        <div class="card-header">
+          <h3 class="card-title">미해결 장애 (최근 7일, 최신 8건)</h3>
+          <div class="card-tools">
+            <a class="badge text-bg-danger text-decoration-none" th:href="@{/reports/events(resolveYn='N',faultOnly=true)}">전체 <span
+                id="rt-unresolved-count" th:text="${@displayFormat.count(view.summary.unresolvedErrorCount)}">0</span></a>
           </div>
-          <!-- 우클릭 메뉴 — LOC(설치위치)/GRP(게이트그룹)/DTL(레인) 3계층 노드 전부 동일한 제어 명령
-               메뉴를 띄운다. 레거시 SR_Speed_Client 트리(SR_F_DashBoard.GateControl.cs
-               ContextMenu_Init)가 노드 계층과 무관하게 항상 같은 5개 항목(개방/폐쇄/정상 복구/
-               FREE 모드/역방향 개방)을 띄우고, 클릭 시 ContextMenuStrip1_ItemClicked →
-               GateCtrlDataSet이 우클릭한 노드의 FullPath 하위에 속한 모든 DTL(레인)에 동일 명령을
-               일괄 전송(broadcast)하는 것과 동일하게 맞췄다(2026-08-19 사용자 요청 — "완전 교체"
-               선택: 기존 "위치 관리"/"게이트그룹 관리" 항목은 제거하고 그 자리를 이 5개 제어
-               명령으로 대체). gate-tree.js가 우클릭 시점에 LOC/GRP 노드 하위의 모든 .gt-dtl
-               DOM 요소에서 dtlIp/dtlLaneNo를 모아 각 게이트에 개별 요청을 보낸다(레거시처럼 서버
-               측 broadcast 엔드포인트가 없어 클라이언트에서 순회 전송) — GateControlApiController
-               (개방/폐쇄/복구/FREE/역방향 개방·리셋)를 그대로 재사용한다.
-               역방향 개방은 Flap 타입(gate_type_code=2) 게이트에만 표시·전송된다 — DTL 노드는
-               자신의 data-gate-type을, LOC/GRP 노드는 하위 DTL 중 Flap 타입이 하나라도 있는지를
-               gate-tree.js가 검사한다(LOC/GRP 하위에 타입이 섞여 있어도 실제 전송은 Flap 타입에만
-               한정 — 레거시는 대표 행 1개의 타입만으로 가시성을 판단하고 하위 전부에 무차별
-               전송했으나, 호환되지 않는 게이트에 의미 없는 명령을 보내지 않도록 안전하게 좁혔다).
-               리셋(시스템/모터)·모드 변경·모터 설정은 레거시 메뉴에 없던 항목(모드/스케줄/모터는
-               레거시에서도 개발자용으로 주석 처리되어 실제 노출되지 않음)이라 기존처럼 DTL
-               노드에서만 유지한다(data-requires-node-type="dtl") — GateControlController(모드
-               변경·모터 설정)를 그대로 재사용한다. -->
-          <ul id="gate-tree-context-menu" class="dropdown-menu gate-tree-context-menu" style="display:none; position:fixed;">
-            <li><h6 class="dropdown-header gate-tree-context-target">게이트</h6></li>
-            <li><a class="dropdown-item" href="#" data-action="gate-open"><i class="bi bi-unlock"></i> 게이트 상시 개방</a></li>
-            <li><a class="dropdown-item" href="#" data-action="gate-close"><i class="bi bi-lock"></i> 게이트 상시 폐쇄</a></li>
-            <li><a class="dropdown-item" href="#" data-action="gate-normal"><i class="bi bi-arrow-counterclockwise"></i> 게이트 정상 복구</a></li>
-            <li><a class="dropdown-item" href="#" data-action="gate-free"><i class="bi bi-unlock-fill"></i> 게이트 FREE 모드</a></li>
-            <li data-requires-gate-type="2"><a class="dropdown-item" href="#" data-action="gate-reverse-open"><i class="bi bi-arrow-left-right"></i> 게이트 역방향 개방</a></li>
-            <li data-requires-node-type="dtl grp"><a class="dropdown-item" href="#" data-action="camera-view"><i class="bi bi-camera-video"></i> 카메라 보기</a></li>
-            <li data-requires-node-type="dtl"><hr class="dropdown-divider"></li>
-            <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="reset-system"><i class="bi bi-arrow-clockwise"></i> 시스템 리셋</a></li>
-            <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="reset-motor"><i class="bi bi-arrow-clockwise"></i> 모터 리셋</a></li>
-            <li data-requires-node-type="dtl"><hr class="dropdown-divider"></li>
-            <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="mode-change"><i class="bi bi-sliders"></i> 모드 변경</a></li>
-            <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="motor-setup"><i class="bi bi-gear"></i> 모터 설정</a></li>
-          </ul>
-        </th:block>
+        </div>
+        <div class="card-body">
+          <div class="table-responsive rt-values">
+            <table class="table table-sm mb-0">
+              <thead><tr><th>상태</th><th>발생</th><th>게이트</th><th>내용</th></tr></thead>
+              <tbody id="rt-recent-errors">
+                <tr th:if="${view.recentErrors == null}"><td colspan="4" class="text-center text-danger">목록을 읽지 못했습니다.</td></tr>
+                <tr th:if="${view.recentErrors != null and view.recentErrors.isEmpty()}"><td colspan="4" class="text-center text-muted">최근 미해결 장애가 없습니다.</td></tr>
+                <tr th:each="row : ${view.recentErrors}">
+                  <td class="text-nowrap"><span class="badge text-bg-danger" th:text="|■ ${row.typeName}|">장애</span></td>
+                  <td class="text-nowrap" th:text="${row.occurredAt}">일시</td>
+                  <td th:text="|${row.deviceName.isEmpty() ? @ipDisplay.mask(row.dtlIp) : row.deviceName} · 레인 ${row.dtlLaneNo}|">장치</td>
+                  <td th:text="${row.description}">내용</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
 
-    <div class="col-lg-4 rt-values">
-      <!-- 2026-08-21(3차 수정): small-box.html의 th:fragment 루트 div는 자기 자신의
-           class="small-box text-bg-*"를 갖고 있다 — 바로 이 div에 th:replace를 걸면 호스트 div의
-           class="col-6"는 통째로 버려지고 프래그먼트 자신의 class로 완전히 대체된다(Thymeleaf
-           th:replace는 host 태그 자체를 프래그먼트 결과로 치환하므로 host의 속성이 살아남지 않는다
-           — gateTreeBody 등에서 겪은 것과 같은 계열의 함정, 사용자 지적으로 재현/확인). 그 결과
-           4개 SmallBox가 2x2로 배치되지 않고 매번 한 줄씩 통째로 쌓여 오른쪽 컬럼이 실제보다
-           훨씬 길어져 있었다 — 게이트 트리뷰 높이를 그 길이에 맞추다 보니 트리 카드도 덩달아
-           길어 보인 것. col-6는 th:replace 대상이 아닌 별도 래퍼 div에 둬서 그리드가 실제로
-           적용되게 한다. -->
-      <div class="row">
-        <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-online-count', ${view.summary.onlineGateCount}, '온라인 게이트', 'bi-hdd-network', 'success', '/gates/reset', '자세히')}"></div></div>
-        <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-offline-count', ${view.summary.offlineGateCount}, '오프라인 게이트', 'bi-hdd-network-fill', 'danger', '/gates/reset', '자세히')}"></div></div>
-        <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-unresolved-count', ${view.summary.unresolvedErrorCount}, '미해결 장애(7일)', 'bi-exclamation-triangle', 'warning', '/reports/events?resolveYn=N&amp;faultOnly=true', '자세히')}"></div></div>
-        <div class="col-6"><div th:replace="~{fragments/widgets/small-box :: smallBox(
-               'rt-traffic-count', ${view.summary.todayTrafficCount}, '오늘 통행량', 'bi-people', 'info', '/control/history', '자세히')}"></div></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 2행: 나머지 위젯 카드 컬럼 — SortableJS 드래그 재배치(계획서 5.2절), 위젯 추가/삭제는 후속 작업 -->
-  <div class="row mt-3">
-    <div class="col-lg-7 connectedSortable">
-
-      <div id="widget-map-src" th:replace="~{fragments/widgets/card :: card(
-             'widget-map', '위치 지도', 'primary', 'outline',
-             true, true, true, ~{::#mapBody})}">
-        <th:block id="mapBody" th:remove="tag">
+    <!--/* 게이트 지도 — 왼쪽 두 단을 걸친다 */-->
+    <div class="col-xl-5 d-flex flex-column">
+      <div class="card card-outline card-primary flex-grow-1">
+        <div class="card-header">
+          <h3 class="card-title">게이트 지도</h3>
+          <div class="card-tools"><button type="button" class="btn btn-tool" data-lte-toggle="card-maximize" aria-label="지도 크게 보기"><i class="bi bi-fullscreen"></i></button></div>
+        </div>
+        <div class="card-body">
           <div id="rt-map-widget">
             <p th:if="${#lists.isEmpty(mapLocations)}" class="text-muted mb-0">표시할 위치가 없습니다.</p>
             <select th:if="${#lists.size(mapLocations) > 1}" id="rt-map-select"
@@ -169,129 +158,145 @@
               ■ 장애(7일 미해결) · ✕ 미연결 · ● 정상 · ◌ 확인 불가
             </p>
           </div>
-        </th:block>
+        </div>
       </div>
+    </div>
+  </div>
 
-      <div id="widget-gate-errors-src" th:replace="~{fragments/widgets/card :: card(
-             'widget-gate-errors', '미해결 장애 (최근 7일, 최신 8건)', 'danger', 'outline',
-             true, true, true, ~{::#gateErrorsBody})}">
-        <th:block id="gateErrorsBody" th:remove="tag">
-          <div class="table-responsive rt-values">
-            <table class="table table-sm table-striped">
-              <thead>
-                <tr><th>발생일시</th><th>장치</th><th>레인</th><th>유형</th><th>내용</th></tr>
-              </thead>
-              <tbody id="rt-recent-errors">
-                <tr th:if="${view.recentErrors == null}">
-                  <td colspan="5" class="text-center text-danger">목록을 읽지 못했습니다.</td>
-                </tr>
-                <tr th:if="${view.recentErrors != null and view.recentErrors.isEmpty()}">
-                  <td colspan="5" class="text-center text-muted">최근 미해결 장애가 없습니다.</td>
-                </tr>
-                <tr th:each="row : ${view.recentErrors}">
-                  <td class="text-nowrap" th:text="${row.occurredAt}">일시</td>
-                  <td th:text="${row.deviceName.isEmpty() ? @ipDisplay.mask(row.dtlIp) : row.deviceName}">장치</td>
-                  <td th:text="${row.dtlLaneNo}">1</td>
-                  <td class="text-nowrap" th:text="${row.typeName}">유형</td>
-                  <td th:text="${row.description}">내용</td>
-                </tr>
-              </tbody>
-            </table>
+  <!--/* 장애 | 이벤트 | 서버 PC 타일. 폭 비율은 타일 수를 따른다. */-->
+  <div class="row rt-values">
+    <div class="col-xl-5 d-flex">
+      <div class="card w-100"><div class="card-body">
+        <h3 class="fs-6 fw-semibold">장애 (최근 7일)</h3>
+        <div id="rt-fault-stats" class="rt-tiles">
+          <div th:if="${view.faultStats == null}" class="text-danger">통계를 읽지 못했습니다.</div>
+          <div th:each="stat : ${view.faultStats}">
+            <div class="small text-body-secondary" th:text="${stat.name}">유형</div>
+            <div class="fs-4 fw-semibold" th:text="${@displayFormat.count(stat.total)}">0</div>
+            <div class="small" th:classappend="${stat.unresolved > 0 ? 'fw-bold text-danger' : 'text-body-secondary'}">미해결 <span th:text="${@displayFormat.count(stat.unresolved)}">0</span></div>
           </div>
-        </th:block>
-      </div>
+        </div>
+      </div></div>
+    </div>
+    <div class="col-xl-5 d-flex">
+      <div class="card w-100"><div class="card-body">
+        <h3 class="fs-6 fw-semibold">이벤트 (최근 7일)</h3>
+        <div id="rt-event-stats" class="rt-tiles">
+          <div th:if="${view.eventStats == null}" class="text-danger">통계를 읽지 못했습니다.</div>
+          <div th:each="stat : ${view.eventStats}">
+            <div class="small text-body-secondary" th:text="${stat.name}">유형</div>
+            <div class="fs-4 fw-semibold" th:text="${@displayFormat.count(stat.count)}">0</div>
+          </div>
+        </div>
+      </div></div>
+    </div>
+    <div class="col-xl-2 d-flex">
+      <div class="card w-100"><div class="card-body">
+        <h3 class="fs-6 fw-semibold">서버 PC</h3>
+        <div id="rt-host-stats" class="rt-tiles">
+          <div><div class="small text-body-secondary">CPU</div><div class="fs-4 fw-semibold" id="rt-host-cpu" th:text="${system.host.cpu == null ? '—' : system.host.cpu + '%'}">—</div></div>
+          <div><div class="small text-body-secondary">메모리</div><div class="fs-4 fw-semibold" id="rt-host-memory" th:text="${system.host.memory == null ? '—' : system.host.memory + '%'}">—</div></div>
+          <div><div class="small text-body-secondary">디스크</div><div class="fs-4 fw-semibold" id="rt-host-disk" th:text="${system.host.disk == null ? '—' : system.host.disk + '%'}">—</div></div>
+        </div>
+      </div></div>
+    </div>
+  </div>
 
-      <div id="widget-activities-src" th:replace="~{fragments/widgets/card :: card(
-             'widget-activities', '최근 장애·이벤트 (최근 7일, 최신 50건)', 'secondary', 'outline',
-             true, true, true, ~{::#activitiesBody})}">
-        <th:block id="activitiesBody" th:remove="tag">
-          <div class="table-responsive rt-feed rt-values" tabindex="0" role="region" aria-label="최근 장애·이벤트">
-            <table class="table table-sm table-striped">
-              <thead>
-                <tr><th>발생일시</th><th>장치</th><th>레인</th><th>유형</th><th>상태</th></tr>
-              </thead>
+  <!--/* 최근 이벤트(7) | 서버 문제(3) */-->
+  <div class="row">
+    <div class="col-xl-8 d-flex">
+      <div class="card w-100">
+        <div class="card-header"><h3 class="card-title">최근 이벤트 (최근 7일, 최신 50건)</h3></div>
+        <div class="card-body">
+          <div class="table-responsive rt-feed rt-values" tabindex="0" role="region" aria-label="최근 이벤트">
+            <table class="table table-sm mb-0">
+              <thead><tr><th>발생</th><th>장소</th><th>이벤트</th></tr></thead>
               <tbody id="rt-activities">
-                <tr th:if="${view.activities == null}">
-                  <td colspan="5" class="text-center text-danger">목록을 읽지 못했습니다.</td>
-                </tr>
-                <tr th:if="${view.activities != null and view.activities.isEmpty()}">
-                  <td colspan="5" class="text-center text-muted">최근 장애·이벤트가 없습니다.</td>
-                </tr>
+                <tr th:if="${view.activities == null}"><td colspan="3" class="text-center text-danger">목록을 읽지 못했습니다.</td></tr>
+                <tr th:if="${view.activities != null and view.activities.isEmpty()}"><td colspan="3" class="text-center text-muted">최근 장애·이벤트가 없습니다.</td></tr>
                 <tr th:each="row : ${view.activities}">
                   <td class="text-nowrap" th:text="${row.occurredAt}">일시</td>
-                  <td th:text="${row.deviceName.isEmpty() ? @ipDisplay.mask(row.dtlIp) : row.deviceName}">장치</td>
-                  <td th:text="${row.dtlLaneNo}">1</td>
+                  <td th:text="|${row.deviceName.isEmpty() ? @ipDisplay.mask(row.dtlIp) : row.deviceName} · 레인 ${row.dtlLaneNo}|">장소</td>
                   <td><span class="badge" th:classappend="${row.fault ? 'text-bg-danger' : 'text-bg-info'}"
-                            th:text="${row.fault ? '장애' : '이벤트'}">장애</span> <span th:text="${row.typeName}">유형</span></td>
-                  <td class="text-nowrap" th:text="${!row.fault ? '-' : (row.resolved ? '해결' : '미해결')}">미해결</td>
+                            th:text="${row.fault ? '장애' : '이벤트'}">장애</span> <span th:text="${row.typeName}">유형</span>
+                    <span th:if="${row.fault}" class="small text-body-secondary" th:text="${row.resolved ? '해결' : '미해결'}">미해결</span></td>
                 </tr>
               </tbody>
             </table>
           </div>
-        </th:block>
+        </div>
       </div>
-
     </div>
-
-    <div class="col-lg-5 connectedSortable">
-
-      <div id="widget-traffic-src" th:replace="~{fragments/widgets/card :: card(
-             'widget-traffic', '오늘 인원', 'info', 'outline',
-             true, true, false, ~{::#trafficBody})}">
-        <th:block id="trafficBody" th:remove="tag">
-          <div class="row text-center rt-values">
-            <div class="col-4"><div class="text-muted small">입장</div>
-              <div id="rt-people-in" class="fs-3" th:text="${@displayFormat.count(view.summary.people?.inCount)}">0</div></div>
-            <div class="col-4"><div class="text-muted small">퇴장</div>
-              <div id="rt-people-out" class="fs-3" th:text="${@displayFormat.count(view.summary.people?.outCount)}">0</div></div>
-            <div class="col-4"><div class="text-muted small">잔류</div>
-              <div id="rt-people-remaining" class="fs-3" th:text="${@displayFormat.count(view.summary.people?.remaining)}">0</div></div>
-          </div>
-        </th:block>
+    <div class="col-xl-4 d-flex">
+      <div class="card w-100">
+        <div class="card-header"><h3 class="card-title">서버 문제</h3></div>
+        <div class="card-body rt-values">
+          <ul id="rt-problems" class="list-unstyled mb-0">
+            <li th:if="${system.problems.isEmpty()}" class="text-body-secondary">✓ 진행 중인 문제가 없습니다</li>
+            <li th:each="problem : ${system.problems}" th:text="|▲ ${problem}|">문제</li>
+          </ul>
+        </div>
       </div>
+    </div>
+  </div>
 
-      <div id="widget-fault-stats-src" th:replace="~{fragments/widgets/card :: card(
-             'widget-fault-stats', '장애 유형별 건수 (최근 7일)', 'danger', 'outline',
-             true, true, false, ~{::#faultStatsBody})}">
-        <th:block id="faultStatsBody" th:remove="tag">
-          <table class="table table-sm mb-0 rt-values">
-            <thead>
-              <tr><th>유형</th><th class="text-end">발생</th><th class="text-end">해결</th><th class="text-end">미해결</th></tr>
-            </thead>
-            <tbody id="rt-fault-stats">
-              <tr th:if="${view.faultStats == null}">
-                <td colspan="4" class="text-center text-danger">통계를 읽지 못했습니다.</td>
-              </tr>
-              <tr th:each="stat : ${view.faultStats}">
-                <td th:text="${stat.name}">유형</td>
-                <td class="text-end" th:text="${@displayFormat.count(stat.total)}">0</td>
-                <td class="text-end" th:text="${@displayFormat.count(stat.resolved)}">0</td>
-                <td class="text-end" th:classappend="${stat.unresolved > 0 ? 'fw-bold text-danger' : ''}" th:text="${@displayFormat.count(stat.unresolved)}">0</td>
-              </tr>
-            </tbody>
-          </table>
-        </th:block>
+  <!--/* 알림 띠: 서버 문제와 미해결 장애를 이어 흘려 보인다. 마우스를 올리면 멈춘다. */-->
+  <div class="card"><div class="card-body py-2 d-flex align-items-center gap-3">
+    <strong class="text-nowrap"><i class="bi bi-bell"></i> 알림</strong>
+    <div class="rt-ticker flex-grow-1 rt-values" tabindex="0">
+      <div id="rt-ticker" class="rt-ticker-track">
+        <span th:if="${system.problems.isEmpty() and (view.recentErrors == null or view.recentErrors.isEmpty())}">✓ 새 알림이 없습니다</span>
+        <span th:each="problem : ${system.problems}" th:text="|▲ ${problem}|">문제</span>
+        <span th:each="row : ${view.recentErrors}"
+              th:text="|■ ${row.occurredAt} ${row.deviceName.isEmpty() ? @ipDisplay.mask(row.dtlIp) : row.deviceName} ${row.description}|">장애</span>
       </div>
+    </div>
+  </div></div>
 
-      <div id="widget-event-stats-src" th:replace="~{fragments/widgets/card :: card(
-             'widget-event-stats', '이벤트 유형별 건수 (최근 7일)', 'info', 'outline',
-             true, true, false, ~{::#eventStatsBody})}">
-        <th:block id="eventStatsBody" th:remove="tag">
-          <table class="table table-sm mb-0 rt-values">
-            <thead><tr><th>유형</th><th class="text-end">발생</th></tr></thead>
-            <tbody id="rt-event-stats">
-              <tr th:if="${view.eventStats == null}">
-                <td colspan="2" class="text-center text-danger">통계를 읽지 못했습니다.</td>
-              </tr>
-              <tr th:each="stat : ${view.eventStats}">
-                <td th:text="${stat.name}">유형</td>
-                <td class="text-end" th:text="${@displayFormat.count(stat.count)}">0</td>
-              </tr>
-            </tbody>
-          </table>
-        </th:block>
+  <div class="card card-outline card-primary">
+    <div class="card-header">
+      <h3 class="card-title">게이트 트리뷰</h3>
+      <div class="card-tools"><button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="트리 접기"><i class="bi bi-dash-lg"></i></button></div>
+    </div>
+    <div class="card-body">
+      <div id="gate-tree" class="gate-tree" data-loading="true">
+        <div class="text-muted small">불러오는 중...</div>
       </div>
-
+          <!-- 우클릭 메뉴 — LOC(설치위치)/GRP(게이트그룹)/DTL(레인) 3계층 노드 전부 동일한 제어 명령
+               메뉴를 띄운다. 레거시 SR_Speed_Client 트리(SR_F_DashBoard.GateControl.cs
+               ContextMenu_Init)가 노드 계층과 무관하게 항상 같은 5개 항목(개방/폐쇄/정상 복구/
+               FREE 모드/역방향 개방)을 띄우고, 클릭 시 ContextMenuStrip1_ItemClicked →
+               GateCtrlDataSet이 우클릭한 노드의 FullPath 하위에 속한 모든 DTL(레인)에 동일 명령을
+               일괄 전송(broadcast)하는 것과 동일하게 맞췄다(2026-08-19 사용자 요청 — "완전 교체"
+               선택: 기존 "위치 관리"/"게이트그룹 관리" 항목은 제거하고 그 자리를 이 5개 제어
+               명령으로 대체). gate-tree.js가 우클릭 시점에 LOC/GRP 노드 하위의 모든 .gt-dtl
+               DOM 요소에서 dtlIp/dtlLaneNo를 모아 각 게이트에 개별 요청을 보낸다(레거시처럼 서버
+               측 broadcast 엔드포인트가 없어 클라이언트에서 순회 전송) — GateControlApiController
+               (개방/폐쇄/복구/FREE/역방향 개방·리셋)를 그대로 재사용한다.
+               역방향 개방은 Flap 타입(gate_type_code=2) 게이트에만 표시·전송된다 — DTL 노드는
+               자신의 data-gate-type을, LOC/GRP 노드는 하위 DTL 중 Flap 타입이 하나라도 있는지를
+               gate-tree.js가 검사한다(LOC/GRP 하위에 타입이 섞여 있어도 실제 전송은 Flap 타입에만
+               한정 — 레거시는 대표 행 1개의 타입만으로 가시성을 판단하고 하위 전부에 무차별
+               전송했으나, 호환되지 않는 게이트에 의미 없는 명령을 보내지 않도록 안전하게 좁혔다).
+               리셋(시스템/모터)·모드 변경·모터 설정은 레거시 메뉴에 없던 항목(모드/스케줄/모터는
+               레거시에서도 개발자용으로 주석 처리되어 실제 노출되지 않음)이라 기존처럼 DTL
+               노드에서만 유지한다(data-requires-node-type="dtl") — GateControlController(모드
+               변경·모터 설정)를 그대로 재사용한다. -->
+          <ul id="gate-tree-context-menu" class="dropdown-menu gate-tree-context-menu" style="display:none; position:fixed;">
+            <li><h6 class="dropdown-header gate-tree-context-target">게이트</h6></li>
+            <li><a class="dropdown-item" href="#" data-action="gate-open"><i class="bi bi-unlock"></i> 게이트 상시 개방</a></li>
+            <li><a class="dropdown-item" href="#" data-action="gate-close"><i class="bi bi-lock"></i> 게이트 상시 폐쇄</a></li>
+            <li><a class="dropdown-item" href="#" data-action="gate-normal"><i class="bi bi-arrow-counterclockwise"></i> 게이트 정상 복구</a></li>
+            <li><a class="dropdown-item" href="#" data-action="gate-free"><i class="bi bi-unlock-fill"></i> 게이트 FREE 모드</a></li>
+            <li data-requires-gate-type="2"><a class="dropdown-item" href="#" data-action="gate-reverse-open"><i class="bi bi-arrow-left-right"></i> 게이트 역방향 개방</a></li>
+            <li data-requires-node-type="dtl grp"><a class="dropdown-item" href="#" data-action="camera-view"><i class="bi bi-camera-video"></i> 카메라 보기</a></li>
+            <li data-requires-node-type="dtl"><hr class="dropdown-divider"></li>
+            <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="reset-system"><i class="bi bi-arrow-clockwise"></i> 시스템 리셋</a></li>
+            <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="reset-motor"><i class="bi bi-arrow-clockwise"></i> 모터 리셋</a></li>
+            <li data-requires-node-type="dtl"><hr class="dropdown-divider"></li>
+            <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="mode-change"><i class="bi bi-sliders"></i> 모드 변경</a></li>
+            <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="motor-setup"><i class="bi bi-gear"></i> 모터 설정</a></li>
+          </ul>
     </div>
   </div>
 

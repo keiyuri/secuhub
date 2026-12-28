@@ -202,7 +202,9 @@ describe('상태 배너와 요약 값', () => {
         <strong id="rt-banner-label">● 정상</strong><span id="rt-banner-detail">이상 없음</span>
         <span id="rt-banner-updated"></span></div>
       <span id="rt-people-in"></span><span id="rt-people-remaining"></span>
-      <table><tbody id="rt-fault-stats"></tbody></table><table><tbody id="rt-activities"></tbody></table>
+      <div id="rt-fault-stats"></div><table><tbody id="rt-activities"></tbody></table>
+      <span id="rt-clients"></span><span id="rt-host-cpu"></span><span id="rt-host-memory"></span><span id="rt-host-disk"></span>
+      <ul id="rt-problems"></ul><div id="rt-ticker"></div>
       <div id="rt-alert-modal"></div>`;
     vi.stubGlobal('WebSocket', function () {
       this.addEventListener = (type, listener) => { listeners[type] = listener; };
@@ -282,8 +284,17 @@ describe('상태 배너와 요약 값', () => {
     });
     expect(text('rt-people-in')).toBe('1,234,567');
     expect(text('rt-people-remaining')).toBe('1,000');
-    const cells = [...document.getElementById('rt-fault-stats').rows[0].cells].map((c) => c.textContent);
-    expect(cells).toEqual(['화재 경보', '12,345', '1,000', '11,345']);
+    const tile = document.getElementById('rt-fault-stats').children[0];
+    expect([...tile.children].map((c) => c.textContent)).toEqual(['화재 경보', '12,345', '미해결 11,345']);
+  });
+
+  test('접속 클라이언트·서버 PC·서버 문제를 갱신하고 문제는 알림 띠에도 흘린다', () => {
+    push({ system: { clients: 3, maxClients: 5, host: { cpu: 12, memory: null, disk: 95 }, problems: ['<b>디스크</b>'] } });
+    expect(text('rt-clients')).toBe('3 / 5');
+    expect(text('rt-host-cpu')).toBe('12%');
+    expect(text('rt-host-memory')).toBe('—');
+    expect(text('rt-problems')).toBe('▲ <b>디스크</b>');
+    expect(text('rt-ticker')).toBe('▲ <b>디스크</b>');
   });
 
   test('목록의 DB 값은 이스케이프하고 장치명이 없으면 가린 IP를 쓴다', () => {
@@ -294,8 +305,7 @@ describe('상태 배너와 요약 값', () => {
     const body = document.getElementById('rt-activities');
     expect(body.querySelector('img')).toBeNull();
     const rows = [...body.rows].map((row) => [...row.cells].map((c) => c.textContent));
-    expect(rows[0][3]).toBe('장애 화재 경보');
-    expect(rows[0][4]).toBe('미해결');
-    expect(rows[1]).toEqual(['t', '*.*.0.2', '2', '이벤트 뒤따름', '-']);
+    expect(rows[0][2]).toBe('장애 화재 경보 미해결');
+    expect(rows[1]).toEqual(['t', '*.*.0.2 · 레인 2', '이벤트 뒤따름']);
   });
 });

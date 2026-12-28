@@ -7,6 +7,8 @@ import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
 import kr.co.securance.secuhub.web.common.GateKey
 import kr.co.securance.secuhub.web.dashboard.DashboardService
 import kr.co.securance.secuhub.web.dashboard.FaultType
+import kr.co.securance.secuhub.web.dashboard.SystemStatus
+import kr.co.securance.secuhub.web.dashboard.SystemStatusService
 import kr.co.securance.secuhub.web.dashboard.textOf
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import org.slf4j.LoggerFactory
@@ -45,6 +47,7 @@ class DashboardPushService(
     // (SecuranceApplicationTests가 잡아낸 문제, Opus 리뷰의 "컨텍스트 로드 테스트 부재" 지적).
     private val objectMapper: ObjectMapper,
     private val scopeProvider: AccessScopeProvider,
+    private val systemStatusService: SystemStatusService,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -63,8 +66,9 @@ class DashboardPushService(
         if (!webSocketHandler.hasSessions()) return
         runCatching {
             // 권한 범위가 같은 사용자는 한 번만 계산해 함께 보낸다.
+            val system = systemStatusService.load()
             lanesByUser().entries.groupBy({ it.value }, { it.key }).forEach { (lanes, users) ->
-                webSocketHandler.sendToUsers(users.toSet(), summaryJson(lanes))
+                webSocketHandler.sendToUsers(users.toSet(), summaryJson(lanes, system))
             }
         }.onFailure { log.warn("대시보드 요약 push 실패", it) }
     }
@@ -141,7 +145,7 @@ class DashboardPushService(
         }
     }
 
-    private fun summaryJson(lanes: Set<Pair<String, Int>>?): String {
+    private fun summaryJson(lanes: Set<Pair<String, Int>>?, system: SystemStatus): String {
         val view = dashboardService.loadDashboard(lanes)
         return objectMapper.writeValueAsString(
             mapOf(
@@ -152,6 +156,7 @@ class DashboardPushService(
                 "eventStats" to view.eventStats,
                 "recentErrors" to view.recentErrors,
                 "activities" to view.activities,
+                "system" to system,
             ),
         )
     }

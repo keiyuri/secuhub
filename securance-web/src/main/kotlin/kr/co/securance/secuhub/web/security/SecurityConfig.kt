@@ -1,5 +1,11 @@
 package kr.co.securance.secuhub.web.security
 
+import kr.co.securance.secuhub.web.license.ClientAddressFilter
+import kr.co.securance.secuhub.web.license.ClientLimitExceededException
+import kr.co.securance.secuhub.web.license.ClientRegistrationStrategy
+import kr.co.securance.secuhub.web.license.ClientRegistry
+import kr.co.securance.secuhub.web.license.LicenseService
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -13,8 +19,14 @@ import org.springframework.security.core.session.SessionRegistry
 import org.springframework.security.core.session.SessionRegistryImpl
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.authentication.AuthenticationFailureHandler
+import org.springframework.security.web.authentication.SimpleUrlAuthenticationFailureHandler
+import org.springframework.security.web.authentication.session.ChangeSessionIdAuthenticationStrategy
+import org.springframework.security.web.authentication.session.CompositeSessionAuthenticationStrategy
+import org.springframework.security.web.context.SecurityContextHolderFilter
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter
 import org.springframework.security.web.session.HttpSessionEventPublisher
+import java.nio.file.Path
 
 /**
  * 폼 로그인 기반 인증(계획서 5.4절). 세션은 서버 기본(in-memory)으로 시작하고,
@@ -62,6 +74,16 @@ class SecurityConfig {
     @Bean
     fun sessionRegistry(): SessionRegistry = SessionRegistryImpl()
 
+    @Bean
+    fun licenseService(@Value("\${securance.license.file:./data/license.lic}") file: String): LicenseService =
+        LicenseService(Path.of(file), LicenseService.embeddedPublicKey())
+
+    @Bean
+    fun clientRegistry(
+        @Value("\${securance.clients.file:${ClientRegistry.DEFAULT_FILE}}") file: String,
+        licenseService: LicenseService,
+    ): ClientRegistry = ClientRegistry(Path.of(file), licenseService)
+
     /**
      * ROLE_ADMIN과 ROLE_CONTROL 각각이 ROLE_VIEW를 포함하도록 하는 계층(코드 리뷰 지적, 2026-08-28).
      *
@@ -93,8 +115,16 @@ class SecurityConfig {
         // DSL 람다 안의 SessionConcurrencyDsl.sessionRegistry 프로퍼티와 이름이 겹치면 셰도잉으로
         // 자기 자신에게 대입하는 실수를 하기 쉬워, 파라미터명을 의도적으로 다르게 둔다.
         sharedSessionRegistry: SessionRegistry,
+        clientRegistry: ClientRegistry,
+        licenseService: LicenseService,
     ): SecurityFilterChain {
+        val loginFailed = SimpleUrlAuthenticationFailureHandler("/login?error")
+        val clientLimitReached = SimpleUrlAuthenticationFailureHandler("/login?limit")
         http {
+            // 인증보다 먼저 걸러, 허용하지 않는 주소에는 로그인 화면도 주지 않는다.
+            addFilterBefore<SecurityContextHolderFilter>(
+                ClientAddressFilter(clientRegistry, registerOnConnect = !securitySettings.webLoginRequired),
+            )
             authorizeHttpRequests {
                 authorize("/login", permitAll)
                 authorize("/vendor/**", permitAll)
@@ -177,6 +207,10 @@ class SecurityConfig {
             formLogin {
                 loginPage = "/login"
                 defaultSuccessUrl("/dashboard", true)
+                authenticationFailureHandler = AuthenticationFailureHandler { request, response, exception ->
+                    val handler = if (exception is ClientLimitExceededException) clientLimitReached else loginFailed
+                    handler.onAuthenticationFailure(request, response, exception)
+                }
             }
             logout {
                 logoutUrl = "/logout"
@@ -207,6 +241,13 @@ class SecurityConfig {
             }
             sessionManagement {
                 sessionCreationPolicy = SessionCreationPolicy.IF_REQUIRED
+                // 접속 주소를 먼저 등록하고(한도를 넘으면 로그인 실패), 기본 세션 고정 방어(ID 교체)를 이어서 한다.
+                sessionAuthenticationStrategy = CompositeSessionAuthenticationStrategy(
+                    listOf(
+                        ClientRegistrationStrategy(clientRegistry, licenseService),
+                        ChangeSessionIdAuthenticationStrategy(),
+                    ),
+                )
                 // 동시 세션 제한(적대적 리뷰 지적) — 게이트 제어 권한을 가진 관리 콘솔이라, 세션이
                 // 탈취되면 정상 사용자 몰래 계속 살아있을 수 있다(세션 고정 공격 자체는 Spring
                 // Security 기본 전략인 changeSessionId()로 이미 방어된다 — 별도 설정 불필요).

@@ -1,6 +1,11 @@
 package kr.co.securance.secuhub.web.security
 
 import org.junit.jupiter.api.BeforeEach
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import kotlin.test.assertEquals
+import java.nio.file.Path
+import java.nio.file.Files
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.SpringBootConfiguration
@@ -8,7 +13,15 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
+import org.springframework.security.core.authority.SimpleGrantedAuthority
+import org.springframework.security.core.userdetails.User
+import org.springframework.security.core.userdetails.UserDetailsService
+import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.security.provisioning.InMemoryUserDetailsManager
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestBuilders.formLogin
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 import org.springframework.security.test.context.support.WithMockUser
 import org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity
@@ -60,9 +73,20 @@ class SecurityTestFixtureController {
 @EnableAutoConfiguration(exclude = [DataSourceAutoConfiguration::class, HibernateJpaAutoConfiguration::class])
 @EnableWebSecurity
 @Import(SecurityConfig::class, SecurityTestFixtureController::class)
-private class TestSecurityApp
+private class TestSecurityApp {
+    @Bean
+    fun users(passwordEncoder: PasswordEncoder): UserDetailsService = InMemoryUserDetailsManager(
+        User("limit-user", passwordEncoder.encode("limit-pass")!!, listOf(SimpleGrantedAuthority("ROLE_VIEW"))),
+    )
+}
 
-@SpringBootTest(classes = [TestSecurityApp::class], webEnvironment = SpringBootTest.WebEnvironment.MOCK)
+private const val CLIENTS_FILE = "build/test-clients/security.ctlg"
+
+@SpringBootTest(
+    classes = [TestSecurityApp::class],
+    webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+    properties = ["securance.clients.file=$CLIENTS_FILE"],
+)
 class SecurityConfigTest {
 
     @Autowired
@@ -78,6 +102,28 @@ class SecurityConfigTest {
         val builder = MockMvcBuilders.webAppContextSetup(webApplicationContext)
         builder.apply<DefaultMockMvcBuilder>(springSecurity())
         mockMvc = builder.build()
+    }
+
+    @Autowired
+    private lateinit var passwordEncoder: PasswordEncoder
+
+    // 라이선스가 없는 기본 상태 — 다른 주소 5개가 등록돼 있으면 새 주소는 로그인 화면도 열 수 없다.
+    @Test
+    fun `등록 한도가 찬 뒤 접속한 새 주소는 거부하고, 자리가 나면 로그인하며 등록한다`() {
+        val file = Path.of(CLIENTS_FILE)
+        Files.createDirectories(file.parent)
+        Files.write(file, (1..5).map { "10.0.0.$it" })
+        try {
+            mockMvc.perform(get("/login")).andExpect(status().isForbidden)
+
+            Files.write(file, (1..4).map { "10.0.0.$it" })
+
+            mockMvc.perform(formLogin().user("limit-user").password("limit-pass"))
+                .andExpect(redirectedUrl("/dashboard"))
+            assertEquals("127.0.0.1", Files.readAllLines(file).last())
+        } finally {
+            Files.deleteIfExists(file)
+        }
     }
 
     @Test
@@ -241,7 +287,7 @@ class SecurityConfigTest {
 @SpringBootTest(
     classes = [TestSecurityApp::class],
     webEnvironment = SpringBootTest.WebEnvironment.MOCK,
-    properties = ["securance.security.hsts-enabled=true"],
+    properties = ["securance.security.hsts-enabled=true", "securance.clients.file=build/test-clients/hsts.ctlg"],
 )
 class SecurityConfigHstsEnabledTest {
 

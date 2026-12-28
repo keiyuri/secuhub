@@ -39,6 +39,7 @@ class DashboardRenderingTest {
     @MockitoBean private lateinit var dashboardService: DashboardService
     @MockitoBean private lateinit var menuProvider: MenuProvider
     @MockitoBean private lateinit var scopeProvider: AccessScopeProvider
+    @MockitoBean private lateinit var systemStatusService: SystemStatusService
     @MockitoBean private lateinit var locationService: GateLocationService
     @MockitoBean private lateinit var groupService: GateGroupService
 
@@ -46,6 +47,7 @@ class DashboardRenderingTest {
     fun setUp() {
         `when`(menuProvider.menu()).thenReturn(emptyList())
         `when`(scopeProvider.allowedLanes()).thenReturn(null)
+        `when`(systemStatusService.load()).thenReturn(SystemStatus(2, 5, HostStatus(12, 34, 95)))
     }
 
     private fun render(view: DashboardView): String {
@@ -77,8 +79,17 @@ class DashboardRenderingTest {
         listOf("12,345", "7,000", "6,995").forEach { assertContains(html, ">$it<") }
         assertContains(html, "정문 2")
         assertContains(html, ">이벤트</span>")
+        assertContains(html, Regex("id=\"rt-clients\"[^>]*>2 / 5<"))
+        assertContains(html, "디스크 사용률 95%")
+        // SecurePro 모니터링 화면과 같은 배치 순서다. 트리는 그 아래에 둔다.
+        val order = listOf(
+            "rt-banner", "rt-devices", "rt-recent-errors", "rt-map-widget", "rt-fault-stats", "rt-event-stats",
+            "rt-host-stats", "rt-activities", "rt-problems", "rt-ticker", "gate-tree",
+        ).map { html.indexOf("id=\"$it\"") }
+        assertEquals(order.sorted(), order)
+        assertFalse(order.contains(-1))
         // 카드 본문이 두 번 렌더링되면 실시간 갱신이 앞쪽 하나에만 반영된다.
-        listOf("rt-activities", "rt-recent-errors", "rt-fault-stats", "rt-event-stats", "rt-people-in", "rt-map-widget")
+        listOf("rt-activities", "rt-recent-errors", "rt-fault-stats", "rt-event-stats", "rt-people-remaining", "rt-map-widget", "gate-tree")
             .forEach { assertEquals(2, html.split("id=\"$it\"").size, it) }
     }
 

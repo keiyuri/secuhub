@@ -38,10 +38,10 @@ import org.springframework.test.web.servlet.get
  * top:8.333...%`)가 실제로 환산돼 출력되는지를 추가로 고정한다.
  *
  * 버그 수정(2026-09-02, 재조사): DB의 loc_map은 채워져 있어도 실제 이미지 파일이 이 서버 디스크에
- * 없을 수 있다(공유 개발 DB + 서버별 로컬 디스크 조합 — GateLocationService.mapImageFileExists
+ * 없을 수 있다(공유 개발 DB + 서버별 로컬 디스크 조합 — GateLocationService.mapImageName
  * KDoc 참고). 이전에는 이 경우도 그냥 `<img>`를 렌더링해, 로드에 실패한 이미지 자리 위로 그룹
  * 마커만 겹쳐 보이는(게이트 관리 위치 팝업에서 "지도" 클릭 시 "그룹 아이콘만 보이고 지도 이미지는
- * 안 보인다") 원인 불명의 화면이 됐다 — 아래 두 테스트는 `mapImageFileExists`를 명시적으로
+ * 안 보인다") 원인 불명의 화면이 됐다 — 아래 두 테스트는 `mapImageName`를 명시적으로
  * true로 스텁해 "파일이 실제로 있는" 정상 경로를 계속 검증하고, 별도 테스트로 파일이 없을 때
  * `<img>` 대신 원인이 분명한 안내 배너만 렌더링됨을 고정한다.
  */
@@ -70,7 +70,7 @@ class LocationMapRenderingTest {
 
         `when`(menuProvider.menu()).thenReturn(emptyList())
         `when`(locationService.findByIdOrNull(1L)).thenReturn(location)
-        `when`(locationService.mapImageFileExists("map.png")).thenReturn(true)
+        `when`(locationService.mapImageName(location)).thenReturn("map.png")
         `when`(groupService.findAllActiveByLocation(1L)).thenReturn(listOf(group))
 
         mockMvc.get("/gates/locations/1/map") { with(csrf()) }.andExpect {
@@ -97,7 +97,7 @@ class LocationMapRenderingTest {
 
         `when`(menuProvider.menu()).thenReturn(emptyList())
         `when`(locationService.findByIdOrNull(1L)).thenReturn(location)
-        `when`(locationService.mapImageFileExists("map.png")).thenReturn(true)
+        `when`(locationService.mapImageName(location)).thenReturn("map.png")
         `when`(groupService.findAllActiveByLocation(1L)).thenReturn(listOf(group))
 
         mockMvc.get("/gates/locations/1/map") { with(csrf()) }.andExpect {
@@ -128,7 +128,7 @@ class LocationMapRenderingTest {
 
         `when`(menuProvider.menu()).thenReturn(emptyList())
         `when`(locationService.findByIdOrNull(1L)).thenReturn(location)
-        `when`(locationService.mapImageFileExists("missing.png")).thenReturn(false)
+        `when`(locationService.mapImageName(location)).thenReturn(null)
         `when`(groupService.findAllActiveByLocation(1L)).thenReturn(listOf(group))
 
         mockMvc.get("/gates/locations/1/map") { with(csrf()) }.andExpect {
@@ -152,13 +152,74 @@ class LocationMapRenderingTest {
 
     @Test
     @WithMockUser
+    fun `DB에서 내려받은 배치도는 loc_map이 아니라 로컬 파일 이름으로 그린다`() {
+        val location = GateLocation(locId = 1L, locName = "테스트위치", locMap = "대지 71.png", locMapWidth = 800, locMapHeight = 600)
+        `when`(menuProvider.menu()).thenReturn(emptyList())
+        `when`(locationService.findByIdOrNull(1L)).thenReturn(location)
+        `when`(locationService.mapImageName(location)).thenReturn("db-loc1-10-0-x.png")
+        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(emptyList())
+
+        mockMvc.get("/gates/locations/1/map") { with(csrf()) }.andExpect {
+            status { isOk() }
+            content { string(containsString("/loc-images/db-loc1-10-0-x.png")) }
+        }
+    }
+
+    @Test
+    @WithMockUser
+    fun `loc_map이 비어 있어도 DB 그림이 있으면 배치도를 그린다`() {
+        for (locMap in listOf(null, "")) {
+            val location = GateLocation(locId = 1L, locName = "테스트위치", locMap = locMap, locMapWidth = 800, locMapHeight = 600)
+            `when`(menuProvider.menu()).thenReturn(emptyList())
+            `when`(locationService.findByIdOrNull(1L)).thenReturn(location)
+            `when`(locationService.mapImageName(location)).thenReturn("db-loc1-10-0-x.png")
+            `when`(groupService.findAllActiveByLocation(1L)).thenReturn(emptyList())
+
+            mockMvc.get("/gates/locations/1/map") { with(csrf()) }.andExpect {
+                status { isOk() }
+                content {
+                    string(
+                        allOf(
+                            containsString("/loc-images/db-loc1-10-0-x.png"),
+                            containsString("현재 이미지 크기"),
+                            not(containsString("아직 배치도 이미지가 없습니다")),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    @WithMockUser
+    fun `그림이 없고 loc_map이 빈 문자열이면 파일 분실이 아니라 미등록으로 안내한다`() {
+        val location = GateLocation(locId = 1L, locName = "테스트위치", locMap = "")
+        `when`(menuProvider.menu()).thenReturn(emptyList())
+        `when`(locationService.findByIdOrNull(1L)).thenReturn(location)
+        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(emptyList())
+
+        mockMvc.get("/gates/locations/1/map") { with(csrf()) }.andExpect {
+            status { isOk() }
+            content {
+                string(
+                    allOf(
+                        containsString("아직 배치도 이미지가 없습니다"),
+                        not(containsString("배치도 이미지 파일을 찾을 수 없습니다")),
+                    ),
+                )
+            }
+        }
+    }
+
+    @Test
+    @WithMockUser
     fun `좌표가 0,0인 그룹은 다른 클라이언트처럼 미배치로 표시한다`() {
         val location = GateLocation(locId = 1L, locName = "테스트위치", locMap = "map.png", locMapWidth = 800, locMapHeight = 600)
         val group = GateGroup(grpId = 1L, location = location, grpName = "테스트그룹", grpX = 0, grpY = 0)
 
         `when`(menuProvider.menu()).thenReturn(emptyList())
         `when`(locationService.findByIdOrNull(1L)).thenReturn(location)
-        `when`(locationService.mapImageFileExists("map.png")).thenReturn(true)
+        `when`(locationService.mapImageName(location)).thenReturn("map.png")
         `when`(groupService.findAllActiveByLocation(1L)).thenReturn(listOf(group))
 
         mockMvc.get("/gates/locations/1/map") { with(csrf()) }.andExpect {

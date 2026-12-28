@@ -4,8 +4,10 @@ import kr.co.securance.secuhub.web.security.scopeProviderOf
 import kr.co.securance.secuhub.TestJpaApplication
 import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.repository.GateLocationRepository
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -20,8 +22,11 @@ import org.springframework.test.context.transaction.TestTransaction
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Path
+import java.util.UUID
 import javax.imageio.ImageIO
+import javax.sql.DataSource
 
 /**
  * [GateLocationService.uploadMap]의 기존 배치도 파일 삭제 타이밍 회귀 테스트(Opus 리뷰 지적,
@@ -50,6 +55,9 @@ class GateLocationServiceUploadMapTest {
     @Autowired
     private lateinit var locationRepository: GateLocationRepository
 
+    @Autowired
+    private lateinit var dataSource: DataSource
+
     @TempDir
     private lateinit var imageDir: Path
 
@@ -57,7 +65,8 @@ class GateLocationServiceUploadMapTest {
 
     @BeforeEach
     fun setUp() {
-        service = GateLocationService(locationRepository, scopeProviderOf(), imageDir.toString())
+        val imageStore = LocationImageStore(dataSource, imageDir.toString())
+        service = GateLocationService(locationRepository, scopeProviderOf(), imageStore)
     }
 
     private fun pngBytes(width: Int = 10, height: Int = 10): ByteArray {
@@ -71,10 +80,11 @@ class GateLocationServiceUploadMapTest {
     @Test
     fun `업로드 성공 후 커밋되기 전까지는 기존 배치도 파일이 남아 있다가 커밋되면 삭제된다`() {
         // 기존에 업로드돼 있던 배치도 파일을 물리적으로 재현.
-        val oldFile = imageDir.resolve("old.png").toFile()
+        val oldName = "web-${UUID.randomUUID()}.png"
+        val oldFile = imageDir.resolve(oldName).toFile()
         oldFile.writeBytes(pngBytes())
         val location = locationRepository.saveAndFlush(
-            GateLocation(locName = "테스트위치", locMap = "old.png", locMapWidth = 10, locMapHeight = 10),
+            GateLocation(locName = "테스트위치", locMap = oldName, locMapWidth = 10, locMapHeight = 10),
         )
 
         val newFile = MockMultipartFile("file", "new.png", "image/png", pngBytes())
@@ -92,18 +102,90 @@ class GateLocationServiceUploadMapTest {
     }
 
     @Test
+    fun `웹이 만들지 않은 이름의 파일은 다른 위치가 함께 쓸 수 있으므로 지우지 않는다`() {
+        val shared = imageDir.resolve("대지 71.png").toFile().apply { writeBytes(pngBytes()) }
+        val location = locationRepository.saveAndFlush(GateLocation(locName = "테스트위치", locMap = shared.name))
+
+        service.uploadMap(location.locId!!, MockMultipartFile("file", "new.png", "image/png", pngBytes()))
+        TestTransaction.flagForCommit()
+        TestTransaction.end()
+
+        assertTrue(shared.exists())
+    }
+
+    @Test
+    fun `업로드가 커밋되면 DB에서 내려받아 둔 파일도 지운다`() {
+        val location = locationRepository.saveAndFlush(GateLocation(locName = "테스트위치", locMap = "legacy.png"))
+        val cached = imageDir.resolve("db-loc${location.locId}-1-0-x.png").toFile().apply { writeBytes(pngBytes()) }
+
+        service.uploadMap(location.locId!!, MockMultipartFile("file", "new.png", "image/png", pngBytes()))
+        TestTransaction.flagForCommit()
+        TestTransaction.end()
+
+        assertFalse(cached.exists())
+    }
+
+    @Test
+    fun `업로드한 배치도는 DB에도 저장되어 다른 서버에서도 내려받는다`(@TempDir otherServer: Path) {
+        val bytes = pngBytes()
+        val location = upload(bytes)
+
+        val elsewhere = LocationImageStore(dataSource, otherServer.toString())
+        val name = elsewhere.resolve(location.locId!!, location.locMap)!!
+
+        assertArrayEquals(bytes, otherServer.resolve(name).toFile().readBytes())
+    }
+
+    @Test
     fun `저장된 배치도 이름이 폴더 밖을 가리키면 그 파일을 지우지 않고 없는 것으로 본다`(@TempDir outside: Path) {
         // loc_map은 레거시 클라이언트도 쓰는 공유 DB 값이라 이 앱이 만든 이름이라고 믿을 수 없다.
         val victim = outside.resolve("victim.txt").toFile().apply { writeText("지우면 안 됨") }
         val escaped = imageDir.relativize(victim.toPath()).toString()
-        assertFalse(service.mapImageFileExists(escaped))
-
         val location = locationRepository.saveAndFlush(GateLocation(locName = "테스트위치", locMap = escaped))
+        assertNull(service.mapImageName(location))
         service.uploadMap(location.locId!!, MockMultipartFile("file", "new.png", "image/png", pngBytes()))
         TestTransaction.flagForCommit()
         TestTransaction.end()
 
         assertTrue(victim.exists())
+    }
+
+    @Test
+    fun `업로드가 롤백되면 새로 쓴 파일을 남기지 않는다`() {
+        upload(pngBytes())
+        TestTransaction.flagForRollback()
+        TestTransaction.end()
+
+        assertEquals(0, imageDir.toFile().list()!!.size)
+    }
+
+    @Test
+    fun `파일을 쓰다가 실패하면 잘린 파일을 남기지 않는다`() {
+        val location = locationRepository.saveAndFlush(GateLocation(locName = "테스트위치"))
+        // 디스크가 가득 찬 상황: 일부만 쓰고 실패한다.
+        val failing = object : MockMultipartFile("file", "new.png", "image/png", pngBytes()) {
+            override fun transferTo(dest: File) {
+                dest.writeBytes(byteArrayOf(1, 2, 3))
+                throw IOException("디스크 공간 부족")
+            }
+        }
+
+        assertThrows(IOException::class.java) { service.uploadMap(location.locId!!, failing) }
+
+        assertEquals(0, imageDir.toFile().list()!!.size)
+    }
+
+    @Test
+    fun `화면에 보여 줄 수 없는 형식은 확장자를 바꿔 올려도 거부한다`() {
+        // ImageIO는 TIFF도 읽지만 브라우저와 레거시 클라이언트는 png 이름의 TIFF를 보여 주지 못한다.
+        val tiff = ByteArrayOutputStream().use { out ->
+            assertTrue(ImageIO.write(BufferedImage(10, 10, BufferedImage.TYPE_INT_RGB), "tiff", out))
+            out.toByteArray()
+        }
+
+        assertThrows(IllegalArgumentException::class.java) { upload(tiff) }
+
+        assertEquals(0, imageDir.toFile().list()!!.size)
     }
 
     private fun upload(bytes: ByteArray, name: String = "new.png"): GateLocation {

@@ -49,6 +49,9 @@ class GateFieldsErrorsRenderingTest {
     private lateinit var groupService: GateGroupService
 
     @MockitoBean
+    private lateinit var imageStore: LocationImageStore
+
+    @MockitoBean
     private lateinit var detailService: GateDetailService
 
     @MockitoBean

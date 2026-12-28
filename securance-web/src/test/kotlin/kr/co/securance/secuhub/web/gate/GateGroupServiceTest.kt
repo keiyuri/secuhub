@@ -26,7 +26,7 @@ class GateGroupServiceTest {
         val group = mock(GateGroup::class.java)
         `when`(groupRepository.findByIdWithLocation(1L)).thenReturn(group)
 
-        val service = GateGroupService(groupRepository, mock(GateLocationRepository::class.java), scopeProviderOf())
+        val service = GateGroupService(groupRepository, mock(GateLocationRepository::class.java), scopeProviderOf(), mock(LocationImageStore::class.java))
         val result = service.findByIdOrNull(1L)
 
         assertSame(group, result)

@@ -40,6 +40,9 @@ interface GateLocationRepository : JpaRepository<GateLocation, Long> {
     /** 대시보드 트리뷰 전체 조회 — GateLocation은 '분석' 컬럼이 없으므로 '사용'(useYn)만으로 필터한다. */
     fun findByUseYnTrueOrderByLocName(): List<GateLocation>
 
+    /** 배치도 파일을 지우기 전에 다른 위치가 같은 이름을 쓰는지 확인한다. */
+    fun existsByLocMapAndLocIdNot(locMap: String, locId: Long): Boolean
+
     /**
      * 컬럼 타입 재점검(2026-09-09, 개발 DB 실측): `tb_gate_loc.mod_date`는
      * `DEFAULT current_timestamp()`만 있고 `ON UPDATE current_timestamp()`가 없다 —

@@ -19,7 +19,7 @@ class GateGroupPositionTest {
     private val repository = mock(GateGroupRepository::class.java).also {
         `when`(it.findById(2L)).thenReturn(Optional.of(group))
     }
-    private val service = GateGroupService(repository, mock(GateLocationRepository::class.java), scopeProviderOf())
+    private val service = GateGroupService(repository, mock(GateLocationRepository::class.java), scopeProviderOf(), mock(LocationImageStore::class.java))
 
     @Test
     fun `새 그룹의 좌표는 미배치 값인 0,0이다`() {

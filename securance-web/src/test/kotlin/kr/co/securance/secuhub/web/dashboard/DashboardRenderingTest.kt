@@ -101,7 +101,7 @@ class DashboardRenderingTest {
         val main = GateLocation(locId = 1L, locName = "본관", locMap = "map.png", locMapWidth = 800, locMapHeight = 400)
         val annex = GateLocation(locId = 2L, locName = "별관")
         `when`(locationService.findAllActive()).thenReturn(listOf(annex, main))
-        `when`(locationService.mapImageFileExists("map.png")).thenReturn(true)
+        `when`(locationService.mapImageName(main)).thenReturn("map.png")
         `when`(groupService.findAllActiveByLocation(null)).thenReturn(
             listOf(
                 GateGroup(grpId = 1L, location = main, grpName = "정문", grpX = 100, grpY = 50),

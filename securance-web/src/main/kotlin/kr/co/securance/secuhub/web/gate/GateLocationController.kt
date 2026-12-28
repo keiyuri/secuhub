@@ -7,7 +7,6 @@ import jakarta.validation.constraints.NotBlank
 import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.repository.GateLocationRepository
 import kr.co.securance.secuhub.web.menu.MenuProvider
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Controller
 import org.springframework.stereotype.Service
@@ -42,7 +41,7 @@ import javax.imageio.ImageIO
 class GateLocationService(
     private val locationRepository: GateLocationRepository,
     private val scopeProvider: AccessScopeProvider,
-    @Value("\${securance.location.image-dir:./data/loc-images}") private val imageDir: String,
+    private val imageStore: LocationImageStore,
 ) {
     fun findAll(): List<GateLocation> = visible(locationRepository.findAll(org.springframework.data.domain.Sort.by("locName")))
 
@@ -70,22 +69,13 @@ class GateLocationService(
         locationRepository.findById(locId).orElse(null)?.takeIf { scopeProvider.current().allowsLocation(it.locId) }
 
     /**
-     * 버그 수정(2026-09-02): [GateLocation.locMap]에 파일명이 채워져 있어도, 그 참조가 가리키는
-     * 파일이 실제로 이 서버의 [imageDir]에 존재한다는 보장은 없다 — 공유 개발 DB(여러 환경이
-     * 같은 DB에 접속)와 로컬 디스크(환경마다 별도)를 함께 쓰는 구성에서는, 다른 환경에서 업로드된
-     * 위치를 이 환경에서 열면 DB의 loc_map은 정상이지만 그 파일은 이 서버 디스크에 아예 없다.
-     * 이전에는 이 경우를 구분하지 않고 `<img>`를 그대로 렌더링해, 브라우저가 이미지 로드에 실패한
-     * 채(깨진 아이콘/빈 화면) 그 위의 그룹 마커만 눈에 띄는 상태로 보였다 — 게이트 관리 위치 팝업의
-     * "지도"를 눌렀을 때 "그룹 아이콘만 보이고 지도 이미지는 안 보인다"는 증상의 실제 원인이었다.
-     * 파일 존재 여부를 서버에서 미리 확인해, 없으면 원인이 분명한 안내로 대체한다.
+     * 화면에 보여 줄 로컬 배치도 파일 이름. 없으면 null이다.
+     *
+     * [GateLocation.locMap]이 채워져 있어도 그 파일이 이 서버에 있다는 보장은 없다. 원본이 DB에 있으면
+     * 내려받고([LocationImageStore]), 그래도 없으면 화면이 깨진 `<img>` 대신 원인을 안내할 수 있게 한다.
      */
-    fun mapImageFileExists(fileName: String): Boolean = mapImageFile(fileName)?.isFile == true
-
-    /** loc_map은 레거시 클라이언트도 쓰는 공유 DB 값이라, 배치도 폴더 바로 아래를 가리킬 때만 파일로 다룬다. */
-    private fun mapImageFile(fileName: String): File? {
-        val dir = File(imageDir).absoluteFile.normalize()
-        return File(dir, fileName).normalize().takeIf { it.parentFile == dir }
-    }
+    fun mapImageName(location: GateLocation): String? =
+        imageStore.resolve(requireNotNull(location.locId), location.locMap)
 
     @Transactional
     fun create(form: GateLocationForm) {
@@ -109,7 +99,14 @@ class GateLocationService(
     @Transactional
     fun delete(locId: Long) {
         scopeProvider.requireLocation(locId)
+        // 레거시 원본 파일명은 여러 위치가 함께 쓸 수 있어, 이 위치만 쓰는 파일인지 삭제 전에 확인한다.
+        val ownFile = locationRepository.findById(locId).orElse(null)?.locMap
+            ?.takeUnless { locationRepository.existsByLocMapAndLocIdNot(it, locId) }
         locationRepository.deleteById(locId)
+        // 파일 삭제는 되돌릴 수 없어, 소속 그룹 때문에 삭제가 실패하는 경우를 생각해 커밋 뒤로 미룬다.
+        TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+            override fun afterCommit() = imageStore.deleteLocation(locId, ownFile)
+        })
     }
 
     /**
@@ -134,15 +131,19 @@ class GateLocationService(
         // 화이트리스트로 강제해 이를 차단한다.
         val ext = file.originalFilename?.substringAfterLast('.', "")?.lowercase().orEmpty()
         require(ext in ALLOWED_IMAGE_EXTENSIONS) { "지원하지 않는 파일 형식입니다(png/jpg/jpeg/gif/bmp만 가능)" }
-        val fileName = "${UUID.randomUUID()}.$ext"
-        val dir = File(imageDir).absoluteFile.also { it.mkdirs() }
-        val target = File(dir, fileName)
-        file.transferTo(target)
+        val fileName = "${LocationImageStore.WEB_PREFIX}${UUID.randomUUID()}.$ext"
+        val target = requireNotNull(imageStore.file(fileName))
+        target.parentFile.mkdirs()
 
-        // ImageIO 판독 실패(비이미지 업로드 등) 시 방금 쓴 target 파일이 어디에도 참조되지 않은 채
-        // 디스크에 고아로 남는다 — 실패 케이스가 반복되면 loc-images 디렉터리에 쓰레기가 쌓이므로
-        // 예외를 던지기 전에 반드시 지운다.
+        // 쓰기 실패(디스크 부족 등)나 ImageIO 판독 실패(비이미지 업로드 등) 시 target 파일이 어디에도
+        // 참조되지 않은 채 디스크에 고아로 남는다 — 실패 케이스가 반복되면 loc-images 디렉터리에 쓰레기가
+        // 쌓이므로 예외를 던지기 전에 반드시 지운다.
+        val bytes: ByteArray
         val (width, height) = try {
+            file.transferTo(target)
+            bytes = target.readBytes()
+            // ImageIO는 TIFF처럼 브라우저·레거시 클라이언트가 못 보여 주는 형식도 읽으므로 내용의 서명을 따로 확인한다.
+            require(imageStore.isDisplayable(bytes)) { "지원하지 않는 파일 형식입니다(png/jpg/jpeg/gif/bmp만 가능)" }
             verifiedImageSize(target)
         } catch (e: Exception) {
             target.delete()
@@ -159,20 +160,26 @@ class GateLocationService(
         // 롤백돼도 DB와 파일 상태가 계속 일치한다).
         val oldFileName = location.locMap
 
+        // DB 저장이 실패하는 경우까지 정리해야 하므로, DB에 쓰기 전에 등록한다.
+        TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+            override fun afterCompletion(status: Int) {
+                // 결과를 알 수 없는 상태(STATUS_UNKNOWN)에서는 DB가 새 이름을 가리킬 수 있어 지우지 않는다.
+                if (status == TransactionSynchronization.STATUS_ROLLED_BACK) target.delete()
+            }
+
+            override fun afterCommit() {
+                oldFileName?.takeIf(imageStore::isWebUpload)?.let(imageStore::file)?.takeIf { it.isFile }?.delete()
+                // 새 업로드가 DB의 옛 그림을 대신하므로 내려받아 둔 파일도 필요 없다.
+                imageStore.evict(locId)
+            }
+        })
+        imageStore.saveLocation(locId, bytes)
         location.locMap = fileName
         location.locMapWidth = width
         location.locMapHeight = height
         // Codex 리뷰 지적(2026-09-09): mod_date 직접 갱신을 update()에만 넣으면 배치도만 새로
         // 업로드한 경우 mod_date가 갱신되지 않는다 — 이 엔티티를 변경하는 모든 경로에서 호출한다.
         locationRepository.touchModDate(locId)
-
-        if (oldFileName != null) {
-            TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
-                override fun afterCommit() {
-                    mapImageFile(oldFileName)?.takeIf { it.isFile }?.delete()
-                }
-            })
-        }
     }
 
     /**

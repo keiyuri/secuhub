@@ -85,6 +85,18 @@ class SecurityConfigTest {
         mockMvc.get("/login").andExpect { status { isOk() } }
     }
 
+    // 로그인 화면의 CSRF 토큰은 세션에 묶여 있어, 서버 재시작이나 세션 만료 뒤에 제출하면 맞지 않는다.
+    @Test
+    fun `만료된 로그인 화면에서 제출하면 403 대신 로그인 화면으로 다시 보낸다`() {
+        mockMvc.post("/login").andExpect { redirectedUrl("/login?timeout") }
+        mockMvc.post("/login") { with(csrf().useInvalidToken()) }.andExpect { redirectedUrl("/login?timeout") }
+    }
+
+    @Test
+    fun `로그인이 아닌 요청의 CSRF 실패는 그대로 403`() {
+        mockMvc.post("/gates/groups").andExpect { status { isForbidden() } }
+    }
+
     @Test
     fun `설정이 없으면 HTTPS 응답에도 HSTS 헤더를 보내지 않는다`() {
         // HSTS는 도메인 단위라, 켜면 같은 도메인의 다른 포트에 연결된 장비의 HTTP 화면까지 막힐 수 있다.

@@ -309,3 +309,50 @@ describe('상태 배너와 요약 값', () => {
     expect(rows[1]).toEqual(['t', '*.*.0.2 · 레인 2', '이벤트 뒤따름']);
   });
 });
+
+describe('장애·이벤트 목록은 5건 높이만 보이고 나머지는 스크롤한다', () => {
+  let listeners;
+
+  beforeEach(() => {
+    listeners = {};
+    document.body.innerHTML = `
+      <div id="rt-alert-modal"></div>
+      <div class="rt-five"><table><thead><tr><th></th></tr></thead><tbody id="rt-recent-errors"></tbody></table></div>
+      <div class="rt-five"><table><thead><tr><th></th></tr></thead><tbody id="rt-activities"></tbody></table></div>`;
+    // jsdom은 배치를 계산하지 않아, 머리글 30px·행 20px인 표를 흉내 낸다.
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function () { return 30 + this.sectionRowIndex * 20; });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function () { return this.tagName === 'TR' ? 20 : 0; });
+    vi.stubGlobal('WebSocket', function () {
+      this.addEventListener = (type, listener) => { listeners[type] = listener; };
+    });
+    delete require.cache[require.resolve(SCRIPT_PATH)];
+    require(SCRIPT_PATH);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const rows = (count) => Array.from({ length: count }, (_, i) => ({ dtlIp: '*.*.0.1', dtlLaneNo: i }));
+  const push = (fields) => listeners.message({ data: JSON.stringify({ type: 'SUMMARY', summary: {}, ...fields }) });
+  const height = (id) => document.getElementById(id).closest('.rt-five').style.getPropertyValue('--rt-five-height');
+
+  test('6건 이상이면 다섯 번째 행까지의 높이로 제한한다', () => {
+    push({ recentErrors: rows(8), activities: rows(50) });
+    expect(height('rt-recent-errors')).toBe('130px');
+    expect(height('rt-activities')).toBe('130px');
+  });
+
+  test('5건 이하로 줄면 높이 제한을 푼다', () => {
+    push({ recentErrors: rows(6) });
+    push({ recentErrors: rows(5) });
+    expect(height('rt-recent-errors')).toBe('');
+  });
+
+  test('서버가 처음 그린 목록에도 적용한다', () => {
+    document.getElementById('rt-activities').innerHTML = '<tr></tr>'.repeat(6);
+    window.dispatchEvent(new Event('resize'));
+    expect(height('rt-activities')).toBe('130px');
+  });
+});

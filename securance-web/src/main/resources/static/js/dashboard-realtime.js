@@ -104,6 +104,24 @@
         (row.fault ? ' <span class="small text-body-secondary">' + (row.resolved ? '해결' : '미해결') + '</span>' : '') + '</td>';
     });
     applySystem(payload.system, payload.recentErrors);
+    fitLists();
+  }
+
+  // 목록은 5건 높이까지만 보이고 나머지는 스크롤한다. 긴 내용은 줄이 접혀 행 높이가 달라지므로
+  // 고정 값이 아니라 다섯 번째 행의 아래 끝을 잰다.
+  var VISIBLE_ROWS = 5;
+
+  function fitLists() {
+    ['rt-recent-errors', 'rt-activities'].forEach(function (id) {
+      var body = document.getElementById(id);
+      var box = body && body.closest('.rt-five');
+      if (!box) return;
+      var last = body.rows.length > VISIBLE_ROWS && body.rows[VISIBLE_ROWS - 1];
+      // offsetHeight - clientHeight는 가로 스크롤바 몫이다. 빼면 다섯 번째 행이 가려진다.
+      var height = last && last.offsetTop + last.offsetHeight + box.offsetHeight - box.clientHeight;
+      if (height) box.style.setProperty('--rt-five-height', height + 'px');
+      else box.style.removeProperty('--rt-five-height');
+    });
   }
 
   function applySystem(system, errors) {
@@ -358,6 +376,17 @@
     renderBanner();
     setInterval(function () { renderBanner(); closeIfSilent(); tick(); }, 1000);
     tick();
+  }
+
+  // 창 폭, 메뉴 접기, 글꼴 적용으로 줄바꿈이 달라지면 행 높이도 다시 잰다.
+  fitLists();
+  window.addEventListener('resize', fitLists);
+  if (window.ResizeObserver) {
+    var observer = new ResizeObserver(fitLists);
+    ['rt-recent-errors', 'rt-activities'].forEach(function (id) {
+      var body = document.getElementById(id);
+      if (body) observer.observe(body);
+    });
   }
 
   var alertModal = document.getElementById('rt-alert-modal');

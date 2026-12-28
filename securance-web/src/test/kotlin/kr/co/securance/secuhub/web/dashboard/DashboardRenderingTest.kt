@@ -81,12 +81,15 @@ class DashboardRenderingTest {
         assertContains(html, ">이벤트</span>")
         assertContains(html, Regex("id=\"rt-clients\"[^>]*>2 / 5<"))
         assertContains(html, "디스크 사용률 95%")
-        // SecurePro 모니터링 화면과 같은 배치 순서다. 트리는 그 아래에 둔다.
+        // SecurePro 모니터링 화면과 같은 배치 순서다. 게이트 트리는 배치도 왼쪽에 둔다.
         val order = listOf(
-            "rt-banner", "rt-devices", "rt-recent-errors", "rt-map-widget", "rt-fault-stats", "rt-event-stats",
-            "rt-host-stats", "rt-activities", "rt-problems", "rt-ticker", "gate-tree",
+            "rt-banner", "rt-devices", "rt-recent-errors", "gate-tree", "rt-map-widget", "rt-fault-stats", "rt-event-stats",
+            "rt-host-stats", "rt-activities", "rt-problems", "rt-ticker",
         ).map { html.indexOf("id=\"$it\"") }
         assertEquals(order.sorted(), order)
+        assertContains(html, ">대시보드</h3>")
+        assertContains(html, ">게이트 배치도</h3>")
+        assertFalse(html.contains("게이트 지도"))
         assertFalse(order.contains(-1))
         // 카드 본문이 두 번 렌더링되면 실시간 갱신이 앞쪽 하나에만 반영된다.
         listOf("rt-activities", "rt-recent-errors", "rt-fault-stats", "rt-event-stats", "rt-people-remaining", "rt-map-widget", "gate-tree")
@@ -127,7 +130,7 @@ class DashboardRenderingTest {
         assertContains(html, "/loc-images/map.png")
         assertContains(html, "left:12.5%;top:12.5%;")
         assertContains(html, "left:100.0%;")
-        assertContains(html, "지도에 놓이지 않은 그룹 1개")
+        assertContains(html, "배치도에 놓이지 않은 그룹 1개")
         assertContains(html, "등록된 배치도 이미지가 없습니다.")
         assertContains(html, "◌ 별관 그룹")
         assertContains(html, "id=\"rt-map-select\"")

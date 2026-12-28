@@ -18,7 +18,7 @@ class DashboardController(
     @GetMapping("/", "/dashboard")
     fun dashboard(model: Model): String {
         model.addAttribute("menu", menuProvider.menu())
-        model.addAttribute("pageTitle", "모니터링")
+        model.addAttribute("pageTitle", "대시보드")
         model.addAttribute("view", dashboardService.loadDashboard(scopeProvider.allowedLanes()))
         model.addAttribute("system", systemStatusService.load())
         model.addAttribute("mapLocations", mapService.locations())

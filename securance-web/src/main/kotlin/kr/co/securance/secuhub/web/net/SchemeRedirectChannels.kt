@@ -9,6 +9,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
 import java.nio.channels.SocketChannel
+import java.util.concurrent.Semaphore
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLEngineResult.HandshakeStatus
@@ -17,7 +18,7 @@ import javax.net.ssl.SSLEngineResult.Status
 /** TLS 연결의 첫 바이트(handshake 레코드). HTTP 요청은 영문 메서드로 시작하므로 겹치지 않는다. */
 private const val TLS_HANDSHAKE: Byte = 0x16
 
-private const val TIMEOUT_MILLIS = 5_000L
+private const val TIMEOUT_MILLIS = 3_000L
 
 private fun ByteBuffer.writtenText(): String {
     val copy = duplicate().flip()
@@ -48,8 +49,11 @@ internal class HttpToHttpsChannel(buffer: SocketBufferHandler, endpoint: NioEndp
 }
 
 /** HTTP 포트에 들어온 TLS 접속을 http 주소로 넘긴다. 평문 접속은 Tomcat 그대로 처리한다. */
-internal class HttpsToHttpChannel(buffer: SocketBufferHandler, private val sslContext: SSLContext) :
-    NioChannel(buffer) {
+internal class HttpsToHttpChannel(
+    buffer: SocketBufferHandler,
+    private val sslContext: SSLContext,
+    private val slots: Semaphore,
+) : NioChannel(buffer) {
 
     private var checked = false
 
@@ -70,9 +74,15 @@ internal class HttpsToHttpChannel(buffer: SocketBufferHandler, private val sslCo
             checked = true
             return 0
         }
-        val received = ByteArray(input.position())
-        input.duplicate().flip().get(received)
-        TlsRedirect(sc, sslContext.createSSLEngine().apply { useClientMode = false }).run(received)
+        // 전환 응답은 작업 스레드를 붙잡는다. 느린 접속이 몰려 화면 요청까지 막지 않도록 넘치면 바로 끊는다.
+        if (!slots.tryAcquire()) return -1
+        try {
+            val received = ByteArray(input.position())
+            input.duplicate().flip().get(received)
+            TlsRedirect(sc, sslContext.createSSLEngine().apply { useClientMode = false }).run(received)
+        } finally {
+            slots.release()
+        }
         return -1
     }
 }

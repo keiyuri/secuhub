@@ -5,6 +5,9 @@ import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
 import kr.co.securance.secuhub.web.common.GateKey
 import kr.co.securance.secuhub.web.dashboard.DashboardService
+import kr.co.securance.secuhub.web.dashboard.HostStatus
+import kr.co.securance.secuhub.web.dashboard.SystemStatus
+import kr.co.securance.secuhub.web.dashboard.SystemStatusService
 import kr.co.securance.secuhub.web.dashboard.DashboardSummary
 import kr.co.securance.secuhub.web.dashboard.DashboardView
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
@@ -58,6 +61,10 @@ private fun recordBroadcasts(handler: DashboardWebSocketHandler, into: MutableLi
  */
 class DashboardPushServiceTest {
 
+    private fun systemStatus(): SystemStatusService = org.mockito.Mockito.mock(SystemStatusService::class.java).also {
+        org.mockito.Mockito.`when`(it.load()).thenReturn(SystemStatus(1, 5, HostStatus(null, null, null)))
+    }
+
     private fun analysis(analId: Long, dtlIp: String = "192.168.0.10", fireAlarm: String = "") =
         DataReceiveAnalysis(
             analId = analId,
@@ -75,7 +82,7 @@ class DashboardPushServiceTest {
         val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
         `when`(webSocketHandler.hasSessions()).thenReturn(false)
 
-        val service = DashboardPushService(dashboardService, analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf())
+        val service = DashboardPushService(dashboardService, analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus())
         service.pushSummary()
 
         verify(dashboardService, never()).loadDashboard()
@@ -96,7 +103,7 @@ class DashboardPushServiceTest {
         `when`(webSocketHandler.hasSessions()).thenReturn(true)
         `when`(webSocketHandler.connectedUsers()).thenReturn(setOf<String?>(null))
 
-        val service = DashboardPushService(dashboardService, analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf())
+        val service = DashboardPushService(dashboardService, analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus())
         service.pushSummary()
 
         verify(dashboardService).loadDashboard()
@@ -121,7 +128,7 @@ class DashboardPushServiceTest {
         doAnswer { sent += it.getArgument<Set<String?>>(0); null }.`when`(webSocketHandler).sendToUsers(anyKt(), anyKt())
 
         DashboardPushService(
-            dashboardService, mock(DataReceiveAnalysisRepository::class.java), webSocketHandler, ObjectMapper(), scopeProvider,
+            dashboardService, mock(DataReceiveAnalysisRepository::class.java), webSocketHandler, ObjectMapper(), scopeProvider, systemStatus(),
         ).pushSummary()
 
         assertEquals(setOf(setOf<String?>("admin"), setOf<String?>("limited1", "limited2")), sent.toSet())
@@ -135,7 +142,7 @@ class DashboardPushServiceTest {
         val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
 
         val service = DashboardPushService(
-            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
         service.pushNewAlerts()
 
@@ -149,7 +156,7 @@ class DashboardPushServiceTest {
         `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(10L, 11L)
         val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
         val service = DashboardPushService(
-            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
         service.pushNewAlerts() // 기준선을 10으로 초기화.
 
@@ -178,7 +185,7 @@ class DashboardPushServiceTest {
         `when`(webSocketHandler.hasSessions()).thenReturn(false)
 
         val service = DashboardPushService(
-            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
         service.pushNewAlerts()
 
@@ -196,7 +203,7 @@ class DashboardPushServiceTest {
         val broadcasts = mutableListOf<String>()
         recordBroadcasts(webSocketHandler, broadcasts)
         val service = DashboardPushService(
-            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
         service.pushNewAlerts() // 기준선 초기화.
 
@@ -219,7 +226,7 @@ class DashboardPushServiceTest {
         val broadcasts = mutableListOf<String>()
         recordBroadcasts(webSocketHandler, broadcasts)
         val service = DashboardPushService(
-            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
         service.pushNewAlerts() // 기준선 초기화.
 
@@ -240,7 +247,7 @@ class DashboardPushServiceTest {
         val broadcasts = mutableListOf<String>()
         recordBroadcasts(webSocketHandler, broadcasts)
         val service = DashboardPushService(
-            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
         service.pushNewAlerts() // 기준선 초기화.
 
@@ -264,7 +271,7 @@ class DashboardPushServiceTest {
         `when`(analysisRepository.findMaxErrorAnalId()).thenReturn(0L, 3L)
         val webSocketHandler = mock(DashboardWebSocketHandler::class.java)
         val service = DashboardPushService(
-            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
         service.pushNewAlerts() // 기준선 초기화.
 
@@ -292,7 +299,7 @@ class DashboardPushServiceTest {
         `when`(analysisRepository.findNewUnresolvedErrors(anyLong(), anyKt())).thenReturn(emptyList())
         val service = DashboardPushService(
             mock(DashboardService::class.java), analysisRepository, mock(DashboardWebSocketHandler::class.java),
-            ObjectMapper(), scopeProviderOf(),
+            ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
 
         repeat(7) { service.pushNewAlerts() }
@@ -314,7 +321,7 @@ class DashboardPushServiceTest {
         val sent = mutableListOf<String>()
         recordBroadcasts(webSocketHandler, sent)
         val service = DashboardPushService(
-            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
 
         // 저장은 DB 응답 제한(5초)까지 걸릴 수 있어, 12번을 읽고 세 폴링(9초) 뒤에 보이게 한다.
@@ -336,7 +343,7 @@ class DashboardPushServiceTest {
         `when`(analysisRepository.findNewUnresolvedErrors(eq(0L), anyKt())).thenReturn(emptyList(), (1L..200L).map { analysis(it) })
         val service = DashboardPushService(
             mock(DashboardService::class.java), analysisRepository, mock(DashboardWebSocketHandler::class.java),
-            ObjectMapper(), scopeProviderOf(),
+            ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
 
         repeat(4) { service.pushNewAlerts() }
@@ -354,7 +361,7 @@ class DashboardPushServiceTest {
         val sent = mutableListOf<String>()
         recordBroadcasts(webSocketHandler, sent)
         val service = DashboardPushService(
-            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(),
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProviderOf(), systemStatus(),
         )
 
         repeat(2) { service.pushNewAlerts() }
@@ -379,7 +386,7 @@ class DashboardPushServiceTest {
             null
         }.`when`(webSocketHandler).sendToUser(anyKt(), anyKt())
         val service = DashboardPushService(
-            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProvider,
+            mock(DashboardService::class.java), analysisRepository, webSocketHandler, ObjectMapper(), scopeProvider, systemStatus(),
         )
 
         service.pushNewAlerts()

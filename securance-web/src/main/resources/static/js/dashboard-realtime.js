@@ -21,6 +21,7 @@
     currentSocket = socket;
     connectedAt = Date.now();
 
+    socket.addEventListener('open', function () { showLink(true); });
     socket.addEventListener('message', function (event) {
       var payload;
       try {
@@ -40,11 +41,23 @@
 
     // 재연결: 탭이 오래 열려있거나 서버 재기동 시 끊길 수 있어, 3초 후 재시도한다.
     socket.addEventListener('close', function () {
+      showLink(false);
       setTimeout(connect, 3000);
     });
     socket.addEventListener('error', function () {
       socket.close();
     });
+  }
+
+  // 연결 상태는 색과 글자로 함께 보인다.
+  function showLink(connected) {
+    var pill = document.getElementById('rt-live');
+    if (pill) {
+      pill.textContent = connected ? '● 실시간' : '○ 재연결 중';
+      pill.className = 'ms-auto badge rounded-pill ' + (connected ? 'text-bg-success' : 'text-bg-warning');
+    }
+    var bar = document.getElementById('rt-reconnect');
+    if (bar) bar.classList.toggle('d-none', connected);
   }
 
   // 읽지 못한 값(null)은 0이 아니라 "—"로 보여 준다. 같은 값이면 건드리지 않아 화면 낭독기가 되풀이해 읽지 않는다.
@@ -64,6 +77,7 @@
     var summary = payload.summary || {};
     var people = summary.people || {};
     setText('rt-online-count', summary.onlineGateCount);
+    setText('rt-total-count', summary.totalGateCount);
     setText('rt-offline-count', summary.offlineGateCount);
     setText('rt-unresolved-count', summary.unresolvedErrorCount);
     setText('rt-traffic-count', summary.todayTrafficCount);
@@ -71,22 +85,59 @@
     setText('rt-people-out', people.outCount);
     setText('rt-people-remaining', people.remaining);
 
-    renderRows('rt-fault-stats', payload.faultStats, 4, '', '통계를 읽지 못했습니다.', function (stat) {
-      return cell(stat.name) + cell(countText(stat.total), 'text-end') + cell(countText(stat.resolved), 'text-end') +
-        cell(countText(stat.unresolved), 'text-end' + (stat.unresolved > 0 ? ' fw-bold text-danger' : ''));
+    renderTiles('rt-fault-stats', payload.faultStats, function (stat) {
+      return tile(stat.name, stat.total) + '<div class="small ' +
+        (stat.unresolved > 0 ? 'fw-bold text-danger' : 'text-body-secondary') + '">미해결 ' +
+        escapeHtml(countText(stat.unresolved)) + '</div>';
     });
-    renderRows('rt-event-stats', payload.eventStats, 2, '', '통계를 읽지 못했습니다.', function (stat) {
-      return cell(stat.name) + cell(countText(stat.count), 'text-end');
+    renderTiles('rt-event-stats', payload.eventStats, function (stat) {
+      return tile(stat.name, stat.count);
     });
-    renderRows('rt-recent-errors', payload.recentErrors, 5, '최근 미해결 장애가 없습니다.', '목록을 읽지 못했습니다.', function (row) {
-      return placeCells(row) + cell(row.typeName, 'text-nowrap') + cell(row.description);
+    renderRows('rt-recent-errors', payload.recentErrors, 4, '최근 미해결 장애가 없습니다.', '목록을 읽지 못했습니다.', function (row) {
+      return '<td class="text-nowrap"><span class="badge text-bg-danger">■ ' + escapeHtml(row.typeName) + '</span></td>' +
+        cell(row.occurredAt, 'text-nowrap') + cell(placeOf(row)) + cell(row.description);
     });
-    renderRows('rt-activities', payload.activities, 5, '최근 장애·이벤트가 없습니다.', '목록을 읽지 못했습니다.', function (row) {
-      return placeCells(row) +
+    renderRows('rt-activities', payload.activities, 3, '최근 장애·이벤트가 없습니다.', '목록을 읽지 못했습니다.', function (row) {
+      return cell(row.occurredAt, 'text-nowrap') + cell(placeOf(row)) +
         '<td><span class="badge ' + (row.fault ? 'text-bg-danger">장애' : 'text-bg-info">이벤트') + '</span> ' +
-        escapeHtml(row.typeName) + '</td>' +
-        cell(!row.fault ? '-' : row.resolved ? '해결' : '미해결', 'text-nowrap');
+        escapeHtml(row.typeName) +
+        (row.fault ? ' <span class="small text-body-secondary">' + (row.resolved ? '해결' : '미해결') + '</span>' : '') + '</td>';
     });
+    applySystem(payload.system, payload.recentErrors);
+  }
+
+  function applySystem(system, errors) {
+    if (!system) return;
+    var host = system.host || {};
+    ['cpu', 'memory', 'disk'].forEach(function (name) {
+      var value = host[name];
+      setText('rt-host-' + name, value === null || value === undefined ? null : value + '%');
+    });
+    setText('rt-clients', system.clients + ' / ' + system.maxClients);
+
+    var problems = system.problems || [];
+    var badge = document.getElementById('rt-problem-badge');
+    if (badge) badge.classList.toggle('d-none', problems.length === 0);
+    setText('rt-problem-badge', '문제 ' + problems.length + '건');
+    setHtml('rt-problems', problems.length === 0
+      ? '<li class="text-body-secondary">✓ 진행 중인 문제가 없습니다</li>'
+      : problems.map(function (p) { return '<li>▲ ' + escapeHtml(p) + '</li>'; }).join(''));
+
+    var alerts = problems.map(function (p) { return '▲ ' + p; }).concat((errors || []).map(function (row) {
+      return '■ ' + row.occurredAt + ' ' + (row.deviceName || row.dtlIp) + ' ' + row.description;
+    }));
+    if (alerts.length === 0) alerts = ['✓ 새 알림이 없습니다'];
+    setHtml('rt-ticker', alerts.map(function (a) { return '<span>' + escapeHtml(a) + '</span>'; }).join(''));
+  }
+
+  function tile(name, value) {
+    return '<div class="small text-body-secondary">' + escapeHtml(name) + '</div>' +
+      '<div class="fs-4 fw-semibold">' + escapeHtml(countText(value)) + '</div>';
+  }
+
+  function renderTiles(id, stats, toTile) {
+    setHtml(id, !stats ? '<div class="text-danger">통계를 읽지 못했습니다.</div>'
+      : stats.map(function (stat) { return '<div>' + toTile(stat) + '</div>'; }).join(''));
   }
 
   // DB에서 온 값은 신뢰할 수 없는 입력이므로 표에 넣는 값은 모두 escapeHtml을 거친다.
@@ -94,15 +145,13 @@
     return '<td' + (className ? ' class="' + className + '"' : '') + '>' + escapeHtml(value) + '</td>';
   }
 
-  function placeCells(row) {
-    return cell(row.occurredAt, 'text-nowrap') + cell(row.deviceName || row.dtlIp) + cell(row.dtlLaneNo);
+  function placeOf(row) {
+    return (row.deviceName || row.dtlIp) + ' · 레인 ' + row.dtlLaneNo;
   }
 
   var renderedHtml = {};
 
   function renderRows(id, rows, columns, emptyText, failText, toCells) {
-    var body = document.getElementById(id);
-    if (!body) return;
     var html;
     if (!rows) {
       html = '<tr><td colspan="' + columns + '" class="text-center text-danger">' + failText + '</td></tr>';
@@ -111,10 +160,15 @@
     } else {
       html = rows.map(function (row) { return '<tr>' + toCells(row) + '</tr>'; }).join('');
     }
-    // 같은 내용이면 그대로 둔다 — 5초마다 새로 그리면 글자 선택이 풀린다.
-    if (renderedHtml[id] === html) return;
+    setHtml(id, html);
+  }
+
+  // 같은 내용이면 그대로 둔다 — 5초마다 새로 그리면 글자 선택이 풀리고 알림 띠가 처음부터 다시 흐른다.
+  function setHtml(id, html) {
+    var el = document.getElementById(id);
+    if (!el || renderedHtml[id] === html) return;
     renderedHtml[id] = html;
-    body.innerHTML = html;
+    el.innerHTML = html;
   }
 
   // ── 상태 배너와 수신 지연 ──────────────────────────────────────────
@@ -153,6 +207,10 @@
     setText('rt-banner-updated', '마지막 갱신 ' + new Date(receivedAt).toLocaleTimeString('en-GB') +
       ' (' + Math.floor(age / 1000) + '초 전)');
     document.body.classList.toggle('rt-stale', stale);
+  }
+
+  function tick() {
+    setText('rt-clock', new Date().toLocaleTimeString('en-GB'));
   }
 
   // #1 SR_F_GateControl(장애 알림 팝업) / #17 SR_F_Warning(화재 경고 팝업) — 리셋 실행은
@@ -298,7 +356,8 @@
 
   if (bannerEl) {
     renderBanner();
-    setInterval(function () { renderBanner(); closeIfSilent(); }, 1000);
+    setInterval(function () { renderBanner(); closeIfSilent(); tick(); }, 1000);
+    tick();
   }
 
   var alertModal = document.getElementById('rt-alert-modal');

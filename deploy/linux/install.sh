@@ -44,9 +44,9 @@ PORT=$(awk '/^server:/{s=1;next} /^[^ #]/{s=0} s&&$1=="port:"{print $2;exit}' "$
 PORT=${PORT:-28045}
 # 인증서 검증을 끄지 않고, 설정한 인증서로 뜬 서버인지 확인한다(인증서에 127.0.0.1이 있어야 한다).
 if [ -n "$CERT" ]; then
-  LOGIN_URL="https://127.0.0.1:$PORT/login"; CURL_TLS=(--cacert "$CERT")
+  CHECK_URL="https://127.0.0.1:$PORT/actuator/health"; CURL_TLS=(--cacert "$CERT")
 else
-  LOGIN_URL="http://127.0.0.1:$PORT/login"; CURL_TLS=()
+  CHECK_URL="http://127.0.0.1:$PORT/actuator/health"; CURL_TLS=()
 fi
 PREVIOUS=$(readlink "$ROOT/current" || true)
 
@@ -55,8 +55,8 @@ start_and_wait() {
   for _ in $(seq 1 60); do
     sleep 2
     systemctl is-active --quiet securehub || return 1
-    # 로그인 화면이 열리면 웹과 DB 연결이 준비된 것이다.
-    curl -fsS "${CURL_TLS[@]}" -o /dev/null --max-time 5 "$LOGIN_URL" 2>/dev/null && return 0
+    # 상태 점검(DB 포함)이 성공하면 준비된 것이다. 로그인 화면은 클라이언트 자리가 다 차면 403이라 쓰지 않는다.
+    curl -fsS "${CURL_TLS[@]}" -o /dev/null --max-time 5 "$CHECK_URL" 2>/dev/null && return 0
   done
   return 1
 }

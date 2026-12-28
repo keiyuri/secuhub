@@ -16,6 +16,7 @@
       <div class="card-body">
         <p class="login-box-msg">계정으로 로그인하세요</p>
         <div class="alert alert-danger py-2" th:if="${param.error}">아이디 또는 비밀번호가 올바르지 않습니다.</div>
+        <div class="alert alert-warning py-2" th:if="${param.limit}">등록 가능한 클라이언트 수를 넘어 로그인할 수 없습니다. 관리자에게 주소 정리 또는 라이선스 갱신을 요청하세요.</div>
         <div class="alert alert-success py-2" th:if="${param.logout}">로그아웃되었습니다.</div>
         <!--/* SecurityConfig의 sessionConcurrency(EvictedSessionRedirectStrategy)가 다른 위치의
              새 로그인으로 세션이 밀려났을 때 이 파라미터와 함께 로그인 화면으로 돌려보낸다. */-->

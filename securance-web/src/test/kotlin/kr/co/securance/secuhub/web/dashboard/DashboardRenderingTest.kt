@@ -84,13 +84,26 @@ class DashboardRenderingTest {
         // SecurePro 모니터링 화면과 같은 배치 순서다. 게이트 트리는 배치도 왼쪽에 둔다.
         val order = listOf(
             "rt-banner", "rt-devices", "rt-recent-errors", "gate-tree", "rt-map-widget", "rt-fault-stats", "rt-event-stats",
-            "rt-host-stats", "rt-activities", "rt-problems", "rt-ticker",
+            "rt-activities", "rt-host-stats", "rt-problems", "rt-ticker",
         ).map { html.indexOf("id=\"$it\"") }
         assertEquals(order.sorted(), order)
         assertContains(html, ">대시보드</h3>")
         assertContains(html, ">게이트 배치도</h3>")
         assertFalse(html.contains("게이트 지도"))
         assertFalse(order.contains(-1))
+        // 알림 띠는 바닥글 자리에 두어 스크롤과 상관없이 화면 맨 아래에 남는다.
+        assertContains(html, Regex("<footer[^>]*app-footer[^>]*rt-alert-bar[\\s\\S]*id=\"rt-ticker\"[\\s\\S]*</footer>"))
+        assertEquals(2, html.split("<footer").size, "바닥글은 알림 띠 하나뿐이다")
+        // 서버 문제가 많으면 행을 늘리지 않고 카드 안에서 스크롤하며, 키보드로도 내릴 수 있다.
+        assertContains(html, Regex("rt-problem-card[\\s\\S]*tabindex=\"0\" role=\"region\" aria-label=\"서버 문제\"[\\s\\S]*id=\"rt-problems\""))
+        assertContains(html, ".rt-problem-card > .card-body { max-height: 320px; overflow: auto; }")
+        // 배치도를 크게 볼 때는 카드 높이 제한을 풀어 이미지가 원본 크기보다 커진다.
+        assertContains(html, ".rt-map-card.maximized-card .rt-map img { width: 100%; max-height: none; }")
+        // 아래에 고정한 알림 띠가 키보드 초점이나 게이트 명령 결과 알림창과 겹치지 않는다.
+        assertContains(html, "html { scroll-padding-bottom: 4rem; }")
+        assertContains(html, "body #gate-tree-toast { bottom: 4rem; }")
+        // 장애 설명은 길 수 있다. 상태·발생 열만 한 줄로 두어야 내용 열이 좁아져 행이 높아지지 않는다.
+        assertContains(html, ".rt-row-main table td:nth-child(-n+2) { white-space: nowrap; }")
         // 카드 본문이 두 번 렌더링되면 실시간 갱신이 앞쪽 하나에만 반영된다.
         listOf("rt-activities", "rt-recent-errors", "rt-fault-stats", "rt-event-stats", "rt-people-remaining", "rt-map-widget", "gate-tree")
             .forEach { assertEquals(2, html.split("id=\"$it\"").size, it) }

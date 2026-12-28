@@ -84,6 +84,8 @@ class CameraViewRenderingTest {
                         containsString("data-reverse=\"true\""),
                         containsString("전체 (2대)"),
                         containsString("/js/camera-view.js"),
+                        // 바닥글 자리를 바꾸지 않는 화면에는 공통 바닥글이 그대로 남는다.
+                        containsString("app-footer fs-7"),
                         not(containsString("secret")),
                     ),
                 )

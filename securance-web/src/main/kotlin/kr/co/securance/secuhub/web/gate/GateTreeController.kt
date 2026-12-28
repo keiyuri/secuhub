@@ -1,18 +1,22 @@
 package kr.co.securance.secuhub.web.gate
 
 import kr.co.securance.secuhub.common.util.IpMaskingUtil
-import kr.co.securance.secuhub.web.common.GateKey
-import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.GateGroupRepository
 import kr.co.securance.secuhub.domain.repository.GateLocationRepository
 import kr.co.securance.secuhub.domain.repository.NetStateRepository
+import kr.co.securance.secuhub.web.common.GateKey
+import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RestController
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicReference
 
 /** 트리 리프(레인) — 우클릭 제어 메뉴가 필요로 하는 값까지 노출한다. [dtlIp]는 가린 값이고 제어 대상은 [gateKey]로 가리킨다. */
@@ -30,6 +34,8 @@ data class GateTreeGroupNode(
     val grpId: Long,
     val grpName: String,
     val details: List<GateTreeDetailNode>,
+    /** 최근 7일의 미해결 장애 건수. 읽지 못하면 null이다. */
+    val faults: Long? = 0,
 )
 
 data class GateTreeLocationNode(
@@ -52,8 +58,11 @@ class GateTreeService(
     private val groupRepository: GateGroupRepository,
     private val detailRepository: GateDetailRepository,
     private val netStateRepository: NetStateRepository,
+    private val analysisRepository: DataReceiveAnalysisRepository,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     private data class CachedSnapshot(val builtAt: Instant, val tree: List<GateTreeLocationNode>)
 
     // 짧은 TTL 공유 캐시(2026-08-20 Opus 전체 리뷰 지적) — /api/gate-tree는 gate-tree.js가 탭당
@@ -116,6 +125,17 @@ class GateTreeService(
             netStateRepository.findByIdGrpIdIn(activeGrpIds).associate { Triple(it.id.dtlIp, it.id.dtlLaneNo, it.id.grpId) to it.isOnline }
         }
 
+        // 배치도(LocationStatusService)와 같은 기준으로 센다. 실패해도 제어 대상은 고를 수 있어야 하므로 트리는 만든다.
+        val faultsByGroup: Map<Long, Long>? = if (activeGrpIds.isEmpty()) {
+            emptyMap()
+        } else {
+            runCatching {
+                val from = LocalDate.now(clock).minusDays(7).format(DateTimeFormatter.BASIC_ISO_DATE) + "0000"
+                analysisRepository.countOpenFaultsByGroup(activeGrpIds, from)
+                    .associate { (it[0] as Number).toLong() to (it[1] as Number).toLong() }
+            }.onFailure { log.warn("게이트 트리의 장애 건수를 읽지 못했습니다.", it) }.getOrNull()
+        }
+
         return locations.map { loc ->
             val groups = groupsByLoc[loc.locId].orEmpty()
                 .sortedBy { it.grpId }
@@ -138,6 +158,7 @@ class GateTreeService(
                         grpId = requireNotNull(grp.grpId),
                         grpName = grp.grpName,
                         details = details,
+                        faults = faultsByGroup?.let { it[grp.grpId] ?: 0 },
                     )
                 }
             GateTreeLocationNode(

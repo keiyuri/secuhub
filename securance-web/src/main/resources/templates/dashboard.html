@@ -38,6 +38,8 @@
     .rt-map img { width: 100%; height: auto; display: block; }
     .rt-map .rt-map-group { position: absolute; transform: translate(-50%, -50%); }
     .rt-map-group { white-space: nowrap; }
+    /* 겹치면 장애 표시가 위에 보이게 한다. */
+    .rt-map .rt-map-group.text-bg-danger { z-index: 1; }
     /* 창이 좁으면 수치를 줄이되 "2 / 5"가 두 줄이 되지 않게 한다. */
     .rt-kpi-value { font-size: clamp(1.4rem, 1.8vw, 2.1rem); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
     /* 타일의 한글이 낱말 중간에서 끊기지 않게 한다. */
@@ -111,12 +113,26 @@
       /* 짧은 장애는 한 줄에 담는다. 긴 장소·내용은 단어 단위로 접힌다. */
       .rt-row-main table { font-size: .875rem; }
       .rt-alert-bar { padding-block: .4rem; }
-      /* 배치도 이미지는 카드 높이에 맞춰 줄인다. 표시(%)가 어긋나지 않게 틀도 이미지 크기를 따른다. */
-      .rt-map-card > .card-body { container-type: size; }
+      /* 배치도 이미지는 선택 상자와 범례를 뺀 나머지 높이를 모두 쓴다. 표시(%)가 어긋나지 않게 틀도 이미지 크기를 따른다. */
+      .rt-map-card > .card-body, #rt-map-widget { display: flex; flex-direction: column; }
+      #rt-map-widget { flex: 1 1 0; min-height: 0; }
+      /* 여기서 넘침을 자르면 이미지 가장자리에 걸친 표시가 잘린다. 긴 목록만 따로 스크롤한다. */
+      .rt-map-location { flex: 1 1 0; min-height: 8rem; display: flex; flex-direction: column; }
+      .rt-map-location > * { flex-shrink: 0; }
+      .rt-map-location:not(:has(> .rt-map-fit)) { overflow: auto; }
+      .rt-map-fit ~ .rt-map-unplaced { max-height: 5.5rem; overflow: auto; }
+      /* 이름·안내·놓이지 않은 그룹이 쓰고 남은 높이를 재는 틀이다. */
+      .rt-map-location > .rt-map-fit { flex: 1 1 0; min-height: 6rem; container-type: size; }
       .rt-map { width: fit-content; max-width: 100%; margin-inline: auto; }
-      .rt-map img { width: auto; max-width: 100%; max-height: calc(100cqh - 8.5rem); }
+      .rt-map img { width: auto; max-width: 100%; max-height: 100cqh; }
+      /* 틀 테두리(위아래·좌우 1px)를 빼고 비율을 곱해야 몇 px 넘쳐 스크롤이 생기지 않는다. */
+      .rt-map-card .rt-map.rt-map-sized { width: min(100cqw, calc((100cqh - 2px) * var(--rt-map-ar) + 2px)); }
+      .rt-map-card .rt-map.rt-map-sized img { width: 100%; max-height: none; }
       /* 크게 보기에서는 위 제한을 풀어 작은 원본 이미지도 화면 폭까지 키우고, 넘치면 스크롤한다. */
-      .rt-map-card.maximized-card .rt-map { width: auto; }
+      .rt-map-card.maximized-card .rt-map-location { overflow: auto; }
+      .rt-map-card.maximized-card .rt-map-unplaced { max-height: none; }
+      .rt-map-card.maximized-card .rt-map-location > .rt-map-fit { flex: 0 0 auto; container-type: normal; }
+      .rt-map-card.maximized-card .rt-map.rt-map { width: auto; }
       .rt-map-card.maximized-card .rt-map img { width: 100%; max-height: none; }
     }
   </style>
@@ -272,15 +288,17 @@
                 <span th:text="${loc.notice}">안내</span>
                 <a th:href="@{/gates/locations/{id}/map(id=${loc.locId})}">위치 배치도 열기</a>
               </p>
-              <div th:if="${loc.imageName != null}" class="rt-map border">
-                <img th:src="@{/loc-images/{f}(f=${loc.imageName})}" th:alt="${loc.name + ' 배치도'}" loading="lazy">
-                <a th:each="grp : ${loc.placed}" class="rt-map-group badge text-bg-secondary text-decoration-none"
-                   th:href="@{/reports/events(locId=${loc.locId},grpId=${grp.grpId},resolveYn='N',faultOnly=true)}"
-                   th:style="|left:${grp.left}%;top:${grp.top}%;|"
-                   th:attr="data-grp-id=${grp.grpId},data-grp-name=${grp.name}"
-                   th:text="|◌ ${grp.name}|">그룹</a>
+              <div th:if="${loc.imageName != null}" class="rt-map-fit">
+                <div class="rt-map border">
+                  <img th:src="@{/loc-images/{f}(f=${loc.imageName})}" th:alt="${loc.name + ' 배치도'}" loading="lazy">
+                  <a th:each="grp : ${loc.placed}" class="rt-map-group badge text-bg-secondary text-decoration-none"
+                     th:href="@{/reports/events(locId=${loc.locId},grpId=${grp.grpId},resolveYn='N',faultOnly=true)}"
+                     th:style="|left:${grp.left}%;top:${grp.top}%;|"
+                     th:attr="data-grp-id=${grp.grpId},data-grp-name=${grp.name}"
+                     th:text="|◌ ${grp.name}|">그룹</a>
+                </div>
               </div>
-              <div th:unless="${#lists.isEmpty(loc.unplaced)}" class="mt-2">
+              <div th:unless="${#lists.isEmpty(loc.unplaced)}" class="mt-2 rt-map-unplaced">
                 <span class="small text-muted" th:text="|배치도에 놓이지 않은 그룹 ${#lists.size(loc.unplaced)}개|">미배치</span>
                 <div class="d-flex flex-wrap gap-1 mt-1">
                   <a th:each="grp : ${loc.unplaced}" class="rt-map-group badge text-bg-secondary text-decoration-none"
@@ -291,7 +309,8 @@
               </div>
             </section>
             <p th:unless="${#lists.isEmpty(mapLocations)}" class="small text-muted mt-2 mb-0">
-              ■ 장애(7일 미해결) · ✕ 미연결 · ● 정상 · ◌ 확인 불가
+              <span class="badge text-bg-danger">■ 장애(7일 미해결)</span> <span class="badge text-bg-dark">✕ 미연결</span>
+              <span class="badge text-bg-success">● 정상</span> <span class="badge text-bg-secondary">◌ 확인 불가</span>
             </p>
           </div>
         </div>

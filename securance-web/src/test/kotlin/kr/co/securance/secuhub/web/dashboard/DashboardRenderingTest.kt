@@ -147,6 +147,12 @@ class DashboardRenderingTest {
         assertContains(html, "등록된 배치도 이미지가 없습니다.")
         assertContains(html, "◌ 별관 그룹")
         assertContains(html, "id=\"rt-map-select\"")
+        // 이미지는 놓이지 않은 그룹 목록이 길어져도 남는 높이 안에서 줄어든다.
+        assertContains(html, Regex("<div class=\"rt-map-fit\">\\s*<div class=\"rt-map border\">"))
+        // 이미지 가장자리의 표시가 잘리지 않게 위치 영역은 넘침을 자르지 않고, 긴 미배치 목록만 스크롤한다.
+        assertContains(html, ".rt-map-location { flex: 1 1 0; min-height: 8rem; display: flex; flex-direction: column; }")
+        assertContains(html, ".rt-map-fit ~ .rt-map-unplaced { max-height: 5.5rem; overflow: auto; }")
+        assertContains(html, "class=\"mt-2 rt-map-unplaced\"")
         // 정상 상태 행도 미해결로 남으므로 장애만 보기를 켜야 마커의 건수와 이력이 맞는다.
         assertContains(html, "/reports/events?locId=1&amp;grpId=1&amp;resolveYn=N&amp;faultOnly=true")
         assertContains(html, "/reports/events?locId=2&amp;grpId=4&amp;resolveYn=N&amp;faultOnly=true")

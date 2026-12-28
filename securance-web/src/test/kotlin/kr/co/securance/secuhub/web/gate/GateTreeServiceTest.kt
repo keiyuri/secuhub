@@ -5,6 +5,7 @@ import kr.co.securance.secuhub.domain.entity.GateGroup
 import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.domain.entity.NetState
 import kr.co.securance.secuhub.domain.entity.NetStateId
+import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.GateGroupRepository
 import kr.co.securance.secuhub.domain.repository.GateLocationRepository
@@ -61,10 +62,37 @@ class GateTreeServiceTest {
             )
         },
     ) = Triple(
-        GateTreeService(locationRepository, groupRepository, detailRepository, netStateRepository, clock),
+        GateTreeService(locationRepository, groupRepository, detailRepository, netStateRepository, analysisRepository(), clock),
         detailRepository,
         netStateRepository,
     )
+
+    private fun analysisRepository(rows: () -> List<Array<Any>> = { emptyList() }) =
+        mock(DataReceiveAnalysisRepository::class.java) { rows() }
+
+    private fun faultsOf(repository: DataReceiveAnalysisRepository): Long? {
+        val (base, detailRepository, netStateRepository) = newService(Clock.systemUTC())
+        base.buildTree()
+        val locationRepository = mock(GateLocationRepository::class.java).also {
+            `when`(it.findByUseYnTrueOrderByLocName()).thenReturn(listOf(loc))
+        }
+        val groupRepository = mock(GateGroupRepository::class.java).also {
+            `when`(it.findAllByUseYnTrue()).thenReturn(listOf(grp))
+        }
+        val service = GateTreeService(locationRepository, groupRepository, detailRepository, netStateRepository, repository)
+        return service.buildTree()[0].groups[0].faults
+    }
+
+    @Test
+    fun `그룹의 미해결 장애 건수를 싣고 장애가 없으면 0이다`() {
+        assertEquals(3L, faultsOf(analysisRepository { listOf(arrayOf<Any>(10L, 3L)) }))
+        assertEquals(0L, faultsOf(analysisRepository()))
+    }
+
+    @Test
+    fun `장애 조회가 실패해도 트리는 만들고 건수는 알 수 없음으로 둔다`() {
+        assertEquals(null, faultsOf(analysisRepository { error("조회 실패") }))
+    }
 
     @Test
     fun `트리를 정상적으로 조립한다`() {
@@ -94,7 +122,7 @@ class GateTreeServiceTest {
             `when`(it.findByIdGrpIdIn(listOf(10L))).thenReturn(emptyList())
         }
 
-        val service = GateTreeService(locationRepository, groupRepository, detailRepository, netStateRepository)
+        val service = GateTreeService(locationRepository, groupRepository, detailRepository, netStateRepository, analysisRepository())
         val tree = service.buildTree()
 
         assertEquals(1, tree.size)

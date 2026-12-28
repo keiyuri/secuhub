@@ -92,6 +92,44 @@ describe('renderDetail/renderGroup/renderLocation', () => {
     expect(html).toContain('등록된 레인이 없습니다');
   });
 
+  const lane = (online) => ({ dtlId: 1, dtlIp: '*.*.0.1', dtlLaneNo: 1, dtlType: 1, online });
+
+  test.each([
+    ['장애가 있으면 미연결보다 먼저', 2, [true, false], '■', 'text-danger'],
+    ['장애 없이 미연결이 있으면', 0, [true, false], '✕', 'text-body'],
+    ['모두 연결되면', 0, [true, true], '●', 'text-success'],
+    ['장애를 읽지 못하면 정상으로 보이지 않게', null, [true, true], '◌', 'text-secondary'],
+    ['레인이 없으면', 0, [], '◌', 'text-secondary'],
+  ])('그룹 상태 기호: %s', (_, faults, online, symbol, color) => {
+    const { renderGroup } = loadGateTree();
+    const html = renderGroup({}, { grpId: 1, grpName: '1층', faults, details: online.map(lane) });
+    expect(html).toMatch(new RegExp(`class="gt-state ${color}"[^>]*>${symbol}<`));
+  });
+
+  test('상태 기호는 화면 낭독기가 뜻을 읽는다', () => {
+    const { renderGroup } = loadGateTree();
+    const html = renderGroup({}, { grpId: 1, grpName: '1층', faults: 2, details: [lane(true)] });
+    expect(html).toContain('role="img" aria-label="미해결 장애 있음"');
+  });
+
+  test('접힌 그룹과 위치에도 미해결 장애 건수를 보인다', () => {
+    const { renderLocation } = loadGateTree();
+    const html = renderLocation({ locId: 1, locName: '본관', groups: [
+      { grpId: 1, grpName: 'A', faults: 1200, details: [lane(true)] },
+      { grpId: 2, grpName: 'B', faults: 3, details: [lane(false)] },
+    ] });
+    expect(html).toContain('장애 1,200');
+    expect(html).toContain('장애 3<');
+    expect(html).toContain('장애 1,203');
+    expect(html).toContain('(1/2 온라인)');
+  });
+
+  test('장애가 없으면 장애 배지를 그리지 않는다', () => {
+    const { renderLocation } = loadGateTree();
+    const html = renderLocation({ locId: 1, locName: '본관', groups: [{ grpId: 1, grpName: 'A', faults: 0, details: [lane(true)] }] });
+    expect(html).not.toContain('gt-fault');
+  });
+
   test('빈 트리는 안내 문구만 렌더링한다', () => {
     const { render } = loadGateTree();
     const container = { innerHTML: '', querySelectorAll: () => [] };

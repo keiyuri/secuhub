@@ -45,6 +45,31 @@ describe('대시보드 위치 지도', () => {
   };
   const labels = () => [...document.querySelectorAll('.rt-map-group')].map((m) => m.textContent);
 
+  test('배치도 이미지의 가로세로 비를 틀에 알려 카드 크기에 맞춰 키울 수 있게 한다', async () => {
+    document.querySelector('[data-loc-id="1"]').insertAdjacentHTML('afterbegin', '<div class="rt-map"><img></div>');
+    const img = document.querySelector('.rt-map img');
+    Object.defineProperty(img, 'naturalWidth', { value: 800 });
+    Object.defineProperty(img, 'naturalHeight', { value: 400 });
+    await load();
+    img.dispatchEvent(new Event('load'));
+    const frame = document.querySelector('.rt-map');
+    expect(frame.style.getPropertyValue('--rt-map-ar')).toBe('2');
+    expect(frame.classList.contains('rt-map-sized')).toBe(true);
+  });
+
+  test('틀 밖으로 나가 잘릴 표시는 안쪽으로 밀어 넣는다', async () => {
+    const section = document.querySelector('[data-loc-id="1"]');
+    const marker = section.querySelector('[data-grp-id="11"]');
+    section.insertAdjacentHTML('afterbegin', '<div class="rt-map"></div>');
+    const frame = section.querySelector('.rt-map');
+    frame.appendChild(marker);
+    frame.getBoundingClientRect = () => ({ left: 100, right: 300, top: 0, bottom: 100 });
+    marker.getBoundingClientRect = () => ({ left: 60, right: 140, top: 91, bottom: 109 });
+    await load();
+    expect(marker.style.marginLeft).toBe('40px');
+    expect(marker.style.marginTop).toBe('-9px');
+  });
+
   test('장애, 미연결, 정상 순으로 판정하고 장치가 없는 그룹은 정상으로 보이지 않는다', async () => {
     await load();
     expect(labels()).toEqual(['■ 정문', '✕ 후문', '● 옥상', '◌ 빈 그룹']);

@@ -101,10 +101,29 @@
       '</li>';
   }
 
+  // 접힌 채로도 어디에 문제가 있는지 보이게 한다. 기호는 배치도와 같고, 색을 구분하지 못해도 읽을 수 있다.
+  function groupState(grp) {
+    var offline = grp.details.filter(function (d) { return !d.online; }).length;
+    if (grp.faults > 0) return ['■', 'text-danger', '미해결 장애 있음'];
+    if (offline > 0) return ['✕', 'text-body', '미연결 있음'];
+    if (grp.faults === null) return ['◌', 'text-secondary', '장애 상태 확인 불가'];
+    if (grp.details.length === 0) return ['◌', 'text-secondary', '등록된 레인 없음'];
+    return ['●', 'text-success', '정상'];
+  }
+
+  function faultBadge(count) {
+    return count > 0 ? ' <span class="badge text-bg-danger gt-fault">장애 ' + count.toLocaleString('en-US') + '</span>' : '';
+  }
+
+  function onlineText(details) {
+    var online = details.filter(function (d) { return d.online; }).length;
+    return ' <span class="text-muted small gt-count">(' + online + '/' + details.length + ' 온라인)</span>';
+  }
+
   function renderGroup(loc, grp) {
     var key = 'grp-' + grp.grpId;
     var open = isExpanded(key, false);
-    var onlineCount = grp.details.filter(function (d) { return d.online; }).length;
+    var state = groupState(grp);
     var detailsHtml = grp.details.length
       ? '<ul class="gt-dtl-list">' + grp.details.map(function (d) { return renderDetail(loc, grp, d); }).join('') + '</ul>'
       : '<div class="text-muted small ms-4">등록된 레인이 없습니다.</div>';
@@ -117,8 +136,9 @@
       '" data-loc-id="' + loc.locId +
       '" data-grp-id="' + grp.grpId + '" data-loc-name="' + escapeHtml(loc.locName) +
       '" data-grp-name="' + escapeHtml(grp.grpName) + '"' + (open ? ' open' : '') + '>' +
-      '<summary><i class="bi bi-diagram-3"></i> ' + escapeHtml(grp.grpName) +
-      ' <span class="text-muted small gt-count">(' + onlineCount + '/' + grp.details.length + ' 온라인)</span>' +
+      '<summary><span class="gt-state ' + state[1] + '" role="img" aria-label="' + state[2] + '" title="' + state[2] + '">' + state[0] + '</span> ' +
+      '<i class="bi bi-diagram-3"></i> ' + escapeHtml(grp.grpName) +
+      onlineText(grp.details) + faultBadge(grp.faults) +
       '</summary>' + detailsHtml + '</details>';
   }
 
@@ -133,7 +153,9 @@
     return '<details class="gt-loc" data-key="' + key + '" data-node-key="loc-' + loc.locId +
       '" data-loc-id="' + loc.locId +
       '" data-loc-name="' + escapeHtml(loc.locName) + '"' + (open ? ' open' : '') + '>' +
-      '<summary><i class="bi bi-geo-alt"></i> ' + escapeHtml(loc.locName) + '</summary>' +
+      '<summary><i class="bi bi-geo-alt"></i> ' + escapeHtml(loc.locName) +
+      onlineText(loc.groups.reduce(function (all, g) { return all.concat(g.details); }, [])) +
+      faultBadge(loc.groups.reduce(function (sum, g) { return sum + (g.faults || 0); }, 0)) + '</summary>' +
       groupsHtml + '</details>';
   }
 
@@ -772,7 +794,8 @@
       // IP·레인은 이름 아랫줄에 통째로 둔다.
       '.gate-tree .gt-dtl-addr{display:block;white-space:nowrap}' +
       '.gate-tree .gt-count{display:inline-block;white-space:nowrap}' +
-      '.gate-tree.gt-stale .gt-status{opacity:.25}' +
+      '.gate-tree.gt-stale .gt-status,.gate-tree.gt-stale .gt-state,.gate-tree.gt-stale .gt-fault{opacity:.25}' +
+      '.gate-tree .gt-fault{font-weight:600}' +
       // [모바일 터치 선택 지원] 롱프레스(500ms)로 우리 JS가 제어 메뉴를 여는데, 그 사이 iOS/Android
       // 기본 동작(텍스트 선택 말풍선, iOS 콜아웃 메뉴)이 먼저 끼어들면 두 UI가 동시에 뜨는 충돌이
       // 생긴다. 노드 한 줄 영역에서는 텍스트 선택/콜아웃을 꺼서 우리 메뉴만 뜨도록 한다.

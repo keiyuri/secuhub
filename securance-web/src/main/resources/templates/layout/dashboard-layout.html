@@ -99,7 +99,8 @@
       </div>
     </main>
 
-    <div th:replace="~{fragments/footer :: footer}"></div>
+    <!--/* 화면이 바닥글 자리를 다른 것(대시보드의 알림 띠)으로 바꿀 수 있게 감싼다. */-->
+    <th:block layout:fragment="footer"><div th:replace="~{fragments/footer :: footer}"></div></th:block>
   </div>
 
   <!--/* 게이트 관리 팝업(SR_F_SetupLocation/SR_F_SetupGateGroup 대응) 공용 모달 — 모든 화면에

@@ -70,6 +70,16 @@ describe('renderDetail/renderGroup/renderLocation', () => {
     expect(html).toContain('(*.*.0.1 / 레인 1)');
   });
 
+  test('IP·레인은 좁은 트리 칸에서 접히지 않도록 별도 줄 요소로 그린다', () => {
+    const { renderDetail } = loadGateTree();
+    const html = renderDetail(
+      { locId: 1 },
+      { grpId: 2 },
+      { dtlId: 3, dtlIp: '*.*.0.1', dtlName: '정문 1', dtlLaneNo: 1, online: true, dtlType: 1 }
+    );
+    expect(html).toContain('<span class="text-muted small gt-dtl-addr">(*.*.0.1 / 레인 1)</span>');
+  });
+
   test('오프라인 레인은 빨간 상태 아이콘을 쓴다', () => {
     const { renderDetail } = loadGateTree();
     const html = renderDetail({}, {}, { dtlId: 2, dtlIp: '192.168.0.2', dtlLaneNo: 1, dtlType: 1, online: false });

@@ -166,6 +166,8 @@ CREATE TABLE tb_gate_log (
 
 -- GateLocationServiceUploadMapTest(@DataJpaTest) 전용 최소 스키마 — securance-domain/src/test/resources/
 -- schema.sql의 tb_gate_loc 정의와 동일(위 안내와 같은 이유로 모듈 간 공유 불가).
+CREATE ALIAS IF NOT EXISTS MD5 FOR "kr.co.securance.secuhub.web.gate.TestSqlFunctions.md5";
+
 CREATE TABLE tb_gate_loc (
     loc_id      BIGINT AUTO_INCREMENT PRIMARY KEY,
     loc_nm      VARCHAR(200) NOT NULL,
@@ -175,12 +177,14 @@ CREATE TABLE tb_gate_loc (
     loc_map     VARCHAR(200) NULL,
     loc_map_w   INT NULL,
     loc_map_h   INT NULL,
+    loc_file    BLOB NULL, -- 레거시 클라이언트가 배치도 원본을 넣는 컬럼(운영 계열 DB는 MEDIUMBLOB)
     reg_date    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     mod_date    TIMESTAMP NULL
 );
 
 -- EventSearchFilterTest의 "장애만 보기"가 사용 중인 장치를 확인할 때 쓴다(securance-domain 시험 스키마와 같은 정의).
 CREATE TABLE tb_gate_grp (
+    grp_file    BLOB NULL, -- 레거시 클라이언트가 그룹 배치도 원본을 넣는 컬럼
     grp_id      BIGINT AUTO_INCREMENT PRIMARY KEY,
     loc_id      BIGINT NOT NULL,
     grp_nm      VARCHAR(200) NOT NULL,

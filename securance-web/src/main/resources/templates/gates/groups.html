@@ -69,6 +69,9 @@
                 <td th:text="${grp.linkType == 1} ? '1:1' : '1:N'">1:1</td>
                 <td th:text="${grp.useYn} ? '사용' : '미사용'">사용</td>
                 <td class="text-end text-nowrap">
+                  <a class="btn btn-sm btn-outline-info" target="_blank" rel="noopener"
+                     th:if="${#sets.contains(groupImageIds, grp.grpId)}"
+                     th:href="@{/gates/groups/{id}/map-image(id=${grp.grpId})}">배치도</a>
                   <a class="btn btn-sm btn-outline-secondary" th:href="@{/gates/details(grpId=${grp.grpId})}">레인</a>
                   <a class="btn btn-sm btn-outline-secondary"
                      th:href="@{/gates/groups/{id}/edit(id=${grp.grpId},showInactive=${showInactive})}">수정</a>

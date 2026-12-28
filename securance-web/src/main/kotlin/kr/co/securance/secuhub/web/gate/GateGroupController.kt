@@ -13,9 +13,12 @@ import kr.co.securance.secuhub.domain.repository.GateGroupRepository
 import kr.co.securance.secuhub.domain.repository.GateLocationRepository
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Controller
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.ui.Model
 import org.springframework.validation.BindingResult
 import org.springframework.validation.annotation.Validated
@@ -25,6 +28,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.servlet.mvc.support.RedirectAttributes
 
 /** `tb_code`(코드그룹 `GATE_TYPE`)을 게이트 타입 선택 콤보용으로 조회한다(계획서 4.3절). */
@@ -53,6 +57,7 @@ class GateGroupService(
     private val groupRepository: GateGroupRepository,
     private val locationRepository: GateLocationRepository,
     private val scopeProvider: AccessScopeProvider,
+    private val imageStore: LocationImageStore,
 ) {
     private fun visible(groups: List<GateGroup>): List<GateGroup> {
         val scope = scopeProvider.current()
@@ -145,6 +150,9 @@ class GateGroupService(
     fun delete(grpId: Long) {
         requireGroup(grpId)
         groupRepository.deleteById(grpId)
+        TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+            override fun afterCommit() = imageStore.evictGroup(grpId)
+        })
     }
 
     /**
@@ -187,7 +195,16 @@ class GateGroupController(
     private val groupService: GateGroupService,
     private val locationService: GateLocationService,
     private val menuProvider: MenuProvider,
+    private val imageStore: LocationImageStore,
 ) {
+    /** 그룹 배치도를 로컬 파일로 내려받아 보여 준다. 볼 수 없는 그룹은 그림이 없는 것과 같이 답한다. */
+    @GetMapping("/{grpId}/map-image")
+    fun mapImage(@PathVariable grpId: Long): String {
+        val name = groupService.findByIdOrNull(grpId)?.let { imageStore.resolveGroup(grpId) }
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
+        return "redirect:/loc-images/$name"
+    }
+
     @GetMapping
     fun list(
         @RequestParam(required = false) locId: Long?,
@@ -307,5 +324,6 @@ class GateGroupController(
         model.addAttribute("selectedLocId", locId)
         model.addAttribute("showInactive", showInactive)
         model.addAttribute("groups", groupService.findAllForManagement(locId, showInactive))
+        model.addAttribute("groupImageIds", imageStore.groupIdsWithImage())
     }
 }

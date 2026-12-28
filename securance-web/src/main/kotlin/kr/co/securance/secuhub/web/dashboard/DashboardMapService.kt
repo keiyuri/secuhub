@@ -32,12 +32,12 @@ class DashboardMapService(
     }
 
     private fun toView(location: GateLocation, groups: List<GateGroup>): MapLocation {
-        val image = location.locMap?.takeIf { it.isNotBlank() }
+        val image = locationService.mapImageName(location)
         val width = location.locMapWidth ?: 0
         val height = location.locMapHeight ?: 0
         val notice = when {
-            image == null -> "등록된 배치도 이미지가 없습니다."
-            !locationService.mapImageFileExists(image) -> "배치도 이미지 파일을 찾을 수 없습니다."
+            image == null && location.locMap.isNullOrBlank() -> "등록된 배치도 이미지가 없습니다."
+            image == null -> "배치도 이미지 파일을 찾을 수 없습니다."
             width <= 0 || height <= 0 -> "배치도의 크기 정보가 없어 그룹 위치를 표시할 수 없습니다."
             else -> null
         }

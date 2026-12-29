@@ -101,9 +101,10 @@
       return cell(row.occurredAt, 'text-nowrap') + cell(placeOf(row)) +
         '<td><span class="badge ' + (row.fault ? 'text-bg-danger">장애' : 'text-bg-info">이벤트') + '</span> ' +
         escapeHtml(row.typeName) +
-        (row.fault ? ' <span class="small text-body-secondary">' + (row.resolved ? '해결' : '미해결') + '</span>' : '') + '</td>';
+        (row.fault ? ' <span class="small text-body-secondary">' + (row.resolved ? '해결' : '미해결') + '</span>' : '') +
+        (row.alarm ? ' <span class="small fw-bold">' + (row.resolved ? '해제' : '미해제') + '</span>' : '') + '</td>';
     });
-    applySystem(payload.system, payload.recentErrors);
+    applySystem(payload.system, payload.recentErrors, summary.alarmLaneCount);
     fitLists();
   }
 
@@ -124,7 +125,7 @@
     });
   }
 
-  function applySystem(system, errors) {
+  function applySystem(system, errors, alarmLanes) {
     if (!system) return;
     var host = system.host || {};
     ['cpu', 'memory', 'disk'].forEach(function (name) {
@@ -141,7 +142,8 @@
       ? '<li class="text-body-secondary">✓ 진행 중인 문제가 없습니다</li>'
       : problems.map(function (p) { return '<li>▲ ' + escapeHtml(p) + '</li>'; }).join(''));
 
-    var alerts = problems.map(function (p) { return '▲ ' + p; }).concat((errors || []).map(function (row) {
+    var alarms = alarmLanes > 0 ? ['▲ 화재·비상 ' + countText(alarmLanes) + '개 레인'] : [];
+    var alerts = alarms.concat(problems.map(function (p) { return '▲ ' + p; })).concat((errors || []).map(function (row) {
       return '■ ' + row.occurredAt + ' ' + (row.deviceName || row.dtlIp) + ' ' + row.description;
     }));
     if (alerts.length === 0) alerts = ['✓ 새 알림이 없습니다'];
@@ -270,7 +272,7 @@
     var isFire = payload.alertType === 'FIRE';
     var modalEl = document.getElementById('rt-alert-modal');
     if (!modalEl) return;
-    modalEl.querySelector('.modal-title').textContent = isFire ? '화재 경고' : '게이트 장애 알림';
+    modalEl.querySelector('.modal-title').textContent = isFire ? '화재·비상 경고' : '게이트 장애 알림';
     modalEl.querySelector('.modal-header').className = 'modal-header ' + (isFire ? 'bg-danger text-white' : 'bg-warning');
     // 팝업에서 리셋을 보내므로 어느 장치의 몇 번 레인인지 알 수 있어야 한다.
     var target = (payload.deviceName || payload.dtlIp || '-') + ' · 레인 ' + payload.dtlLaneNo;
@@ -284,7 +286,7 @@
       resetBtn.classList.toggle('d-none', !isFire && !payload.motorFault);
       // 리셋은 장비가 실제로 움직인다 — 한 번의 오클릭으로 나가지 않게 확인한다.
       resetBtn.onclick = function () {
-        var message = isFire ? '시스템 리셋을 보냅니다.' : '모터 리셋을 보냅니다. 게이트가 움직일 수 있습니다.';
+        var message = isFire ? '시스템 리셋을 보냅니다. 리셋으로는 화재·비상이 해제되지 않습니다.' : '모터 리셋을 보냅니다. 게이트가 움직일 수 있습니다.';
         if (!window.confirm(target + '\n' + message + ' 계속하시겠습니까?')) return;
         sendResetCommand(payload, target);
       };

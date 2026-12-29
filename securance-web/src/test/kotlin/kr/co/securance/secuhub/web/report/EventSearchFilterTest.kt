@@ -171,7 +171,7 @@ class EventSearchFilterTest {
         val filter = EventSearchFilter(faultOnly = true, resolveYn = "N", fromDate = day, toDate = day)
         val result = repository.findAll(filter.toSpecification(), PageRequest.of(0, 10, filter.sort))
 
-        assertEquals(listOf(fire.analId, sensor.analId, power.analId), result.content.map { it.analId })
+        assertEquals(listOf(sensor.analId, power.analId), result.content.map { it.analId })
         assertEquals(
             repository.findOpenFaults("202608140000", false, emptyList(), PageRequest.of(0, 10)).map { it.analId },
             result.content.map { it.analId },
@@ -188,7 +188,7 @@ class EventSearchFilterTest {
             GateDetail(location = location, group = current, dtlIp = "192.168.0.10", dtlLaneNo = 1, dtlType = 1),
         )
         entityManager.persistAndFlush(
-            sample(analTp = "EVT", locId = location.locId, grpId = old.grpId).apply { descGateStatus07 = "FIRE ALARM" },
+            sample(analTp = "STA", locId = location.locId, grpId = old.grpId).apply { analDataObjectCode = "4E" },
         )
         entityManager.clear()
 

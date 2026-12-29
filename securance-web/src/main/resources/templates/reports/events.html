@@ -85,7 +85,7 @@
     </div>
     <div class="table-responsive">
       <table class="table table-sm table-striped mb-0">
-        <thead><tr><th>발생일시</th><th>유형</th><th>IP</th><th>레인</th><th>화재경보</th><th>메인모터</th><th>서브모터</th><th>장애 내용</th><th>해결</th></tr></thead>
+        <thead><tr><th>발생일시</th><th>유형</th><th>IP</th><th>레인</th><th>화재·비상</th><th>메인모터</th><th>서브모터</th><th>장애 내용</th><th>해결</th></tr></thead>
         <tbody>
           <tr th:if="${result.empty}">
             <td colspan="9" class="text-center text-muted">조회된 이벤트가 없습니다.</td>
@@ -96,7 +96,7 @@
             <td th:text="${@displayFormat.analType(row.analTp)}">유형</td>
             <td th:text="${@ipDisplay.mask(row.dtlIp)}">IP</td>
             <td th:text="${row.dtlLaneNo}">0</td>
-            <td th:text="${row.descFireAlarm}">-</td>
+            <td th:text="${alarmTexts[row.analId]}">-</td>
             <td th:text="${row.descMainMotorError}">-</td>
             <td th:text="${row.descSlaveMotorError}">-</td>
             <td th:text="${faultTexts[row.analId]}">-</td>

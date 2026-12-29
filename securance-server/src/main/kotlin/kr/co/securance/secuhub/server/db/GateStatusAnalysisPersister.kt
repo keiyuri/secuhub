@@ -246,6 +246,8 @@ internal class GateStatusAnalysisPersister(
                         state.dtlIp, analysis.laneNumber, GateStatusAnalyzer.ErrorCheck.ERROR, "N", analDate.substring(0, 8),
                     )
                     .firstOrNull { it.isContinuable() && AnalysisContentSnapshot.of(it).faultContent() == content }
+                    // 꺼졌던 행을 다시 열 때만 확인한다. 공용 DB에서 이미 확인한 비상은 새 행으로 다시 경보한다.
+                    ?.takeUnless { it.resolveDate != null && faultResolutionService.isConfirmedInSharedDb(it) }
                 if (open != null) {
                     open.rcvDate = analDate
                     open.resolveDate = null

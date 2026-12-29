@@ -93,7 +93,7 @@ class DashboardPushService(
                     // 버그 수정(2026-08-11, B2): descFireAlarm 등은 DB 컬럼 기본값이 빈 문자열인
                     // non-null String이라 `!= null`은 항상 참이었다 — 실제 내용 유무는 isNotBlank()로
                     // 판정해야 한다. 이 오류로 모터 장애까지 전부 "화재 경고"로 표시되고 있었다.
-                    "alertType" to if (textOf(error.descFireAlarm).isNotEmpty()) "FIRE" else "FAULT",
+                    "alertType" to if (FaultType.isAlarm(error)) "FIRE" else "FAULT",
                     "deviceName" to textOf(error.descGateName),
                     "dtlIp" to IpMaskingUtil.display(error.dtlIp),
                     "gateKey" to GateKey.of(error.dtlIp),

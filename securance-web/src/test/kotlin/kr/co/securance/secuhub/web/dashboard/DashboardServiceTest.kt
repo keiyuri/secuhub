@@ -42,7 +42,7 @@ private data class Faults(
 private data class Events(
     override val dtlIp: String, override val dtlLaneNo: Int, override val c01: Long = 0, override val c02: Long = 0,
     override val c03: Long = 0, override val c04: Long = 0, override val c06: Long = 0, override val c07: Long = 0,
-    override val c08: Long = 0, override val c12: Long = 0,
+    override val c08: Long = 0,
 ) : LaneEventCount
 
 private data class Passage(
@@ -113,31 +113,31 @@ class DashboardServiceTest {
     @Test
     fun `장애 통계는 없는 유형도 0으로 보이고 미해결 건수는 통계와 같다`() {
         `when`(analysis.countFaultsByLane("202612170000"))
-            .thenReturn(listOf(Faults(IP, 1, "fire", 3, 1), Faults(IP, 2, "fire", 1, 0), Faults(IP, 1, "power", 2, 2)))
+            .thenReturn(listOf(Faults(IP, 1, "motor", 3, 1), Faults(IP, 2, "motor", 1, 0), Faults(IP, 1, "power", 2, 2)))
 
         val view = service.loadDashboard()
 
-        assertEquals(listOf("fire", "emergency", "motor", "comm", "sensor", "power"), view.faultStats?.map { it.code })
-        assertEquals(FaultStat("fire", "화재 경보", 4, 1), view.faultStats?.first())
+        assertEquals(listOf("motor", "comm", "sensor", "power"), view.faultStats?.map { it.code })
+        assertEquals(FaultStat("motor", "모터 오류", 4, 1), view.faultStats?.first())
         assertEquals(3, view.summary.unresolvedErrorCount)
     }
 
     @Test
     fun `이벤트 통계는 유형별로 더한다`() {
         `when`(analysis.countEventsByLane("202612170000"))
-            .thenReturn(listOf(Events(IP, 1, c01 = 2, c12 = 1), Events(IP, 2, c01 = 3)))
+            .thenReturn(listOf(Events(IP, 1, c01 = 2, c07 = 1), Events(IP, 2, c01 = 3)))
 
         val stats = service.loadDashboard().eventStats.orEmpty().associate { it.name to it.count }
 
-        assertEquals(8, stats.size)
-        assertEquals(listOf<Long?>(5, 1, 0), listOf(stats["역방향 진입"], stats["비상"], stats["뒤따름"]))
+        assertEquals(7, stats.size)
+        assertEquals(listOf<Long?>(5, 1, 0), listOf(stats["역방향 진입"], stats["화재·비상"], stats["뒤따름"]))
     }
 
     @Test
     fun `권한 범위가 제한되면 숫자와 목록 모두 그 레인만 본다`() {
         `when`(details.findDashboardLanes()).thenReturn(listOf(Lane(IP, 1, "A", "Y"), Lane(IP, 2, "B", "N")))
         `when`(passages.sumCountsByLane(anyKt(), anyKt())).thenReturn(listOf(Passage(IP, 1, 1, 1, 0), Passage(IP, 2, 9, 9, 9)))
-        `when`(analysis.countFaultsByLane(anyKt())).thenReturn(listOf(Faults(IP, 1, "fire", 1, 0), Faults(IP, 2, "fire", 7, 0)))
+        `when`(analysis.countFaultsByLane(anyKt())).thenReturn(listOf(Faults(IP, 1, "motor", 1, 0), Faults(IP, 2, "motor", 7, 0)))
         `when`(analysis.countEventsByLane(anyKt())).thenReturn(listOf(Events(IP, 1, c02 = 1), Events(IP, 2, c02 = 7)))
 
         val view = service.loadDashboard(setOf(IP to 1))
@@ -171,7 +171,7 @@ class DashboardServiceTest {
 
         val (fire, power, event) = service.loadDashboard().activities.orEmpty()
 
-        assertEquals(ActivityRow("*.*.0.1", 1, "정문 1", "2026-12-24 11:05", true, "화재 경보", "FIRE ALARM", true), fire)
+        assertEquals(ActivityRow("*.*.0.1", 1, "정문 1", "2026-12-24 11:05", false, "화재·비상", "화재·비상", true, true), fire)
         assertEquals("전원·기타" to false, power.typeName to power.resolved)
         assertEquals(Triple(false, "역방향 진입, 뒤따름", ""), Triple(event.fault, event.typeName, event.deviceName))
     }
@@ -187,18 +187,41 @@ class DashboardServiceTest {
     }
 
     @Test
-    fun `장애 유형은 전원 화재 모터 통신 센서 순으로 판정한다`() {
-        val fire = row { descGateStatus07 = "FIRE ALARM"; descGateStatus10 = "MAIN MOTOR ERROR" }
+    fun `장애 유형은 전원 모터 통신 센서 순으로 판정한다`() {
+        val motor = row { descGateStatus07 = "FIRE ALARM"; descGateStatus10 = "MAIN MOTOR ERROR" }
 
-        assertEquals(FaultType.FIRE, FaultType.of(fire))
-        assertEquals(FaultType.POWER, FaultType.of(fire.apply { analDataObjectCode = "4E" }))
+        assertEquals(FaultType.MOTOR, FaultType.of(motor))
+        assertEquals(FaultType.POWER, FaultType.of(motor.apply { analDataObjectCode = "4E" }))
         assertEquals(FaultType.MOTOR, FaultType.of(row { descGateStatus11 = "slave motor error"; descGateStatus09 = "X" }))
         assertEquals(FaultType.COMM, FaultType.of(row { descGateStatus09 = "SUB BOARD COMMUNICATION ERROR" }))
         assertEquals(FaultType.SENSOR, FaultType.of(row { descOperation01 = "S01" }))
-        val emergency = row { descGateStatus12 = "EMERGENCY" }
-        assertEquals(true to FaultType.EMERGENCY, FaultType.isFault(emergency) to FaultType.of(emergency))
-        assertEquals("EMERGENCY", FaultType.describe(emergency))
         assertEquals("S01, S09", FaultType.describe(row { descOperation01 = "S01"; descSafety01 = "S09" }))
+    }
+
+    @Test
+    fun `화재와 비상은 장애가 아니라 경보이며 이벤트 하나로 합친다`() {
+        val fire = row { descGateStatus07 = "FIRE ALARM" }
+        val emergency = row { descGateStatus12 = "EMERGENCY" }
+        val both = row { descGateStatus07 = "FIRE ALARM"; descGateStatus12 = "EMERGENCY" }
+
+        listOf(fire, emergency, both).forEach {
+            assertEquals(false to true, FaultType.isFault(it) to FaultType.isAlarm(it))
+            assertEquals(listOf(EventType.FIRE), EventType.of(it))
+        }
+    }
+
+    @Test
+    fun `화재 비상 경보는 장애 건수 없이 배너를 위험으로 올린다`() {
+        `when`(details.findDashboardLanes()).thenReturn(listOf(Lane(IP, 1, "A", "Y"), Lane(IP, 2, "B", "Y")))
+        `when`(analysis.findAlarmLanes(anyKt())).thenReturn(listOf(arrayOf<Any>(IP, 1), arrayOf<Any>(IP, 2)))
+
+        val view = service.loadDashboard(setOf(IP to 1))
+
+        assertEquals(1L to 0L, view.summary.alarmLaneCount to view.summary.unresolvedErrorCount)
+        assertEquals(BannerLevel.CRIT, view.banner.level)
+        assertEquals("화재·비상 1개 레인", view.banner.detail)
+        // 화재·비상은 장애가 아니므로 제목에 "장애"를 쓰지 않는다.
+        assertEquals("■ 화재·비상", view.banner.label)
     }
 
     @Test
@@ -235,17 +258,6 @@ class DashboardServiceTest {
         assertEquals(BannerLevel.UNKNOWN, level(online, null))
         assertEquals(BannerLevel.UNKNOWN, level(null, emptyList()))
         assertEquals(BannerLevel.UNKNOWN, level(emptyList(), emptyList()))
-    }
-
-    @Test
-    fun `배너 문구에 화재 건수를 따로 적는다`() {
-        `when`(details.findDashboardLanes()).thenReturn(listOf(Lane(IP, 1, "A", "N")))
-        `when`(analysis.countFaultsByLane(anyKt())).thenReturn(listOf(Faults(IP, 1, "fire", 2, 0), Faults(IP, 1, "motor", 1, 0)))
-
-        val banner = service.loadDashboard().banner
-
-        assertEquals("■ 장애", banner.label)
-        assertEquals("미해결 장애 3건(화재 2건) · 미연결 1대", banner.detail)
     }
 
     @Test

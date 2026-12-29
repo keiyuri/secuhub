@@ -56,7 +56,8 @@
         </ul>
         <div class="card-body py-2 text-muted small">
           지도 위 원형 마커를 드래그해 그룹 위치를 지정하세요. 놓는 즉시 저장됩니다.<br>
-          마커 색: <span class="badge text-bg-danger">장애</span>
+          마커 색: <span class="badge text-bg-warning">화재·비상</span>
+          <span class="badge text-bg-danger">장애</span>
           <span class="badge text-bg-secondary">미연결</span>
           <span class="badge text-bg-success">정상</span> (5초마다 갱신)
         </div>
@@ -193,7 +194,7 @@
       dragging = null;
     }
 
-    // 마커 색으로 그룹 상태를 보여준다. 우선순위: 장애 > 미연결 > 정상.
+    // 마커 색으로 그룹 상태를 보여준다. 우선순위: 화재·비상 > 장애 > 미연결 > 정상.
     const locId = /*[[${location.locId}]]*/ 0;
     function refreshStatus() {
       if (document.hidden) return;
@@ -206,8 +207,8 @@
           list.forEach(function (s) {
             const marker = container.querySelector('.group-marker[data-grp-id="' + s.grpId + '"]');
             if (!marker) return;
-            marker.style.background = s.faults > 0 ? '#dc3545' : s.offline > 0 ? '#6c757d' : '#198754';
-            marker.title = marker.dataset.grpName + ' — 게이트 ' + s.total.toLocaleString('en-US') + ', 미연결 ' + s.offline.toLocaleString('en-US') + ', 미해결 장애 ' + s.faults.toLocaleString('en-US');
+            marker.style.background = s.alarms > 0 ? '#fd7e14' : s.faults > 0 ? '#dc3545' : s.offline > 0 ? '#6c757d' : '#198754';
+            marker.title = marker.dataset.grpName + (s.alarms > 0 ? ' — 화재·비상 ' + s.alarms.toLocaleString('en-US') + '개 레인' : '') + ' — 게이트 ' + s.total.toLocaleString('en-US') + ', 미연결 ' + s.offline.toLocaleString('en-US') + ', 미해결 장애 ' + s.faults.toLocaleString('en-US');
           });
         })
         .catch(function () {

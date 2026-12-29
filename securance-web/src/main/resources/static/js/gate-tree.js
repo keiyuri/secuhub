@@ -104,15 +104,20 @@
   // 접힌 채로도 어디에 문제가 있는지 보이게 한다. 기호는 배치도와 같고, 색을 구분하지 못해도 읽을 수 있다.
   function groupState(grp) {
     var offline = grp.details.filter(function (d) { return !d.online; }).length;
+    if (grp.alarms > 0) return ['▲', 'text-warning-emphasis', '화재·비상 경보 중'];
     if (grp.faults > 0) return ['■', 'text-danger', '미해결 장애 있음'];
     if (offline > 0) return ['✕', 'text-body', '미연결 있음'];
-    if (grp.faults === null) return ['◌', 'text-secondary', '장애 상태 확인 불가'];
+    if (grp.faults === null || grp.alarms === null) return ['◌', 'text-secondary', '장애 상태 확인 불가'];
     if (grp.details.length === 0) return ['◌', 'text-secondary', '등록된 레인 없음'];
     return ['●', 'text-success', '정상'];
   }
 
   function faultBadge(count) {
     return count > 0 ? ' <span class="badge text-bg-danger gt-fault">장애 ' + count.toLocaleString('en-US') + '</span>' : '';
+  }
+
+  function alarmBadge(count) {
+    return count > 0 ? ' <span class="badge text-bg-warning gt-fault">화재·비상 ' + count.toLocaleString('en-US') + '</span>' : '';
   }
 
   function onlineText(details) {
@@ -138,7 +143,7 @@
       '" data-grp-name="' + escapeHtml(grp.grpName) + '"' + (open ? ' open' : '') + '>' +
       '<summary><span class="gt-state ' + state[1] + '" role="img" aria-label="' + state[2] + '" title="' + state[2] + '">' + state[0] + '</span> ' +
       '<i class="bi bi-diagram-3"></i> ' + escapeHtml(grp.grpName) +
-      onlineText(grp.details) + faultBadge(grp.faults) +
+      onlineText(grp.details) + alarmBadge(grp.alarms) + faultBadge(grp.faults) +
       '</summary>' + detailsHtml + '</details>';
   }
 
@@ -155,6 +160,7 @@
       '" data-loc-name="' + escapeHtml(loc.locName) + '"' + (open ? ' open' : '') + '>' +
       '<summary><i class="bi bi-geo-alt"></i> ' + escapeHtml(loc.locName) +
       onlineText(loc.groups.reduce(function (all, g) { return all.concat(g.details); }, [])) +
+      alarmBadge(loc.groups.reduce(function (sum, g) { return sum + (g.alarms || 0); }, 0)) +
       faultBadge(loc.groups.reduce(function (sum, g) { return sum + (g.faults || 0); }, 0)) + '</summary>' +
       groupsHtml + '</details>';
   }
@@ -432,7 +438,7 @@
         }
         if (r.body && r.body.fireConfirmRequired && !confirmFire) {
           if (!window.confirm(r.body.message + '\n그래도 명령을 보내시겠습니까?')) {
-            return { ok: false, status: r.status, body: { message: '화재 확인이 취소되어 전송하지 않았습니다.' } };
+            return { ok: false, status: r.status, body: { message: '화재·비상 확인이 취소되어 전송하지 않았습니다.' } };
           }
           return sendWithReauth(path, gateKey, dtlLaneNo, command, reauthPassword, true, confirmMode);
         }
@@ -707,6 +713,16 @@
         'gate-free': '게이트를 FREE 모드로 전환합니다. 이후 별도로 복구하기 전까지 통제 없이 자유롭게 통과할 수 있습니다.',
         'gate-reverse-open': '게이트를 역방향으로 개방합니다. 정방향 통행 흐름에 영향을 줄 수 있습니다.',
       };
+
+      if (action === 'clear-alarm') {
+        if (selected.type !== 'dtl') return;
+        if (!window.confirm(targetLabelOf(selected) + '\n\n현장의 화재·비상 상황이 끝난 것을 확인했습니까? 해제하면 경보 기록이 해결 처리됩니다.')) return;
+        reportCommandResult(
+          sendWithReauth('/api/gate-control/alarm-clear', selected.gateKey, selected.dtlLaneNo, ''),
+          targetLabelOf(selected),
+        );
+        return;
+      }
 
       if (RESET_COMMANDS[action]) {
         // 리셋은 여전히 DTL 전용이라 selected는 항상 단일 게이트다(메뉴 필터가 이미 보장).

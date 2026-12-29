@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.server.control
 
+import kr.co.securance.secuhub.domain.entity.DataReceiveAnalysis
 import kr.co.securance.secuhub.domain.repository.DataReceiveAnalysisRepository
 import kr.co.securance.secuhub.protocol.SpeedGateControlCommand
 import org.slf4j.LoggerFactory
@@ -57,7 +58,7 @@ enum class GateFaultCategory {
  *    **전송이 확정된 경우에만** 호출해야 한다 — 전송되지 않은 명령으로 장애를 해제하면 실제로는
  *    고장 난 게이트가 화면에서 정상으로 보인다.
  * 2. **장비 자동 복구**: 상태 패킷에서 장애 비트가 사라지면 [resolveByRecovery].
- *    화재·비상이 있는 행은 제외한다 — 신호가 꺼져도 운영자가 리셋해야 풀린다([markFireEmergencyOff]).
+ *    화재·비상이 있는 행은 제외한다 — 신호가 꺼져도 운영자가 해제해야 풀린다([clearFireEmergency]).
  *    레거시 DB 트리거 `utrg_data_rcv_anlz`의 `ELSE` 분기(센서/화재/모터 복구 UPDATE)에 대응한다.
  *
  * ### 레거시 대비 변경점
@@ -69,6 +70,21 @@ class GateFaultResolutionService(
     private val analysisRepository: DataReceiveAnalysisRepository,
 ) {
     private val logger = LoggerFactory.getLogger(GateFaultResolutionService::class.java)
+
+    @Volatile
+    private var hasFireCloseColumn: Boolean? = null
+
+    /**
+     * GateControl과 DB를 함께 쓸 때, GateControl 클라이언트의 경고 창에서 확인한 화재·비상 행인지.
+     * 확인한 행을 이어 쓰면 다시 경보되지 않는다. 단독 DB에는 열이 없어 항상 false다.
+     */
+    fun isConfirmedInSharedDb(row: DataReceiveAnalysis): Boolean {
+        val analId = row.analId ?: return false
+        return sharesFireCloseColumn() && analysisRepository.findFireCloseYn(analId, row.analDate) == "Y"
+    }
+
+    private fun sharesFireCloseColumn(): Boolean =
+        hasFireCloseColumn ?: (analysisRepository.countFireCloseColumn() > 0).also { hasFireCloseColumn = it }
 
     /**
      * 리셋 명령에 따른 장애 해제. 리셋 계열이 아닌 명령이면 아무 것도 하지 않고 0을 반환한다.
@@ -89,38 +105,44 @@ class GateFaultResolutionService(
         }
         val now = LocalDateTime.now()
         val sinceYesterday = Duration.between(now.toLocalDate().minusDays(1).atStartOfDay(), now)
-        val resolved = resolve(dtlIp, dtlLaneNo, category, resolvedBy, sinceYesterday)
-        if (category != GateFaultCategory.ALL) return resolved
-
-        // 화재·비상은 자동으로 해제되지 않으므로 며칠 지난 것도 여기서 풀 수 있어야 한다.
-        val fromDate = now.minus(RECOVERY_LOOKBACK).format(ANAL_DATE_FORMAT)
-        val confirmedBy = resolvedBy.ifBlank { "OPERATOR" }
-        val ended = analysisRepository.resolveEndedFireEmergency(dtlIp, dtlLaneNo, fromDate, confirmedBy, now)
-        // 신호가 아직 켜져 있으면 확인한 사람만 남기고, 신호가 꺼질 때 마감한다.
-        val confirmed = analysisRepository.confirmFireEmergency(dtlIp, dtlLaneNo, fromDate, confirmedBy)
-        if (ended > 0 || confirmed > 0) {
-            logger.info(
-                "게이트[{}] 레인 {} 화재·비상: 해제 {}건, 신호가 남아 확인만 {}건, 처리자={}",
-                dtlIp, dtlLaneNo, ended, confirmed, confirmedBy,
-            )
-        }
-        return resolved + ended
+        // 화재·비상은 리셋으로 풀지 않는다([clearFireEmergency]).
+        return resolve(dtlIp, dtlLaneNo, category, resolvedBy, sinceYesterday)
     }
 
     /**
-     * 화재·비상 신호가 꺼졌음을 표시한다. 자동으로 해제하지는 않고 `resolve_date`에 종료 시각만 남긴다.
-     * 운영자가 리셋으로 이미 확인한 행만 이때 마감한다.
+     * 권한 있는 운영자의 화재·비상 해제. 신호가 꺼진 행만 해결하며, 기간 제한은 없다.
+     * GateControl과 DB를 함께 쓰면 경고 창에서 확인하지 않은 행은 남긴다.
      *
-     * @param normal 장비가 오류 없음을 보냈는지. 다른 장애와 겹친 비상 행은 이때 종료로 본다.
-     * @return 마감한 행 수.
+     * @return 해제한 행 수.
+     */
+    @Transactional
+    fun clearFireEmergency(dtlIp: String, dtlLaneNo: Int, clearedBy: String): Int {
+        val now = LocalDateTime.now()
+        // 공용 DB의 루틴이 종료 시각을 적는 기간(7일)을 지난 행은 확인·종료 없이도 푼다.
+        val staleBefore = now.toLocalDate().minusDays(STALE_ALARM_DAYS).atStartOfDay().format(ANAL_DATE_FORMAT)
+        // 빈 NOT IN을 피하려고 없는 ID를 넣는다.
+        val keepIds = (if (sharesFireCloseColumn()) analysisRepository.findUnconfirmedAlarmIds(dtlIp, dtlLaneNo, staleBefore) else emptyList())
+            .ifEmpty { listOf(-1L) }
+        val cleared = analysisRepository.clearEndedFireEmergency(dtlIp, dtlLaneNo, ALL_DATES, clearedBy, now, keepIds, staleBefore)
+        logger.info("게이트[{}] 레인 {} 화재·비상 해제: {}건, 처리자={}", dtlIp, dtlLaneNo, cleared, clearedBy)
+        return cleared
+    }
+
+    /** 해제 뒤에도 남은(켜져 있거나 확인하지 않은) 화재·비상 행 수. */
+    @Transactional(readOnly = true)
+    fun countOpenFireEmergency(dtlIp: String, dtlLaneNo: Int): Long =
+        analysisRepository.countOpenFireEmergency(dtlIp, dtlLaneNo)
+
+    /**
+     * 화재·비상 신호가 꺼졌음을 표시한다. 해제하지는 않고 `resolve_date`에 종료 시각만 남긴다.
+     *
+     * @return 종료 시각을 적은 행 수.
      */
     @Transactional
     fun markFireEmergencyOff(dtlIp: String, dtlLaneNo: Int, fireOff: Boolean, emergencyOff: Boolean, normal: Boolean): Int {
         val now = LocalDateTime.now()
         val fromDate = now.minus(RECOVERY_LOOKBACK).format(ANAL_DATE_FORMAT)
-        val closed = analysisRepository.closeConfirmedFireEmergency(dtlIp, dtlLaneNo, fromDate, fireOff, emergencyOff, now)
-        analysisRepository.markFireEmergencyEnded(dtlIp, dtlLaneNo, fromDate, fireOff, emergencyOff, normal, now)
-        return closed
+        return analysisRepository.markFireEmergencyEnded(dtlIp, dtlLaneNo, fromDate, fireOff, emergencyOff, normal, now)
     }
 
     /**
@@ -141,7 +163,6 @@ class GateFaultResolutionService(
         lookback: Duration,
     ): Int {
         val now = LocalDateTime.now()
-        val automatic = resolvedBy == RECOVERY_USER
         val fromDate = now.minus(lookback).format(ANAL_DATE_FORMAT)
         val toDate = now.format(ANAL_DATE_FORMAT)
 
@@ -150,13 +171,13 @@ class GateFaultResolutionService(
                 analysisRepository.resolveAllErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
 
             GateFaultCategory.SENSOR ->
-                analysisRepository.resolveSensorErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now, automatic)
+                analysisRepository.resolveSensorErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
 
             GateFaultCategory.MOTOR ->
-                analysisRepository.resolveMotorErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now, automatic)
+                analysisRepository.resolveMotorErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
 
             GateFaultCategory.POWER ->
-                analysisRepository.resolvePowerErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now, automatic)
+                analysisRepository.resolvePowerErrors(dtlIp, dtlLaneNo, fromDate, toDate, resolvedBy, now)
         }
 
         if (resolved > 0) {
@@ -172,7 +193,11 @@ class GateFaultResolutionService(
         /** `anal_date` 컬럼 포맷(`yyyyMMddHHmm`) — 문자열 비교로 범위를 거르므로 자릿수가 고정이어야 한다. */
         private val ANAL_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
 
+        /** 화재·비상 해제는 며칠 지난 것도 대상이다. */
+        private const val ALL_DATES = "000000000000"
+
         private val RECOVERY_LOOKBACK: Duration = Duration.ofDays(8)
+        private const val STALE_ALARM_DAYS = 7L
 
         /** 장비 자동 복구로 해제된 행의 `resolve_user` 값(레거시 트리거와 동일). */
         const val RECOVERY_USER = "SYSTEM"

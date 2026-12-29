@@ -16,6 +16,7 @@ import kr.co.securance.secuhub.web.common.DisplayFormat
 import kr.co.securance.secuhub.web.common.ExcelExportService
 import kr.co.securance.secuhub.web.dashboard.DashboardService
 import kr.co.securance.secuhub.web.dashboard.FaultType
+import kr.co.securance.secuhub.web.dashboard.alarmText
 import kr.co.securance.secuhub.web.gate.GateGroupService
 import kr.co.securance.secuhub.web.gate.GateLocationService
 import kr.co.securance.secuhub.web.common.gateIpMatches
@@ -98,8 +99,6 @@ data class EventSearchFilter(
             cb.or(
                 cb.equal(root.get<String>("analDataObjectCode"), "4E"),
                 cb.isTrue(root.get("hasErrorEvent")),
-                cb.notEqual(cb.trim(root.get<String>("descGateStatus07")), ""),
-                cb.notEqual(cb.trim(root.get<String>("descGateStatus12")), ""),
             ),
             cb.exists(active),
         )
@@ -157,6 +156,7 @@ class EventReportController(
         populateCommon(model, filter, locId)
         val result = eventReportService.search(filter, page, PAGE_SIZE)
         model.addAttribute("result", result)
+        model.addAttribute("alarmTexts", result.content.associate { it.analId to alarmText(it) })
         model.addAttribute("faultTexts", result.content.associate { it.analId to faultText(it) })
         model.addAttribute("resolveTexts", result.content.associate { it.analId to resolveText(it) })
         return "reports/events"
@@ -190,13 +190,13 @@ class EventReportController(
         excelExportService.export(
             response = response,
             fileName = "이벤트이력",
-            headers = listOf("발생일시", "유형", "IP", "레인", "화재경보", "메인모터", "서브모터", "해결여부", "해결자", "해결일시", "장애내용"),
+            headers = listOf("발생일시", "유형", "IP", "레인", "화재·비상", "메인모터", "서브모터", "해결여부", "해결자", "해결일시", "장애내용"),
             rows = rows.map {
                 listOf(
                     // "유형" 컬럼도 같은 이유로 anal_tp를 내보낸다(analType은 항상 'B').
                     DisplayFormat.dateTime(it.analDate), DisplayFormat.analType(it.analTp), IpMaskingUtil.display(it.dtlIp), it.dtlLaneNo,
-                    it.descFireAlarm, it.descMainMotorError, it.descSlaveMotorError,
-                    // 미해결 화재·비상 행의 처리자·시각은 "확인한 운영자"와 "신호가 꺼진 시각"이라 해결로 보이면 안 된다.
+                    alarmText(it), it.descMainMotorError, it.descSlaveMotorError,
+                    // 미해결 화재·비상 행의 처리자·시각은 비어 있거나 "신호가 꺼진 시각"이라 해결로 보이면 안 된다.
                     // 해결할 것이 없는 행의 "-"는 수식 방지 규칙에 걸려 "'-"가 되므로 빈 칸으로 둔다.
                     resolveText(it).takeUnless { text -> text == "-" }, it.resolveUser.takeIf { _ -> it.resolveYn == "Y" },
                     DisplayFormat.dateTime(it.resolveDate?.takeIf { _ -> it.resolveYn == "Y" }), faultText(it),
@@ -205,10 +205,10 @@ class EventReportController(
         )
     }
 
-    /** 화재·모터 열에 나오지 않는 센서·통신·전원 장애도 무엇인지 알 수 있게 한다. 장애가 아니면 비운다. */
+    /** 화재·비상·모터 열에 나오지 않는 센서·통신·전원 장애도 무엇인지 알 수 있게 한다. 장애가 아니면 비운다. */
     private fun faultText(row: DataReceiveAnalysis): String = if (FaultType.isFault(row)) FaultType.describe(row) else ""
 
-    private fun resolveText(row: DataReceiveAnalysis): String = DisplayFormat.resolved(row.resolveYn, FaultType.isFault(row))
+    private fun resolveText(row: DataReceiveAnalysis): String = DisplayFormat.resolved(row.resolveYn, FaultType.isFault(row) || FaultType.isAlarm(row))
 
     private fun toFilter(
         locId: Long?, grpId: Long?, dtlIp: String?, analType: String?, resolveYn: String?, faultOnly: Boolean,

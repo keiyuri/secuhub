@@ -76,6 +76,18 @@ describe('대시보드 위치 지도', () => {
     expect(document.querySelector('[data-grp-id="11"]').title).toContain('미해결 장애 1,234건');
   });
 
+  test('화재·비상 경보는 장애보다 먼저 표시하고 장애만 보기 링크를 쓰지 않는다', async () => {
+    const marker = document.querySelector('[data-grp-id="11"]');
+    marker.setAttribute('href', '/reports/events?grpId=11&faultOnly=true');
+    response = () => Promise.resolve({ ok: true, json: () => Promise.resolve([
+      { grpId: 11, total: 2, offline: 1, faults: 3, alarms: 1 },
+    ]) });
+    await load();
+    expect(marker.textContent).toBe('▲ 정문');
+    expect(marker.classList.contains('text-bg-warning')).toBe(true);
+    expect(marker.getAttribute('href')).toBe('/reports/events?grpId=11&faultOnly=false');
+  });
+
   test('응답이 오지 않으면 끊고 확인 불가로 되돌린다', async () => {
     await load();
     fetch.mockImplementation((url, options) => new Promise((resolve, reject) => {

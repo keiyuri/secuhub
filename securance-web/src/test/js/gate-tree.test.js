@@ -608,6 +608,14 @@ describe('setupContextMenu', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  test('화재·비상 해제는 확인한 뒤 해제 API로 보낸다', () => {
+    const post = vi.fn(() => new Promise(() => {}));
+    triggerAction('clear-alarm', { confirm: () => false, post });
+    expect(post).not.toHaveBeenCalled();
+    triggerAction('clear-alarm', { confirm: () => true, post });
+    expect(post.mock.calls[0].slice(0, 3)).toEqual(['/api/gate-control/alarm-clear', 'k5', '1']);
+  });
+
   test('모터 리셋을 확인하면 RESET_MOTOR를 전송한다', () => {
     const post = vi.fn(() => new Promise(() => {}));
     triggerAction('reset-motor', { confirm: () => true, post });

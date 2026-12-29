@@ -270,6 +270,34 @@ class GateControlApiControllerTest {
 
     @Test
     @WithMockUser
+    fun `화재 비상 해제는 해제 건수를 담고 풀 것이 없으면 409로 알린다`() {
+        `when`(faultResolutionService.clearFireEmergency("192.168.0.10", 1, "user")).thenReturn(2, 0)
+        `when`(faultResolutionService.countOpenFireEmergency("192.168.0.10", 1)).thenReturn(3L)
+
+        mockMvc.post("/api/gate-control/alarm-clear") {
+            param("gateKey", GateKey.of("192.168.0.10"))
+            param("dtlLaneNo", "1")
+            with(csrf())
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.resolvedFaults") { value(2) }
+            // 옛 행만 풀리고 켜진 경보가 남으면 끝난 것으로 읽히지 않게 남은 건수를 알린다.
+            jsonPath("$.message") { value("화재·비상 2건을 해제했습니다. 켜져 있거나 확인하지 않은 3건은 남아 있습니다.") }
+        }
+        mockMvc.post("/api/gate-control/alarm-clear") {
+            param("gateKey", GateKey.of("192.168.0.10"))
+            param("dtlLaneNo", "1")
+            with(csrf())
+        }.andExpect {
+            status { isConflict() }
+            jsonPath("$.result") { value("REJECTED") }
+        }
+
+        Mockito.verifyNoInteractions(gateControlService)
+    }
+
+    @Test
+    @WithMockUser
     fun `리셋 명령이 SENT되면 장애 해제를 시도하고 해제 건수를 응답에 담는다`() {
         `when`(gateControlService.send(anyRequest())).thenReturn(GateControlResult.SENT)
         `when`(

@@ -51,6 +51,11 @@
     .rt-tiles { display: flex; flex-wrap: wrap; gap: .5rem; text-align: center; }
     .rt-tiles > div { flex: 1 1 3.5rem; }
     #rt-host-stats > div { flex-basis: 0; }
+    /* 장애·이벤트 유형 이름은 한 줄로 둔다. 자리가 모자라면 타일째 다음 줄로 넘어간다. */
+    #rt-fault-stats > div > :first-child, #rt-event-stats > div > :first-child { white-space: nowrap; }
+    /* 이벤트 7종은 1200px 창에서도 한 줄에 들어오게 간격을 줄이고 타일 폭을 글자 길이에 맞춘다. */
+    #rt-event-stats { column-gap: .25rem; }
+    #rt-event-stats > div { flex-basis: auto; }
     /* 서버 PC 게이지: 반원 눈금 안쪽 아래에 숫자를 겹친다. */
     .rt-gauge { position: relative; max-width: 7rem; margin-inline: auto; }
     .rt-gauge svg { display: block; width: 100%; }
@@ -330,7 +335,7 @@
 
   <!--/* 장애 | 이벤트 타일. 폭 비율은 타일 수를 따른다. */-->
   <div class="row rt-values">
-    <div class="col-xl-7 d-flex">
+    <div class="col-xl-5 col-xxl-4 d-flex">
       <div class="card w-100"><div class="card-body">
         <h3 class="fs-6 fw-semibold">장애 (최근 7일)</h3>
         <div id="rt-fault-stats" class="rt-tiles">
@@ -343,7 +348,7 @@
         </div>
       </div></div>
     </div>
-    <div class="col-xl-5 d-flex">
+    <div class="col-xl-7 col-xxl-8 d-flex">
       <div class="card w-100"><div class="card-body">
         <h3 class="fs-6 fw-semibold">이벤트 (최근 7일)</h3>
         <div id="rt-event-stats" class="rt-tiles">

@@ -117,6 +117,11 @@ class DashboardRenderingTest {
         assertContains(html, "body #gate-tree-toast { bottom: 4rem; }")
         // 장애 설명은 길 수 있다. 상태·발생 열만 한 줄로 두어야 내용 열이 좁아져 행이 높아지지 않는다.
         assertContains(html, ".rt-row-main table td:nth-child(-n+2) { white-space: nowrap; }")
+        // 장애(4종)·이벤트(7종) 타일의 이름은 한 줄이다. 폭은 타일 수(4:7)를 따른다.
+        assertContains(html, "#rt-fault-stats > div > :first-child, #rt-event-stats > div > :first-child { white-space: nowrap; }")
+        assertContains(html, Regex("col-xl-5 col-xxl-4 d-flex[\\s\\S]*id=\"rt-fault-stats\"[\\s\\S]*col-xl-7 col-xxl-8 d-flex[\\s\\S]*id=\"rt-event-stats\""))
+        // 최근 이벤트(8)와 서버 PC(4)는 1200px 창에서도 12칸을 채운다.
+        assertContains(html, Regex("rt-row-feed\">\\s*<div class=\"col-xl-8 d-flex\">"))
         // 카드 본문이 두 번 렌더링되면 실시간 갱신이 앞쪽 하나에만 반영된다.
         listOf("rt-activities", "rt-recent-errors", "rt-fault-stats", "rt-event-stats", "rt-people-remaining", "rt-map-widget", "gate-tree")
             .forEach { assertEquals(2, html.split("id=\"$it\"").size, it) }

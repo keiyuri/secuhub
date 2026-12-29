@@ -122,7 +122,7 @@ object PacketDiffer {
      * 보고됐는지)에도 재사용하므로 public이다.
      */
     fun laneOffsetsOf(packet: ByteArray): Map<Int, Int> {
-        val count = laneCountOf(packet)
+        val count = statusBlockCountOf(packet)
         // 꼬리 4바이트는 본문이 아니다. 포함하면 레인 수를 잘못 선언한 패킷에서 로그와 꼬리를 레인으로 읽는다.
         val bodyEnd = packet.size - SpeedGateProtocolConstants.TAIL_LENGTH
         return (0 until count).mapNotNull { idx ->
@@ -150,6 +150,29 @@ object PacketDiffer {
         val logs = ((packet[dataCount].toInt() and 0xFF) shl 8) or (packet[dataCount + 1].toInt() and 0xFF)
         val logsOnly = body == logs * SpeedGateProtocolConstants.LOG_ENTRY_LENGTH
         return if (body < SpeedGateProtocolConstants.STATUS_DATA_LENGTH || logsOnly) 0 else 1
+    }
+
+    /**
+     * 패킷에 실제로 실린 레인 상태 블록 수.
+     *
+     * 선언([laneCountOf])이 실제보다 크면 로그 시작 위치가 뒤로 밀려 로그를 읽지 못한 채 ACK가 나가고, 장비는 ACK 받은
+     * 로그를 다시 보내지 않으므로 출입 기록이 사라진다. 그래서 선언한 레인·로그가 본문에 다 들어가지 않으면 로그 건수로
+     * 역산하고(본문 - 36×로그가 74의 배수), 그것도 맞지 않으면 들어갈 수 있는 블록 수까지만 인정한다.
+     */
+    fun statusBlockCountOf(packet: ByteArray): Int {
+        val declared = laneCountOf(packet)
+        if (declared == 0) return 0
+
+        val unit = SpeedGateProtocolConstants.STATUS_DATA_LENGTH
+        val body = (packet.size - STATUS_BLOCK_START - SpeedGateProtocolConstants.TAIL_LENGTH).coerceAtLeast(0)
+        val dataCount = SpeedGateProtocolConstants.HeaderOffset.DATA_COUNT
+        val logs = ((packet[dataCount].toInt() and 0xFF) shl 8) or (packet[dataCount + 1].toInt() and 0xFF)
+        val statusBytes = body - logs * SpeedGateProtocolConstants.LOG_ENTRY_LENGTH
+        return when {
+            declared * unit <= statusBytes -> declared
+            statusBytes >= 0 && statusBytes % unit == 0 -> statusBytes / unit
+            else -> minOf(declared, body / unit)
+        }
     }
 
     /**

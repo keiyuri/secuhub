@@ -163,6 +163,29 @@ class PacketDifferTest {
     }
 
     @Test
+    fun `레인 수를 크게 선언해도 실제로 실린 상태 블록 수를 구한다`() {
+        // (선언, 블록, 로그). 로그 3건(108B)은 상태 블록 하나보다 길어 길이만으로는 블록 2개로 보인다.
+        for ((declared, blocks, logs) in listOf(Triple(2, 1, 1), Triple(2, 1, 3), Triple(4, 2, 5), Triple(2, 0, 3), Triple(2, 1, 0))) {
+            val packet = zeroLanePacket(blocks, logs)
+            packet[SpeedGateProtocolConstants.HEADER_LENGTH + SpeedGateProtocolConstants.DATA_INFO_LENGTH - 1] = declared.toByte()
+            assertEquals(blocks, PacketDiffer.statusBlockCountOf(packet), "선언 $declared, 블록 $blocks, 로그 $logs")
+        }
+        assertEquals(1, PacketDiffer.statusBlockCountOf(zeroLanePacket(blocks = 1, logs = 2)), "선언 0")
+        assertEquals(0, PacketDiffer.statusBlockCountOf(ByteArray(10)))
+    }
+
+    @Test
+    fun `레인 수를 크게 선언한 패킷의 로그를 레인으로 읽지 않는다`() {
+        val packet = zeroLanePacket(blocks = 1, logs = 3)
+        val bodyStart = SpeedGateProtocolConstants.HEADER_LENGTH + SpeedGateProtocolConstants.DATA_INFO_LENGTH
+        packet[bodyStart - 1] = 2
+        packet[bodyStart + SpeedGateProtocolConstants.STATUS_DATA_LENGTH] = 5 // 첫 로그의 첫 바이트
+
+        assertEquals(listOf(1), PacketDiffer.laneNumbersOf(packet))
+        assertEquals(1, GateStatusAnalyzer.analyze(packet).size)
+    }
+
+    @Test
     fun `상태 블록 없이 로그만 실은 패킷은 레인 0으로 남긴다`() {
         for (logs in 0..5) {
             assertEquals(0, PacketDiffer.laneCountOf(zeroLanePacket(blocks = 0, logs = logs)), "로그 ${logs}건")

@@ -9,6 +9,7 @@ import org.springframework.security.web.authentication.session.SessionAuthentica
 import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository
 import org.springframework.web.filter.OncePerRequestFilter
+import java.io.IOException
 import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -28,10 +29,33 @@ class ClientRegistry(private val file: Path, private val licenseService: License
         const val DEFAULT_FILE = "./data/clients.ctlg"
     }
 
-    // `#` 없이 메모를 덧붙인 줄은 첫 단어만 주소로 본다. 통째로 읽으면 그 PC가 자리를 하나 더 쓴다.
-    // 관리자가 편집기로 고친 파일(BOM, 다른 인코딩의 주석) 때문에 모든 접속이 실패하지 않게 바이트로 읽어 푼다.
+    /** 마지막으로 읽는 데 성공한 목록. 한 번도 읽지 못했으면 null이다. */
+    private var lastRead: List<String>? = null
+    private var readFailing = false
+
+    /**
+     * 편집기가 파일을 잡고 있는 순간처럼 잠시 읽지 못하면 마지막으로 읽은 목록을 쓴다. 이 목록은 모든 요청과 대시보드
+     * 요약이 읽으므로, 예외를 그대로 던지면 그동안 화면 전체가 멈춘다. 한 번도 읽지 못했으면 예외를 던진다 — 빈 목록으로
+     * 보면 한도를 넘은 주소까지 허용한다.
+     */
     @Synchronized
     fun registered(): List<String> =
+        try {
+            read().also {
+                lastRead = it
+                readFailing = false
+            }
+        } catch (e: IOException) {
+            val previous = lastRead ?: throw e
+            // 요청마다 불리므로 실패가 이어지는 동안 한 번만 남긴다.
+            if (!readFailing) log.warn("접속 클라이언트 목록을 읽지 못해 마지막 목록({}건)을 씁니다: {}", previous.size, e.toString())
+            readFailing = true
+            previous
+        }
+
+    // `#` 없이 메모를 덧붙인 줄은 첫 단어만 주소로 본다. 통째로 읽으면 그 PC가 자리를 하나 더 쓴다.
+    // 관리자가 편집기로 고친 파일(BOM, 다른 인코딩의 주석) 때문에 모든 접속이 실패하지 않게 바이트로 읽어 푼다.
+    private fun read(): List<String> =
         if (!Files.exists(file)) emptyList()
         else String(Files.readAllBytes(file), Charsets.UTF_8).removePrefix("\uFEFF").lineSequence()
             .map { normalize(it.substringBefore('#').trim().substringBefore(' ').substringBefore('\t')) }
@@ -65,6 +89,8 @@ class ClientRegistry(private val file: Path, private val licenseService: License
             val unterminated = Files.exists(file) && Files.readAllBytes(file).lastOrNull()?.let { it != '\n'.code.toByte() } == true
             val separator = if (unterminated) "\n" else ""
             Files.writeString(file, "$separator$normalized\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+            // 다음에 읽지 못해도 방금 등록한 주소를 거부하지 않게 한다.
+            lastRead = lastRead.orEmpty() + normalized
             log.info("접속 클라이언트 주소 등록: {}", normalized)
         }
         return true

@@ -90,6 +90,12 @@ spring:
             threadCount: 10
 
 securance:
+  # 대시보드 서버 PC 게이지: 저장 공간은 여유율(%)이 이 값 미만이면, CPU·메모리는 사용률(%)이 이 값을 넘으면 주의·경고로 표시한다.
+  dashboard:
+    disk-caution-percent: ${SECURANCE_DISK_CAUTION_PERCENT:40}
+    disk-warning-percent: ${SECURANCE_DISK_WARNING_PERCENT:20}
+    usage-caution-percent: ${SECURANCE_USAGE_CAUTION_PERCENT:60}
+    usage-warning-percent: ${SECURANCE_USAGE_WARNING_PERCENT:80}
   # 클라이언트(접속 PC의 IP) 등록 제한. 기본 5개이며 라이선스 파일로 늘린다(docs/2026122801-009 참고).
   license:
     file: ./data/license.lic

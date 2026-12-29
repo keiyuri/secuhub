@@ -51,6 +51,15 @@
     .rt-tiles { display: flex; flex-wrap: wrap; gap: .5rem; text-align: center; }
     .rt-tiles > div { flex: 1 1 3.5rem; }
     #rt-host-stats > div { flex-basis: 0; }
+    /* 서버 PC 게이지: 반원 눈금 안쪽 아래에 숫자를 겹친다. */
+    .rt-gauge { position: relative; max-width: 7rem; margin-inline: auto; }
+    .rt-gauge svg { display: block; width: 100%; }
+    .rt-gauge path { fill: none; stroke-width: 10; }
+    .rt-gauge-track { stroke: var(--bs-secondary-bg); }
+    .rt-gauge-fill { stroke: var(--bs-primary); }
+    .rt-level-caution .rt-gauge-fill { stroke: var(--bs-warning); }
+    .rt-level-warning .rt-gauge-fill { stroke: var(--bs-danger); }
+    .rt-gauge > div { position: absolute; inset: auto 0 0; font-size: clamp(.875rem, 1.2vw, 1.25rem); line-height: 1.1; white-space: nowrap; }
     .rt-alert-bar { position: sticky; bottom: 0; z-index: 1030; }
     /* 알림 띠가 키보드로 옮긴 초점을 덮지 않게 스크롤 여백을 두고, 게이트 명령 결과 알림창은 띠 위에 띄운다. */
     html { scroll-padding-bottom: 4rem; }
@@ -378,9 +387,39 @@
       <div class="card rt-values"><div class="card-body">
         <h3 class="fs-6 fw-semibold">서버 PC</h3>
         <div id="rt-host-stats" class="rt-tiles">
-          <div><div class="small text-body-secondary">CPU</div><div class="fs-4 fw-semibold" id="rt-host-cpu" th:text="${system.host.cpu == null ? '—' : system.host.cpu + '%'}">—</div></div>
-          <div><div class="small text-body-secondary">메모리</div><div class="fs-4 fw-semibold" id="rt-host-memory" th:text="${system.host.memory == null ? '—' : system.host.memory + '%'}">—</div></div>
-          <div><div class="small text-body-secondary">디스크</div><div class="fs-4 fw-semibold" id="rt-host-disk" th:text="${system.host.disk == null ? '—' : system.host.disk + '%'}">—</div></div>
+          <div><div class="small text-body-secondary">CPU</div>
+            <div class="rt-gauge" id="rt-host-cpu-gauge" th:classappend="${system.cpuLevel != null ? 'rt-level-' + system.cpuLevel : ''}">
+              <svg viewBox="0 0 100 56" aria-hidden="true">
+                <path class="rt-gauge-track" d="M 8 52 A 42 42 0 0 1 92 52"/>
+                <path class="rt-gauge-fill" id="rt-host-cpu-arc" d="M 8 52 A 42 42 0 0 1 92 52" pathLength="100"
+                      th:attr="stroke-dasharray=${(system.host.cpu ?: 0) + ' 100'}" stroke-dasharray="0 100"/>
+              </svg>
+              <div class="fw-semibold" id="rt-host-cpu" th:text="${system.host.cpu == null ? '—' : system.host.cpu + '%'}">—</div>
+            </div>
+            <div class="small fw-semibold" id="rt-host-cpu-level" th:text="${system.cpuLevel == 'warning' ? '경고' : system.cpuLevel == 'caution' ? '주의' : ''}"></div>
+          </div>
+          <div><div class="small text-body-secondary">메모리</div>
+            <div class="rt-gauge" id="rt-host-memory-gauge" th:classappend="${system.memoryLevel != null ? 'rt-level-' + system.memoryLevel : ''}">
+              <svg viewBox="0 0 100 56" aria-hidden="true">
+                <path class="rt-gauge-track" d="M 8 52 A 42 42 0 0 1 92 52"/>
+                <path class="rt-gauge-fill" id="rt-host-memory-arc" d="M 8 52 A 42 42 0 0 1 92 52" pathLength="100"
+                      th:attr="stroke-dasharray=${(system.host.memory ?: 0) + ' 100'}" stroke-dasharray="0 100"/>
+              </svg>
+              <div class="fw-semibold" id="rt-host-memory" th:text="${system.host.memory == null ? '—' : system.host.memory + '%'}">—</div>
+            </div>
+            <div class="small fw-semibold" id="rt-host-memory-level" th:text="${system.memoryLevel == 'warning' ? '경고' : system.memoryLevel == 'caution' ? '주의' : ''}"></div>
+          </div>
+          <div><div class="small text-body-secondary">저장 공간 여유율</div>
+            <div class="rt-gauge" id="rt-host-disk-gauge" th:classappend="${system.diskLevel != null ? 'rt-level-' + system.diskLevel : ''}">
+              <svg viewBox="0 0 100 56" aria-hidden="true">
+                <path class="rt-gauge-track" d="M 8 52 A 42 42 0 0 1 92 52"/>
+                <path class="rt-gauge-fill" id="rt-host-disk-arc" d="M 8 52 A 42 42 0 0 1 92 52" pathLength="100"
+                      th:attr="stroke-dasharray=${(system.host.disk ?: 0) + ' 100'}" stroke-dasharray="0 100"/>
+              </svg>
+              <div class="fw-semibold" id="rt-host-disk" th:text="${system.host.disk == null ? '—' : system.host.disk + '%'}">—</div>
+            </div>
+            <div class="small fw-semibold" id="rt-host-disk-level" th:text="${system.diskLevel == 'warning' ? '경고' : system.diskLevel == 'caution' ? '주의' : ''}"></div>
+          </div>
         </div>
       </div></div>
       <div class="card flex-grow-1 rt-problem-card">

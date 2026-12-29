@@ -130,7 +130,18 @@
     var host = system.host || {};
     ['cpu', 'memory', 'disk'].forEach(function (name) {
       var value = host[name];
-      setText('rt-host-' + name, value === null || value === undefined ? null : value + '%');
+      var missing = value === null || value === undefined;
+      setText('rt-host-' + name, missing ? null : value + '%');
+      var arc = document.getElementById('rt-host-' + name + '-arc');
+      if (arc) arc.setAttribute('stroke-dasharray', (missing ? 0 : value) + ' 100');
+    });
+    // 주의·경고 기준은 서버 설정을 따르므로 서버가 정한 단계만 반영한다.
+    ['cpu', 'memory', 'disk'].forEach(function (name) {
+      var level = system[name + 'Level'];
+      var gauge = document.getElementById('rt-host-' + name + '-gauge');
+      if (gauge) gauge.className = level ? 'rt-gauge rt-level-' + level : 'rt-gauge';
+      var levelText = document.getElementById('rt-host-' + name + '-level');
+      if (levelText) levelText.textContent = level === 'warning' ? '경고' : level === 'caution' ? '주의' : '';
     });
     setText('rt-clients', system.clients + ' / ' + system.maxClients);
 

@@ -178,7 +178,7 @@ object GateStatusAnalyzer {
      * 예외가 나면 정상 레인의 분석까지 통째로 유실되기 때문).
      */
     fun analyze(packet: ByteArray): List<LaneStatusAnalysis> {
-        val laneCount = PacketDiffer.laneCountOf(packet)
+        val laneCount = PacketDiffer.statusBlockCountOf(packet)
         if (laneCount <= 0) return emptyList()
 
         val blockStart = SpeedGateProtocolConstants.HEADER_LENGTH + SpeedGateProtocolConstants.DATA_INFO_LENGTH

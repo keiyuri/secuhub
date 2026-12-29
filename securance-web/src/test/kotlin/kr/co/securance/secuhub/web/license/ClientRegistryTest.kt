@@ -4,10 +4,12 @@ import kr.co.securance.secuhub.common.license.License
 import kr.co.securance.secuhub.common.license.LicenseCodec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyPairGenerator
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -121,5 +123,27 @@ class ClientRegistryTest {
         assertTrue(registry.register(ip(1)))
 
         assertEquals(listOf(ip(1), ip(2)), registry.registered())
+    }
+
+    @Test
+    fun `목록 파일을 잠시 읽지 못하면 마지막으로 읽은 목록으로 판단한다`() {
+        val registry = registry()
+        (1..5).forEach { assertTrue(registry.register(ip(it))) }
+        // 같은 이름의 폴더는 존재하지만 읽을 수 없다(편집기 잠금·권한 오류와 같은 IOException).
+        Files.delete(file)
+        Files.createDirectory(file)
+
+        assertEquals((1..5).map(::ip), registry.registered())
+        assertTrue(registry.register(ip(1)))
+        assertFalse(registry.canConnect(ip(6)))
+        assertFalse(registry.register(ip(6)))
+    }
+
+    @Test
+    fun `한 번도 읽지 못한 목록은 비었다고 보지 않는다`() {
+        Files.createDirectories(file)
+
+        // 빈 목록으로 보면 한도를 넘은 주소까지 허용한다.
+        assertFailsWith<IOException> { registry().canConnect(ip(1)) }
     }
 }

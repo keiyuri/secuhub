@@ -278,8 +278,10 @@ class DefaultGatePacketHandlerTest {
         )
     }
 
+    // 반환형을 Unit으로 고정한다. 마지막 식(verify(...).handleEmbedded)이 Deferred라 그대로 두면 JUnit이 void가 아닌 시험으로 보고
+    // 오류 없이 건너뛴다.
     @Test
-    fun `GATE_STATUS 패킷 끝에 이어붙은 로그는 handleEmbedded로 위임하고 올바른 오프셋을 계산한다`() = runBlocking {
+    fun `GATE_STATUS 패킷 끝에 이어붙은 로그는 handleEmbedded로 위임하고 올바른 오프셋을 계산한다`() = runBlocking<Unit> {
         // 레거시 SpeedServer.cs 검증 결과(GateLogService 클래스 KDoc "레이아웃 정정" 참고) — 로그는
         // Header+DataInfo+Status(laneCnt*74) 뒤에 이어 붙는다. laneCnt=2로 상태 패킷을 만들고 그
         // 뒤에 DATA_COUNT=1인 로그 엔트리 1건을 이어붙여, handleEmbedded가 정확한 오프셋(Header(27)+
@@ -323,6 +325,13 @@ class DefaultGatePacketHandlerTest {
             SpeedGateProtocolConstants.DATA_INFO_LENGTH +
             2 * SpeedGateProtocolConstants.STATUS_DATA_LENGTH
         verify(gateLogService, times(1)).handleEmbedded("192.168.0.30", raw, expectedLogStart, 1)
+
+        // 레인 수를 실제 블록 수보다 크게 선언해도 로그 위치는 같아야 한다. 어긋나면 로그를 읽지 못한 채 ACK가 나가
+        // 장비가 다시 보내지 않는다.
+        val overDeclared = raw.copyOf()
+        overDeclared[SpeedGateProtocolConstants.HEADER_LENGTH + SpeedGateProtocolConstants.DATA_INFO_LENGTH - 1] = 3
+        handler.handle(state, packet.copy(raw = overDeclared))
+        verify(gateLogService, times(1)).handleEmbedded("192.168.0.30", overDeclared, expectedLogStart, 1)
     }
 }
 

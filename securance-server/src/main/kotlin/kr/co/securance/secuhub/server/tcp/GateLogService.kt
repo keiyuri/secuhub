@@ -27,7 +27,7 @@ import org.springframework.stereotype.Component
  *   Log(logCnt*36)+Tail(4)`.
  * - `logCnt`는 헤더의 `DATA_COUNT` 필드(오프셋 23~24, [GatePacket.dataCount]와 동일)에서 읽고,
  *   로그 시작 오프셋은 `Header+DataInfo+(laneCnt*Status블록길이)`다(`laneCnt`는 DataInfo 마지막
- *   바이트, [PacketDiffer.laneCountOf] 참고) — Header 직후가 아니다.
+ *   바이트, [PacketDiffer.statusBlockCountOf] 참고) — Header 직후가 아니다.
  * - `GateLog_protocol_20260728.docx`(레거시 저장소 최상위)는 로그 엔트리 36바이트 "자체"의
  *   필드 구조만 정의할 뿐, 이를 감싼 패킷 프레이밍은 규정하지 않는다 — 프레이밍은 레거시
  *   구현이 유일한 실물 근거다.

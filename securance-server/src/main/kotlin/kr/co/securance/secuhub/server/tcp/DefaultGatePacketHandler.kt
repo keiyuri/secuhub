@@ -228,7 +228,7 @@ class DefaultGatePacketHandler(
             // 건수이며, 상태 저장 여부와 무관하게 로그는 항상 확인한다 — 레거시도
             // IsLogChanged를 상태 변경과 별개로 판단했다.
             if (packet.dataCount > 0) {
-                val laneCount = PacketDiffer.laneCountOf(packet.raw)
+                val laneCount = PacketDiffer.statusBlockCountOf(packet.raw)
                 val logStart = SpeedGateProtocolConstants.HEADER_LENGTH +
                     SpeedGateProtocolConstants.DATA_INFO_LENGTH +
                     laneCount * SpeedGateProtocolConstants.STATUS_DATA_LENGTH

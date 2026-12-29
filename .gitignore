@@ -11,6 +11,8 @@ HELP.md
 !**/src/main/**/build/
 !**/src/test/**/build/
 
+/db_info.txt
+
 # Windows service packaging
 scripts/winsw/*.exe
 scripts/winsw/*.log

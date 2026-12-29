@@ -47,7 +47,7 @@ class DashboardRenderingTest {
     fun setUp() {
         `when`(menuProvider.menu()).thenReturn(emptyList())
         `when`(scopeProvider.allowedLanes()).thenReturn(null)
-        `when`(systemStatusService.load()).thenReturn(SystemStatus(2, 5, HostStatus(12, 34, 95)))
+        `when`(systemStatusService.load()).thenReturn(SystemStatus(2, 5, HostStatus(65, 85, 5)))
     }
 
     private fun render(view: DashboardView): String {
@@ -80,7 +80,20 @@ class DashboardRenderingTest {
         assertContains(html, "정문 2")
         assertContains(html, ">이벤트</span>")
         assertContains(html, Regex("id=\"rt-clients\"[^>]*>2 / 5<"))
-        assertContains(html, "디스크 사용률 95%")
+        assertContains(html, "저장 공간 여유율 5%")
+        assertContains(html, ">저장 공간 여유율</div>")
+        // 서버 PC 수치는 반원 게이지다. 처음 그릴 때부터 값만큼 채운다.
+        mapOf("cpu" to 65, "memory" to 85, "disk" to 5).forEach { (name, percent) ->
+            assertContains(html, Regex("id=\"rt-host-$name-arc\"[^>]*stroke-dasharray=\"$percent 100\""))
+        }
+        // 여유율 5%는 경고다. 색만이 아니라 글자로도 알린다.
+        assertContains(html, "class=\"rt-gauge rt-level-warning\" id=\"rt-host-disk-gauge\"")
+        assertContains(html, Regex("id=\"rt-host-disk-level\"[^>]*>경고<"))
+        // 사용률 65%는 주의, 85%는 경고다.
+        listOf(Triple("cpu", "caution", "주의"), Triple("memory", "warning", "경고")).forEach { (name, level, label) ->
+            assertContains(html, "class=\"rt-gauge rt-level-$level\" id=\"rt-host-$name-gauge\"")
+            assertContains(html, Regex("id=\"rt-host-$name-level\"[^>]*>$label<"))
+        }
         // SecurePro 모니터링 화면과 같은 배치 순서다. 게이트 트리는 배치도 왼쪽에 둔다.
         val order = listOf(
             "rt-banner", "rt-devices", "rt-recent-errors", "gate-tree", "rt-map-widget", "rt-fault-stats", "rt-event-stats",

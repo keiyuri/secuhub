@@ -203,7 +203,8 @@ describe('상태 배너와 요약 값', () => {
         <span id="rt-banner-updated"></span></div>
       <span id="rt-people-in"></span><span id="rt-people-remaining"></span>
       <div id="rt-fault-stats"></div><table><tbody id="rt-activities"></tbody></table>
-      <span id="rt-clients"></span><span id="rt-host-cpu"></span><span id="rt-host-memory"></span><span id="rt-host-disk"></span>
+      <span id="rt-clients"></span><span id="rt-host-cpu"></span><span id="rt-host-memory"></span><span id="rt-host-disk"></span><div id="rt-host-disk-gauge" class="rt-gauge"></div><span id="rt-host-disk-level"></span><div id="rt-host-cpu-gauge"></div><span id="rt-host-cpu-level"></span><div id="rt-host-memory-gauge"></div><span id="rt-host-memory-level"></span>
+      <svg><path id="rt-host-cpu-arc"></path><path id="rt-host-memory-arc"></path><path id="rt-host-disk-arc"></path></svg>
       <ul id="rt-problems"></ul><div id="rt-ticker"></div>
       <div id="rt-alert-modal"></div>`;
     vi.stubGlobal('WebSocket', function () {
@@ -293,8 +294,21 @@ describe('상태 배너와 요약 값', () => {
     expect(text('rt-clients')).toBe('3 / 5');
     expect(text('rt-host-cpu')).toBe('12%');
     expect(text('rt-host-memory')).toBe('—');
+    // 게이지 호는 pathLength=100이라 사용률이 곧 채우는 길이다. 값이 없으면 비운다.
+    const arc = (name) => document.getElementById('rt-host-' + name + '-arc').getAttribute('stroke-dasharray');
+    expect([arc('cpu'), arc('memory'), arc('disk')]).toEqual(['12 100', '0 100', '95 100']);
+
     expect(text('rt-problems')).toBe('▲ <b>디스크</b>');
     expect(text('rt-ticker')).toBe('▲ <b>디스크</b>');
+    const gauge = document.getElementById('rt-host-disk-gauge');
+    [['caution', '주의'], ['warning', '경고'], [null, '']].forEach(([level, label]) => {
+      push({ system: { clients: 3, maxClients: 5, host: { cpu: 12, memory: null, disk: 30 }, diskLevel: level, problems: [] } });
+      expect(gauge.className).toBe(level ? 'rt-gauge rt-level-' + level : 'rt-gauge');
+      expect(text('rt-host-disk-level')).toBe(label);
+    });
+    push({ system: { clients: 3, maxClients: 5, host: { cpu: 65, memory: 85, disk: 30 }, cpuLevel: 'caution', memoryLevel: 'warning', problems: [] } });
+    expect([document.getElementById('rt-host-cpu-gauge').className, text('rt-host-cpu-level')]).toEqual(['rt-gauge rt-level-caution', '주의']);
+    expect([document.getElementById('rt-host-memory-gauge').className, text('rt-host-memory-level')]).toEqual(['rt-gauge rt-level-warning', '경고']);
   });
 
   test('목록의 DB 값은 이스케이프하고 장치명이 없으면 가린 IP를 쓴다', () => {

@@ -117,7 +117,7 @@ describe('장애 알림 팝업의 리셋 실행', () => {
   test('장애 팝업이 열려 있어도 화재를 바로 보여 주고, 닫으면 보던 장애로 돌아간다', () => {
     alert({ alertType: 'FAULT', dtlLaneNo: 3 });
     alert({ alertType: 'FIRE', dtlLaneNo: 2 });
-    expect(title()).toBe('화재 경고');
+    expect(title()).toBe('화재·비상 경고');
     close();
     expect([title(), device()]).toEqual(['게이트 장애 알림', '*.*.0.1 · 레인 1']);
     close();
@@ -138,7 +138,7 @@ describe('장애 알림 팝업의 리셋 실행', () => {
     document.getElementById('rt-alert-modal').dispatchEvent(new Event('hide.bs.modal'));
     alert({ alertType: 'FIRE', dtlLaneNo: 2 });
     close();
-    expect([title(), device()]).toEqual(['화재 경고', '*.*.0.1 · 레인 2']);
+    expect([title(), device()]).toEqual(['화재·비상 경고', '*.*.0.1 · 레인 2']);
   });
 
   test('늦게 온 리셋 결과는 다른 팝업에 적지 않고 보낸 팝업에 보여 준다', async () => {

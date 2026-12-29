@@ -13,12 +13,17 @@ import java.time.LocalDateTime
 /**
  * 표시할 장애가 있는 분석 행의 JPQL 조건(별칭 `a`). GateControl의 `AnalFaultPresentCond`와 같은 기준이다.
  *
- * 실장비는 정상 상태에도 `err_type = 3`을 보내므로 장애 설명이 있는 행만 장애로 본다. 화재(`desc_gate_status07`)·비상(`12`)과
- * 전원 장애(오브젝트 코드 `4E`)는 `has_error_event` 생성 컬럼에 포함되지 않아 따로 조건을 둔다.
+ * 실장비는 정상 상태에도 `err_type = 3`을 보내므로 장애 설명이 있는 행만 장애로 본다. 전원 장애(오브젝트 코드 `4E`)는
+ * `has_error_event` 생성 컬럼에 포함되지 않아 따로 조건을 둔다. 화재·비상은 장애가 아니라 이벤트다([ALARM_PRESENT]).
  */
-private const val FAULT_PRESENT =
-    "a.errType = 3 AND (a.analDataObjectCode = '4E' OR a.hasErrorEvent = true OR TRIM(a.descGateStatus07) <> '' " +
-        "OR TRIM(a.descGateStatus12) <> '')"
+private const val FAULT_PRESENT = "a.errType = 3 AND (a.analDataObjectCode = '4E' OR a.hasErrorEvent = true)"
+
+/**
+ * 화재·비상 경보가 있는 행(운영상 같은 뜻이다). 장애 건수에는 넣지 않지만, 운영자가 해제하기 전까지는
+ * 경고창·경보 표시·명령 재확인의 대상이다.
+ */
+private const val ALARM_PRESENT =
+    "a.errType = 3 AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')"
 
 /**
  * 사용 중인 장치의 행만 남긴다. JOIN이 아니라 EXISTS라서 행이 불어나지 않는다.
@@ -41,7 +46,7 @@ private const val EVENT_PRESENT =
 private const val IN_SCOPE =
     "(:restricted = false OR CONCAT(a.dtlIp, '/', CAST(a.dtlLaneNo AS string)) IN :laneKeys)"
 
-/** 레인·장애 유형별 건수. [faultType]은 `power`/`fire`/`motor`/`comm`/`sensor`다. */
+/** 레인·장애 유형별 건수. [faultType]은 `power`/`motor`/`comm`/`sensor`다. */
 interface LaneFaultCount {
     val dtlIp: String
     val dtlLaneNo: Int
@@ -59,9 +64,10 @@ interface LaneEventCount {
     val c03: Long
     val c04: Long
     val c06: Long
+
+    /** 화재(07) 또는 비상(12). 한 행에 둘 다 있어도 1건이다. */
     val c07: Long
     val c08: Long
-    val c12: Long
 }
 
 /**
@@ -100,6 +106,29 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
     )
     fun countOpenFaultsByGroup(@Param("grpIds") grpIds: Collection<Long>, @Param("fromDate") fromDate: String): List<Array<Any>>
 
+    /** 그룹별 화재·비상 경보 중인 레인 수. 지도·트리의 경보 표시에 쓴다. */
+    @Query(
+        """
+        SELECT d.group.grpId, COUNT(DISTINCT d.dtlId) FROM DataReceiveAnalysis a
+          JOIN GateDetail d ON d.dtlIp = a.dtlIp AND d.dtlLaneNo = a.dtlLaneNo AND d.useYn = true
+         WHERE d.group.grpId IN :grpIds AND a.resolveYn = 'N'
+           AND a.analDate >= :fromDate
+           AND $ALARM_PRESENT AND $ACTIVE_DEVICE
+         GROUP BY d.group.grpId
+        """,
+    )
+    fun countOpenAlarmsByGroup(@Param("grpIds") grpIds: Collection<Long>, @Param("fromDate") fromDate: String): List<Array<Any>>
+
+    /** 화재·비상 경보 중인 사용 장치 레인. 각 원소는 `[dtl_ip, dtl_lane_no]`다. */
+    @Query(
+        """
+        SELECT DISTINCT a.dtlIp, a.dtlLaneNo FROM DataReceiveAnalysis a
+         WHERE a.analDate >= :fromDate AND a.resolveYn = 'N'
+           AND $ALARM_PRESENT AND $ACTIVE_DEVICE
+        """,
+    )
+    fun findAlarmLanes(@Param("fromDate") fromDate: String): List<Array<Any>>
+
     /** 같은 장애의 행을 다시 만들지 않으려고 그 레인의 오늘 미해결 장애를 최신순으로 읽는다. */
     fun findTop20ByDtlIpAndDtlLaneNoAndErrTypeAndResolveYnAndAnalDateStartingWithOrderByAnalIdDesc(
         dtlIp: String,
@@ -110,7 +139,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
     ): List<DataReceiveAnalysis>
 
     /**
-     * 미해결 장애를 최신순으로 읽는다. 화재는 `anal_tp = 'EVT'`로 분류되므로 `anal_tp`로 거르지 않는다.
+     * 미해결 장애를 최신순으로 읽는다. 장애는 `anal_tp`가 여러 값일 수 있어 `anal_tp`로 거르지 않는다.
      *
      * `anal_id`만으로 정렬하면 조건에 맞는 행이 적을 때 기본 키를 끝까지 거꾸로 훑을 수 있어,
      * 날짜 인덱스 구간 안에서 끝나도록 `anal_date`를 앞에 둔다([findActivities]도 같다).
@@ -133,8 +162,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
     /**
      * 장애와 이벤트를 섞어 최신순으로 읽는다. 해결된 장애도 포함한다.
      *
-     * 화재는 장애이면서 이벤트라, 사용하지 않는 장치의 화재가 이벤트 조건으로 들어와 "미해결 장애"로 보이지
-     * 않게 한다. `NOT (...)`은 설명 컬럼이 NULL이면 결과도 NULL이 되어 정상 이벤트까지 빠지므로 CASE를 쓴다.
+     * 사용하지 않는 장치의 장애가 이벤트 조건으로 들어와 "미해결 장애"로 보이지 않게 한다. `NOT (...)`은 설명 컬럼이 NULL이면 결과도 NULL이 되어 정상 이벤트까지 빠지므로 CASE를 쓴다.
      */
     @Query(
         """
@@ -161,10 +189,8 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         """
         SELECT a.dtlIp AS dtlIp, a.dtlLaneNo AS dtlLaneNo,
                CASE WHEN a.analDataObjectCode = '4E' THEN 'power'
-                    WHEN TRIM(a.descGateStatus07) <> '' THEN 'fire'
                     WHEN UPPER(a.descGateStatus10) LIKE '%MOTOR%' OR UPPER(a.descGateStatus11) LIKE '%MOTOR%' THEN 'motor'
                     WHEN UPPER(a.descGateStatus09) LIKE '%COMMUNICATION%' THEN 'comm'
-                    WHEN a.hasErrorEvent = false AND TRIM(a.descGateStatus12) <> '' THEN 'emergency'
                     ELSE 'sensor' END AS faultType,
                COUNT(a) AS total,
                SUM(CASE WHEN a.resolveYn = 'Y' THEN 1 ELSE 0 END) AS resolved
@@ -184,9 +210,8 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
                SUM(CASE WHEN TRIM(a.descGateStatus03) <> '' THEN 1 ELSE 0 END) AS c03,
                SUM(CASE WHEN TRIM(a.descGateStatus04) <> '' THEN 1 ELSE 0 END) AS c04,
                SUM(CASE WHEN TRIM(a.descGateStatus06) <> '' THEN 1 ELSE 0 END) AS c06,
-               SUM(CASE WHEN TRIM(a.descGateStatus07) <> '' THEN 1 ELSE 0 END) AS c07,
-               SUM(CASE WHEN TRIM(a.descGateStatus08) <> '' THEN 1 ELSE 0 END) AS c08,
-               SUM(CASE WHEN TRIM(a.descGateStatus12) <> '' THEN 1 ELSE 0 END) AS c12
+               SUM(CASE WHEN TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '' THEN 1 ELSE 0 END) AS c07,
+               SUM(CASE WHEN TRIM(a.descGateStatus08) <> '' THEN 1 ELSE 0 END) AS c08
           FROM DataReceiveAnalysis a
          WHERE a.analDate >= :sinceDate AND $EVENT_PRESENT
          GROUP BY a.dtlIp, a.dtlLaneNo
@@ -210,6 +235,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
            SET a.resolveYn = 'Y', a.resolveDate = :resolvedAt, a.resolveUser = :resolvedBy
          WHERE a.errType = 3 AND a.resolveYn = 'N'
            AND (a.hasErrorEvent = true OR a.analDataObjectCode = '4E')
+           AND TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
            AND a.analDate >= :fromDate AND a.analDate <= :toDate
         """,
@@ -245,7 +271,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
              OR TRIM(a.descOperation05) <> '' OR TRIM(a.descOperation06) <> ''
              OR TRIM(a.descOperation07) <> '' OR TRIM(a.descOperation08) <> ''
              OR TRIM(a.descGateStatus09) <> '')
-           AND (:keepFireEmergency = FALSE OR (TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''))
+           AND TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''
         """,
     )
     fun resolveSensorErrors(
@@ -255,7 +281,6 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         @Param("toDate") toDate: String,
         @Param("resolvedBy") resolvedBy: String,
         @Param("resolvedAt") resolvedAt: LocalDateTime,
-        @Param("keepFireEmergency") keepFireEmergency: Boolean,
     ): Int
 
     /** 모터 장애 해제(레거시 `UpdateResetFlagMotor` — `desc_gate_status10`/`11`). */
@@ -268,7 +293,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
            AND a.analDate >= :fromDate AND a.analDate <= :toDate
            AND (TRIM(a.descGateStatus10) <> '' OR TRIM(a.descGateStatus11) <> '')
-           AND (:keepFireEmergency = FALSE OR (TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''))
+           AND TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''
         """,
     )
     fun resolveMotorErrors(
@@ -278,7 +303,6 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         @Param("toDate") toDate: String,
         @Param("resolvedBy") resolvedBy: String,
         @Param("resolvedAt") resolvedAt: LocalDateTime,
-        @Param("keepFireEmergency") keepFireEmergency: Boolean,
     ): Int
 
     /** 전원 장애 해제(오브젝트 코드 `4E`). 레거시에는 대응하는 해제가 없어 행이 계속 남았다. */
@@ -291,7 +315,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
            AND a.analDate >= :fromDate AND a.analDate <= :toDate
            AND a.analDataObjectCode = '4E'
-           AND (:keepFireEmergency = FALSE OR (TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''))
+           AND TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''
         """,
     )
     fun resolvePowerErrors(
@@ -301,16 +325,15 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         @Param("toDate") toDate: String,
         @Param("resolvedBy") resolvedBy: String,
         @Param("resolvedAt") resolvedAt: LocalDateTime,
-        @Param("keepFireEmergency") keepFireEmergency: Boolean,
     ): Int
 
-    /** 해제되지 않은 화재가 있는 레인. 각 원소는 `[dtl_ip, dtl_lane_no]`다. */
+    /** 해제되지 않은 화재·비상이 있는 레인. 각 원소는 `[dtl_ip, dtl_lane_no]`다. */
     @Query(
         """
         SELECT DISTINCT a.dtlIp, a.dtlLaneNo FROM DataReceiveAnalysis a
          WHERE a.errType = 3 AND a.resolveYn = 'N'
            AND a.analDate >= :fromDate
-           AND TRIM(a.descGateStatus07) <> ''
+           AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
         """,
     )
     fun findBurningLanes(@Param("fromDate") fromDate: String): List<Array<Any>>
@@ -318,7 +341,55 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
     // ── 화재(07)·비상(12) — 자동으로 해제하지 않는다. 미해결 행의 `resolve_date`는 신호가 꺼진 시각,
     //    `resolve_user`는 리셋으로 확인한 운영자를 뜻한다.
 
-    /** 운영자 리셋: 신호가 이미 꺼진 화재·비상을 해제한다. */
+    /** GateControl 스키마에만 있는 `fire_close_yn`(경고 창에서 확인) 열이 이 DB에 있는지. */
+    @Query(
+        value = """
+        SELECT COUNT(*) FROM information_schema.columns
+         WHERE table_schema = SCHEMA()
+           AND LOWER(table_name) = 'tb_data_rcv_anal' AND LOWER(column_name) = 'fire_close_yn'
+        """,
+        nativeQuery = true,
+    )
+    fun countFireCloseColumn(): Long
+
+    /** [countFireCloseColumn]이 1인 DB에서만 부른다. 파티션 키(`anal_date`)를 함께 건다. */
+    @Query(
+        value = "SELECT fire_close_yn FROM tb_data_rcv_anal WHERE anal_id = :analId AND anal_date = :analDate",
+        nativeQuery = true,
+    )
+    fun findFireCloseYn(@Param("analId") analId: Long, @Param("analDate") analDate: String): String?
+
+    /** [countFireCloseColumn]이 1인 DB에서만 부른다. 경고 창에서 확인하지 않은 화재·비상 행으로, 해제하면 안 된다. */
+    @Query(
+        value = """
+        SELECT anal_id FROM tb_data_rcv_anal
+         WHERE err_type = 3 AND resolve_yn = 'N' AND dtl_ip = :dtlIp AND dtl_lane_no = :dtlLaneNo AND anal_date >= :fromDate
+           AND (TRIM(desc_gate_status07) <> '' OR TRIM(desc_gate_status12) <> '')
+           AND COALESCE(fire_close_yn, 'N') <> 'Y'
+        """,
+        nativeQuery = true,
+    )
+    fun findUnconfirmedAlarmIds(
+        @Param("dtlIp") dtlIp: String,
+        @Param("dtlLaneNo") dtlLaneNo: Int,
+        @Param("fromDate") fromDate: String,
+    ): List<Long>
+
+    /** 그 레인에 남은 미해결 화재·비상 행 수. 해제 뒤에 남은 것을 알리는 데 쓴다. */
+    @Query(
+        """
+        SELECT COUNT(a) FROM DataReceiveAnalysis a
+         WHERE a.errType = 3 AND a.resolveYn = 'N' AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
+           AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
+        """,
+    )
+    fun countOpenFireEmergency(@Param("dtlIp") dtlIp: String, @Param("dtlLaneNo") dtlLaneNo: Int): Long
+
+    /**
+     * 운영자의 화재·비상 해제: 신호가 이미 꺼진 행과, `staleBefore`보다 오래된 행을 해결한다. 리셋은 화재·비상을 풀지 않는다.
+     *
+     * 오래된 행은 더 갱신되지 않아 종료 시각이 영영 적히지 않으므로 종료를 요구하지 않는다.
+     */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
         """
@@ -327,57 +398,18 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
          WHERE a.errType = 3 AND a.resolveYn = 'N'
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo AND a.analDate >= :fromDate
            AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
-           AND a.resolveDate IS NOT NULL
+           AND (a.resolveDate IS NOT NULL OR a.analDate < :staleBefore)
+           AND a.analId NOT IN :keepIds
         """,
     )
-    fun resolveEndedFireEmergency(
+    fun clearEndedFireEmergency(
         @Param("dtlIp") dtlIp: String,
         @Param("dtlLaneNo") dtlLaneNo: Int,
         @Param("fromDate") fromDate: String,
         @Param("resolvedBy") resolvedBy: String,
         @Param("at") at: LocalDateTime,
-    ): Int
-
-    /** 운영자 리셋: 신호가 아직 켜져 있는 화재·비상에 확인한 사람을 남긴다. */
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query(
-        """
-        UPDATE DataReceiveAnalysis a
-           SET a.resolveUser = :resolvedBy
-         WHERE a.errType = 3 AND a.resolveYn = 'N'
-           AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo AND a.analDate >= :fromDate
-           AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
-           AND a.resolveDate IS NULL
-        """,
-    )
-    fun confirmFireEmergency(
-        @Param("dtlIp") dtlIp: String,
-        @Param("dtlLaneNo") dtlLaneNo: Int,
-        @Param("fromDate") fromDate: String,
-        @Param("resolvedBy") resolvedBy: String,
-    ): Int
-
-    /** 운영자가 확인했고 그 행의 신호도 모두 꺼진 화재·비상을 마감한다. 처리자는 확인한 운영자로 둔다. */
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query(
-        """
-        UPDATE DataReceiveAnalysis a
-           SET a.resolveYn = 'Y', a.resolveDate = :at
-         WHERE a.errType = 3 AND a.resolveYn = 'N'
-           AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo AND a.analDate >= :fromDate
-           AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
-           AND TRIM(COALESCE(a.resolveUser, '')) <> ''
-           AND (TRIM(a.descGateStatus07) = '' OR :fireOff = TRUE)
-           AND (TRIM(a.descGateStatus12) = '' OR :emergencyOff = TRUE)
-        """,
-    )
-    fun closeConfirmedFireEmergency(
-        @Param("dtlIp") dtlIp: String,
-        @Param("dtlLaneNo") dtlLaneNo: Int,
-        @Param("fromDate") fromDate: String,
-        @Param("fireOff") fireOff: Boolean,
-        @Param("emergencyOff") emergencyOff: Boolean,
-        @Param("at") at: LocalDateTime,
+        @Param("keepIds") keepIds: Collection<Long>,
+        @Param("staleBefore") staleBefore: String,
     ): Int
 
     /**
@@ -395,9 +427,9 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo AND a.analDate >= :fromDate
            AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
            AND a.resolveDate IS NULL
-           AND ((TRIM(a.descGateStatus07) <> '' AND :fireOff = TRUE)
-             OR (TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) <> '' AND :emergencyOff = TRUE
-                 AND (a.hasErrorEvent = FALSE OR :normal = TRUE)))
+           AND (TRIM(a.descGateStatus07) = '' OR :fireOff = TRUE)
+           AND (TRIM(a.descGateStatus12) = '' OR :emergencyOff = TRUE)
+           AND (TRIM(a.descGateStatus07) <> '' OR a.hasErrorEvent = FALSE OR :normal = TRUE)
         """,
     )
     fun markFireEmergencyEnded(
@@ -457,7 +489,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
         """
         SELECT a FROM DataReceiveAnalysis a
         WHERE a.analId > :sinceExclusive
-          AND $FAULT_PRESENT AND $ACTIVE_DEVICE
+          AND (($FAULT_PRESENT) OR ($ALARM_PRESENT)) AND $ACTIVE_DEVICE
           AND a.resolveYn = 'N'
         ORDER BY a.analId ASC
         """,

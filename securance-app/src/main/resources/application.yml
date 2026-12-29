@@ -95,6 +95,9 @@ securance:
     file: ./data/license.lic
   clients:
     file: ./data/clients.ctlg     # 등록된 IP 목록(한 줄에 하나). PC를 바꾸면 해당 줄을 지운다
+  # 해제 전 화재·비상이 있는 레인에 폐쇄·모드 명령을 보낼 때 다시 묻는 기간(일, 1~30).
+  alarm:
+    reconfirm-days: ${SECURANCE_ALARM_RECONFIRM_DAYS:3}
   # 기동 시 DB 객체 점검(조회 전용). 누락 시 docs/sql/ 스크립트(V1__init_schema.sql, routines.sql)를 수동 적용한다.
   db-check:
     enabled: true

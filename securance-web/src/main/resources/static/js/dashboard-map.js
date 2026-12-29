@@ -9,7 +9,7 @@
   // 응답이 없으면 실패도 오지 않아 이전 색이 계속 남는다. 이 시간이 지나면 끊어 확인 불가로 되돌린다.
   var REQUEST_TIMEOUT_MS = 15000;
   var STORAGE_KEY = 'dashboard-map-location';
-  var STATE_CLASS = { fault: 'text-bg-danger', offline: 'text-bg-dark', ok: 'text-bg-success', unknown: 'text-bg-secondary' };
+  var STATE_CLASS = { alarm: 'text-bg-warning', fault: 'text-bg-danger', offline: 'text-bg-dark', ok: 'text-bg-success', unknown: 'text-bg-secondary' };
   var select = document.getElementById('rt-map-select');
   var sections = Array.prototype.slice.call(widget.querySelectorAll('.rt-map-location'));
   if (sections.length === 0) return;
@@ -60,6 +60,13 @@
     marker.setAttribute('aria-label', marker.title);
   }
 
+  function linkTo(marker, alarm) {
+    var href = marker.getAttribute('href');
+    if (!href) return;
+    var base = href.replace('&faultOnly=true', '').replace('&faultOnly=false', '');
+    marker.setAttribute('href', base + '&faultOnly=' + !alarm);
+  }
+
   function apply(section, statuses) {
     var byGroup = {};
     (statuses || []).forEach(function (s) { byGroup[s.grpId] = s; });
@@ -68,6 +75,9 @@
       if (!statuses) return paint(marker, 'unknown', '◌', '상태를 읽지 못했습니다');
       if (!s) return paint(marker, 'unknown', '◌', '등록된 장치가 없습니다');
       var counts = '장치 ' + s.total.toLocaleString('en-US') + '대, 미연결 ' + s.offline.toLocaleString('en-US') + '대, 미해결 장애 ' + s.faults.toLocaleString('en-US') + '건';
+      // 화재·비상은 장애 목록에 없으므로 경보 중인 그룹의 링크는 '장애만 보기'를 뺀다.
+      linkTo(marker, s.alarms > 0);
+      if (s.alarms > 0) return paint(marker, 'alarm', '▲', '화재·비상 ' + s.alarms.toLocaleString('en-US') + '개 레인, ' + counts);
       if (s.faults > 0) return paint(marker, 'fault', '■', counts);
       if (s.offline > 0) return paint(marker, 'offline', '✕', counts);
       return paint(marker, 'ok', '●', counts);

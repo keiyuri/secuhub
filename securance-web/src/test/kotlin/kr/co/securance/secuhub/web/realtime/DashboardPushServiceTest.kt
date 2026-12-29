@@ -73,6 +73,7 @@ class DashboardPushServiceTest {
             rcvDate = "202608201200",
             dtlIp = dtlIp,
             dtlLaneNo = 1,
+            errType = 3,
         ).apply { descGateStatus07 = fireAlarm } // descFireAlarm 위임 대상(DataReceiveAnalysis.kt 참고).
 
     @Test

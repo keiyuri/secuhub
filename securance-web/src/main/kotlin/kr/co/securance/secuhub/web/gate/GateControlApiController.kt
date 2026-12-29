@@ -139,6 +139,26 @@ class GateControlApiController(
         )
     }
 
+    /** 화재·비상 해제. 장비에 명령을 보내지 않고, 신호가 꺼진 경보 기록만 해결한다. */
+    @PostMapping("/alarm-clear")
+    fun clearAlarm(
+        @RequestParam gateKey: String,
+        @RequestParam dtlLaneNo: Int,
+        @AuthenticationPrincipal user: UserDetails?,
+    ): ResponseEntity<GateControlResponse> {
+        val dtlIp = GateKey.ipOf(gateKey) ?: return unknownGate()
+        outOfScope(dtlIp, dtlLaneNo)?.let { return it }
+        val cleared = faultResolutionService.clearFireEmergency(dtlIp, dtlLaneNo, user?.username ?: "SYSTEM")
+        if (cleared == 0) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                GateControlResponse(GateControlResult.REJECTED, "해제하지 않았습니다. 신호가 아직 켜져 있거나 해제할 화재·비상이 없습니다."),
+            )
+        }
+        val remaining = faultResolutionService.countOpenFireEmergency(dtlIp, dtlLaneNo)
+        val left = if (remaining > 0) " 켜져 있거나 확인하지 않은 ${remaining}건은 남아 있습니다." else ""
+        return ResponseEntity.ok(GateControlResponse(GateControlResult.SENT, "화재·비상 ${cleared}건을 해제했습니다.$left", cleared))
+    }
+
     /** 서버를 다시 시작하기 전에 연 화면이거나 만들어 낸 키다. */
     private fun unknownGate(): ResponseEntity<GateControlResponse> = ResponseEntity.badRequest()
         .body(GateControlResponse(GateControlResult.REJECTED, "게이트를 확인할 수 없습니다. 화면을 새로고침한 뒤 다시 시도하세요."))

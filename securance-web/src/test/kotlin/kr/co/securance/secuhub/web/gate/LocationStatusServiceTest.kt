@@ -27,7 +27,9 @@ class LocationStatusServiceTest {
     private fun statusOf(vararg gates: GateDetail): List<GroupStatus> {
         val details = mock(GateDetailRepository::class.java)
         `when`(details.findByLocation_LocIdAndUseYnTrue(1L)).thenReturn(gates.toList())
-        val analysis = mock(DataReceiveAnalysisRepository::class.java) { faults.toList() }
+        val analysis = mock(DataReceiveAnalysisRepository::class.java) { call ->
+            if (call.method.name == "countOpenAlarmsByGroup") emptyList<Array<Any>>() else faults.toList()
+        }
         val scope = mock(AccessScopeProvider::class.java)
         `when`(scope.current()).thenReturn(AccessScope.UNRESTRICTED)
         return LocationStatusService(details, mock(NetStateRepository::class.java), analysis, scope).statusOf(1L)

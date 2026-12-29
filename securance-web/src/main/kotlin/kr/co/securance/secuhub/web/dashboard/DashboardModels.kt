@@ -10,6 +10,8 @@ data class DashboardSummary(
     /** 상태 행이 없어 연결 여부를 모르는 장치 수. */
     val unknownGateCount: Long? = null,
     val people: PeopleCount? = null,
+    /** 화재·비상 경보 중인 레인 수. 장애 건수와 따로 센다. */
+    val alarmLaneCount: Long? = 0,
 )
 
 /** 오늘 입장·퇴장 인원. */
@@ -26,8 +28,8 @@ enum class BannerLevel(val symbol: String, val label: String) {
     UNKNOWN("◌", "확인 불가"),
 }
 
-data class DashboardBanner(val level: BannerLevel, val detail: String) {
-    val label: String get() = "${level.symbol} ${level.label}"
+data class DashboardBanner(val level: BannerLevel, val detail: String, val title: String = level.label) {
+    val label: String get() = "${level.symbol} $title"
 }
 
 /** 장애 유형 1개의 최근 7일 건수. */
@@ -48,6 +50,8 @@ data class ActivityRow(
     val typeName: String,
     val description: String,
     val resolved: Boolean,
+    /** 화재·비상 이벤트. 장애가 아니어도 해제 여부를 보여 준다. */
+    val alarm: Boolean = false,
 )
 
 /** 화면 1회 렌더링과 실시간 push 1회에 쓰는 값. 읽지 못한 부분은 null이다. */

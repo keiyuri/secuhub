@@ -40,6 +40,7 @@ class DashboardService(
         oprStatusRepository.sumCountsByLane("${today}0000", "${today}2359")
     }
     private val faultCache = TtlCache("장애 통계", TTL, clock) { analysisRepository.countFaultsByLane(sinceDate()) }
+    private val alarmCache = TtlCache("화재·비상 상태", TTL, clock) { analysisRepository.findAlarmLanes(sinceDate()) }
     private val eventCache = TtlCache("이벤트 통계", EVENT_STATS_TTL, clock) { analysisRepository.countEventsByLane(sinceDate()) }
 
     /** @param lanes 접근 가능한 `(dtl_ip, dtl_lane_no)`. null이면 제한 없음. */
@@ -51,7 +52,9 @@ class DashboardService(
         val faultStats = faultCache.get()?.filter { visible(it.dtlIp, it.dtlLaneNo) }?.let(::faultStats)
         val eventStats = eventCache.get()?.filter { visible(it.dtlIp, it.dtlLaneNo) }?.let(::eventStats)
 
-        val summary = summary(devices, passages, faultStats)
+        val alarms = alarmCache.get()
+            ?.count { visible(it[0] as String, (it[1] as Number).toInt()) }?.toLong()
+        val summary = summary(devices, passages, faultStats).copy(alarmLaneCount = alarms)
         val names = devices.orEmpty().associate { (it.dtlIp to it.dtlLaneNo) to it.dtlName.orEmpty().trim() }
         return DashboardView(
             summary = summary,
@@ -112,7 +115,6 @@ class DashboardService(
                     EventType.REMOCON -> it.c06
                     EventType.FIRE -> it.c07
                     EventType.POWER_RESET -> it.c08
-                    EventType.EMERGENCY -> it.c12
                 }
             },
         )
@@ -123,22 +125,27 @@ class DashboardService(
         val offline = summary.offlineGateCount ?: 0
         val unknown = summary.unknownGateCount ?: 0
         val open = summary.unresolvedErrorCount ?: 0
-        val fires = faults.orEmpty().firstOrNull { it.code == FaultType.FIRE.code }?.unresolved ?: 0
+        val alarms = summary.alarmLaneCount
+        val alarming = (alarms ?: 0) > 0
         val problems = buildList {
-            if (open > 0) add("미해결 장애 ${DisplayFormat.count(open)}건" + if (fires > 0) "(화재 ${DisplayFormat.count(fires)}건)" else "")
+            if (alarming) add("화재·비상 ${DisplayFormat.count(alarms)}개 레인")
+            if (open > 0) add("미해결 장애 ${DisplayFormat.count(open)}건")
             if (offline > 0) add("미연결 ${DisplayFormat.count(offline)}대")
             if (unknown > 0) add("연결 확인 불가 ${DisplayFormat.count(unknown)}대")
             if (summary.totalGateCount == null) add("장치 상태를 읽지 못했습니다")
             if (faults == null) add("장애 통계를 읽지 못했습니다")
+            if (alarms == null) add("화재·비상 상태를 읽지 못했습니다")
         }
         val level = when {
-            open > 0 -> BannerLevel.CRIT
-            summary.totalGateCount == null || faults == null -> BannerLevel.UNKNOWN
+            open > 0 || alarming -> BannerLevel.CRIT
+            summary.totalGateCount == null || faults == null || alarms == null -> BannerLevel.UNKNOWN
             summary.totalGateCount == 0L -> return DashboardBanner(BannerLevel.UNKNOWN, "표시할 장치가 없습니다")
             offline + unknown > 0 -> BannerLevel.WARN
             else -> return DashboardBanner(BannerLevel.OK, "장치 ${DisplayFormat.count(summary.totalGateCount)}대가 모두 연결되어 있고 미해결 장애가 없습니다")
         }
-        return DashboardBanner(level, problems.joinToString(" · "))
+        // 장애 없이 화재·비상만이면 색은 위험이되 제목은 "장애"가 아니다.
+        val title = if (alarming && open == 0L) "화재·비상" else level.label
+        return DashboardBanner(level, problems.joinToString(" · "), title)
     }
 
     private fun toRow(row: DataReceiveAnalysis, names: Map<Pair<String, Int>, String>): ActivityRow {
@@ -154,6 +161,7 @@ class DashboardService(
             typeName = if (fault) FaultType.of(row).label else events,
             description = if (fault) FaultType.describe(row) else events,
             resolved = row.resolveYn == "Y",
+            alarm = !fault && FaultType.isAlarm(row),
         )
     }
 

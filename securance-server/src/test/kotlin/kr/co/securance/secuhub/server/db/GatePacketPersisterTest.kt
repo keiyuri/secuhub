@@ -100,6 +100,7 @@ class GatePacketPersisterTest {
         analysisRepository: DataReceiveAnalysisRepository,
         gateDetailRepository: GateDetailRepository = mock(GateDetailRepository::class.java),
         dataReceiveRepository: DataReceiveRepository = mock(DataReceiveRepository::class.java),
+        faultResolutionService: GateFaultResolutionService = mock(GateFaultResolutionService::class.java),
     ): GatePacketPersister = GatePacketPersister(
         GateDbWriteQueue(shardCount = 1),
         dataReceiveRepository,
@@ -107,7 +108,7 @@ class GatePacketPersisterTest {
         mock(DataReceiveFailRepository::class.java),
         analysisRepository,
         gateDetailRepository,
-        mock(GateFaultResolutionService::class.java),
+        faultResolutionService,
     )
 
     @Test
@@ -622,6 +623,39 @@ class GatePacketPersisterTest {
         saves.first().resolveDate = java.time.LocalDateTime.now().minusMinutes(11)
         persister.persistStatusAnalysis(state, emergency)
         Thread.sleep(300)
+        assertEquals(2, saves.distinct().size)
+    }
+
+    @Test
+    fun `공용 DB에서 다른 클라이언트가 확인한 비상은 다시 켜지면 새 행으로 남긴다`() {
+        val saves = java.util.concurrent.CopyOnWriteArrayList<DataReceiveAnalysis>()
+        val analysisRepository = mock(DataReceiveAnalysisRepository::class.java) { invocation ->
+            when {
+                invocation.method.name == "save" -> invocation.getArgument<DataReceiveAnalysis>(0).also { saves += it }
+                invocation.method.name.startsWith("findTop20") -> saves.distinct().reversed()
+                invocation.method.returnType == Int::class.javaPrimitiveType -> 0
+                else -> null
+            }
+        }
+        val service = mock(GateFaultResolutionService::class.java) { invocation ->
+            when {
+                invocation.method.name == "isConfirmedInSharedDb" -> true
+                invocation.method.returnType == Int::class.javaPrimitiveType -> 0
+                else -> null
+            }
+        }
+        val persister = newPersister(analysisRepository, faultResolutionService = service)
+        val state = newState("192.168.0.207")
+        val emergency = statusPacket(
+            laneBlock(laneNo = 1, errCheck = GateStatusAnalyzer.ErrorCheck.ERROR).also { it[offsets.EMERGENCY] = 1 },
+        )
+
+        persister.persistStatusAnalysis(state, emergency)
+        Thread.sleep(300)
+        saves.single().resolveDate = java.time.LocalDateTime.now().minusMinutes(1)
+        persister.persistStatusAnalysis(state, emergency)
+        Thread.sleep(300)
+
         assertEquals(2, saves.distinct().size)
     }
 

@@ -10,8 +10,6 @@ internal fun textOf(value: String?): String = value?.trim().orEmpty()
 
 /** 장애 유형. 선언 순서가 화면 표시 순서다. */
 enum class FaultType(val code: String, val label: String) {
-    FIRE("fire", "화재 경보"),
-    EMERGENCY("emergency", "비상"),
     MOTOR("motor", "모터 오류"),
     COMM("comm", "통신 오류"),
     SENSOR("sensor", "센서 오류"),
@@ -24,19 +22,21 @@ enum class FaultType(val code: String, val label: String) {
         /** `DataReceiveAnalysisRepository.countFaultsByLane`의 분류식과 같은 우선순위를 유지해야 한다. */
         fun of(row: DataReceiveAnalysis): FaultType = when {
             textOf(row.analDataObjectCode) == POWER_OFF_OBJECT_CODE -> POWER
-            textOf(row.descGateStatus07).isNotEmpty() -> FIRE
             textOf(row.descGateStatus10).contains("MOTOR", ignoreCase = true) ||
                 textOf(row.descGateStatus11).contains("MOTOR", ignoreCase = true) -> MOTOR
             textOf(row.descGateStatus09).contains("COMMUNICATION", ignoreCase = true) -> COMM
-            !row.hasErrorEvent && textOf(row.descGateStatus12).isNotEmpty() -> EMERGENCY
             else -> SENSOR
         }
 
         /** 표시할 장애가 있는 행인지. `err_type`은 정상 상태에서도 3일 수 있어 그것만으로 판단하지 않는다. */
         fun isFault(row: DataReceiveAnalysis): Boolean =
             row.errType == 3 &&
-                (textOf(row.analDataObjectCode) == POWER_OFF_OBJECT_CODE || row.hasErrorEvent ||
-                    textOf(row.descGateStatus07).isNotEmpty() || textOf(row.descGateStatus12).isNotEmpty())
+                (textOf(row.analDataObjectCode) == POWER_OFF_OBJECT_CODE || row.hasErrorEvent)
+
+        /** 화재·비상 경보가 있는 행인지. 장애가 아니라 이벤트지만 운영자가 해제해야 끝난다. */
+        fun isAlarm(row: DataReceiveAnalysis): Boolean =
+            row.errType == 3 &&
+                (textOf(row.descGateStatus07).isNotEmpty() || textOf(row.descGateStatus12).isNotEmpty())
 
         /** 장애 내용. 장비가 남긴 설명을 모두 이어 붙이고, 없으면 유형 이름을 쓴다. */
         fun describe(row: DataReceiveAnalysis): String {
@@ -60,12 +60,15 @@ enum class EventType(val code: String, val label: String, val text: (DataReceive
     LONG_STAY("03", "장시간 대기", { it.descGateStatus03 }),
     ANTI_PASS("04", "ANTI-PASS", { it.descGateStatus04 }),
     REMOCON("06", "REMOCON", { it.descGateStatus06 }),
-    FIRE("07", "화재 경보", { it.descGateStatus07 }),
+    FIRE("07", "화재·비상", { alarmText(it) }),
     POWER_RESET("08", "전원 리셋", { it.descGateStatus08 }),
-    EMERGENCY("12", "비상", { it.descGateStatus12 }),
     ;
 
     companion object {
         fun of(row: DataReceiveAnalysis): List<EventType> = entries.filter { textOf(it.text(row)).isNotEmpty() }
     }
 }
+
+/** 화재(07)·비상(12) 설명을 합친다. 둘 다 없으면 빈 문자열이다. */
+internal fun alarmText(row: DataReceiveAnalysis): String =
+    listOf(row.descGateStatus07, row.descGateStatus12).map(::textOf).filter { it.isNotEmpty() }.joinToString(", ")

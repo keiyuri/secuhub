@@ -44,7 +44,7 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
         val current = gate()
         val old = entityManager.persistAndFlush(GateGroup(location = GateLocation(locName = "별관").let(entityManager::persistAndFlush), grpName = "2층"))
         val oldId = requireNotNull(old.grpId)
-        entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { grpId = oldId })
+        fault { descOperation01 = "S01"; grpId = oldId }
         entityManager.clear()
 
         val counts = repository.countOpenFaultsByGroup(listOf(current, oldId), SINCE)
@@ -53,7 +53,7 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
     }
 
     @Test
-    fun `장애 설명이 없는 상태 행은 세지 않고 센서 모터 장애와 화재만 센다`() {
+    fun `장애 설명이 없는 상태 행은 세지 않고 화재는 장애가 아니라 경보로 센다`() {
         val group = gate()
         entityManager.persistAndFlush(sample())
         entityManager.persistAndFlush(sample(fire = "FIRE ALARM"))
@@ -65,19 +65,43 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
 
         val result = repository.countOpenFaultsByGroup(listOf(group), SINCE)
 
-        assertEquals(2L, (result.single()[1] as Number).toLong())
+        assertEquals(1L, (result.single()[1] as Number).toLong())
+        assertEquals(1L, (repository.countOpenAlarmsByGroup(listOf(group), SINCE).single()[1] as Number).toLong())
     }
 
     @Test
-    fun `이벤트로 분류된 화재도 목록과 알림에 나온다`() {
+    fun `확인 표시 열은 있는 DB에서만 읽는다`() {
+        val row = entityManager.persistAndFlush(sample())
+        assertEquals(0L, repository.countFireCloseColumn())
+
+        val jdbc = entityManager.entityManager
+        jdbc.createNativeQuery("ALTER TABLE tb_data_rcv_anal ADD COLUMN fire_close_yn CHAR(1) DEFAULT 'N'").executeUpdate()
+        try {
+            jdbc.createNativeQuery("UPDATE tb_data_rcv_anal SET fire_close_yn = 'Y' WHERE anal_id = ${row.analId}").executeUpdate()
+            assertEquals(1L, repository.countFireCloseColumn())
+            assertEquals("Y", repository.findFireCloseYn(requireNotNull(row.analId), row.analDate))
+        } finally {
+            // DDL이 트랜잭션을 커밋하므로 다른 시험에 남지 않게 행과 열을 직접 지운다.
+            jdbc.createNativeQuery("DELETE FROM tb_data_rcv_anal WHERE anal_id = ${row.analId}").executeUpdate()
+            jdbc.createNativeQuery("ALTER TABLE tb_data_rcv_anal DROP COLUMN fire_close_yn").executeUpdate()
+        }
+    }
+
+    @Test
+    fun `화재와 비상은 장애 목록에 없고 알림과 경보 레인에 나온다`() {
         gate()
         entityManager.persistAndFlush(sample().apply { analTp = "EVT" })
         val fire = entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { analTp = "EVT" })
         entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { analTp = "EVT"; resolveYn = "Y" })
         entityManager.clear()
 
-        assertEquals(listOf(fire.analId), openFaults())
-        assertEquals(listOf(fire.analId), repository.findNewUnresolvedErrors(0L, page).map { it.analId })
+        val emergency = entityManager.persistAndFlush(sample().apply { analTp = "EVT"; descGateStatus12 = "EMERGENCY" })
+        entityManager.clear()
+
+        assertEquals(emptyList<Long?>(), openFaults())
+        assertEquals(listOf(fire.analId, emergency.analId), repository.findNewUnresolvedErrors(0L, page).map { it.analId })
+        assertEquals(1, repository.findAlarmLanes(SINCE).size)
+        assertEquals(1, repository.findBurningLanes(SINCE).size)
     }
 
     @Test
@@ -105,7 +129,10 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
         assertEquals(0, repository.countFaultsByLane(SINCE).size)
         // 지도 마커와 최근 목록도 같은 기준이어야 배너가 "정상"인데 장애가 보이는 일이 없다.
         assertEquals(0, repository.countOpenFaultsByGroup(listOf(group), SINCE).size)
-        assertEquals(listOf(event.analId), repository.findActivities(SINCE, false, emptyList(), page).map { it.analId })
+        // 화재는 다른 이벤트처럼 이력에 남지만, 쓰지 않는 장치라 경보로는 잡지 않는다.
+        assertEquals(2, repository.findActivities(SINCE, false, emptyList(), page).size)
+        assertEquals(event.analId, repository.findActivities(SINCE, false, emptyList(), page).first().analId)
+        assertEquals(0, repository.findAlarmLanes(SINCE).size)
     }
 
     @Test
@@ -132,10 +159,11 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
         val fire = entityManager.persistAndFlush(sample(fire = "FIRE ALARM"))
         entityManager.clear()
 
-        val count = repository.resolvePowerErrors("192.168.0.10", 1, SINCE, UNTIL, "SYSTEM", LocalDateTime.now(), true)
+        val count = repository.resolvePowerErrors("192.168.0.10", 1, SINCE, UNTIL, "SYSTEM", LocalDateTime.now())
 
         assertEquals(1, count)
-        assertEquals(setOf(otherLane.analId, fire.analId), openFaults().toSet())
+        assertEquals(listOf(otherLane.analId), openFaults())
+        assertEquals("N", reload(fire).resolveYn)
     }
 
     private fun reload(row: DataReceiveAnalysis): DataReceiveAnalysis {
@@ -144,7 +172,7 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
     }
 
     @Test
-    fun `자동 해제는 화재나 비상이 함께 있는 행을 남기고 운영자 해제는 푼다`() {
+    fun `센서와 모터 해제는 화재나 비상이 함께 있는 행을 남긴다`() {
         gate()
         val motorOnly = entityManager.persistAndFlush(sample().apply { descGateStatus10 = "MAIN MOTOR ERROR" })
         val withFire = entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { descGateStatus10 = "MAIN MOTOR ERROR" })
@@ -153,11 +181,12 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
         )
         val now = LocalDateTime.now()
 
-        assertEquals(1, repository.resolveMotorErrors("192.168.0.10", 1, SINCE, UNTIL, "SYSTEM", now, true))
-        assertEquals(0, repository.resolveSensorErrors("192.168.0.10", 1, SINCE, UNTIL, "SYSTEM", now, true))
+        assertEquals(1, repository.resolveMotorErrors("192.168.0.10", 1, SINCE, UNTIL, "SYSTEM", now))
+        assertEquals(0, repository.resolveSensorErrors("192.168.0.10", 1, SINCE, UNTIL, "SYSTEM", now))
         assertEquals(listOf("Y", "N", "N"), listOf(motorOnly, withFire, withEmergency).map { reload(it).resolveYn })
 
-        assertEquals(2, repository.resolveMotorErrors("192.168.0.10", 1, SINCE, UNTIL, "admin", now, false))
+        // 운영자 리셋이어도 부분 리셋은 화재·비상을 확인한 것이 아니다.
+        assertEquals(0, repository.resolveMotorErrors("192.168.0.10", 1, SINCE, UNTIL, "admin", now))
     }
 
     @Test
@@ -171,11 +200,13 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
         assertEquals("N" to at, reload(fire).let { it.resolveYn to it.resolveDate })
         assertEquals(null, reload(emergency).resolveDate)
         assertEquals(0, repository.markFireEmergencyEnded("192.168.0.10", 1, SINCE, true, false, false, at.plusHours(1)))
-        assertEquals(0, repository.closeConfirmedFireEmergency("192.168.0.10", 1, SINCE, true, true, at))
 
-        assertEquals(1, repository.resolveEndedFireEmergency("192.168.0.10", 1, SINCE, "admin", at.plusHours(2)))
+        assertEquals(1, repository.clearEndedFireEmergency("192.168.0.10", 1, SINCE, "admin", at.plusHours(2), listOf(-1L), SINCE))
         assertEquals("Y" to "admin", reload(fire).let { it.resolveYn to it.resolveUser })
         assertEquals("N", reload(emergency).resolveYn)
+        // 해제 뒤 남은 것을 알릴 때 쓴다. 켜져 있는 비상 1건만 남는다.
+        assertEquals(1L, repository.countOpenFireEmergency("192.168.0.10", 1))
+        assertEquals(0L, repository.countOpenFireEmergency("192.168.0.10", 2))
     }
 
     @Test
@@ -194,36 +225,60 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
     }
 
     @Test
-    fun `신호가 켜진 동안 확인한 화재 비상은 그 행의 신호가 모두 꺼질 때 마감한다`() {
+    fun `화재와 비상이 한 행에 있으면 둘 다 꺼져야 종료로 적는다`() {
         gate()
         val both = entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { descGateStatus12 = "EMERGENCY" })
         val at = LocalDateTime.of(2026, 12, 22, 1, 0)
 
-        assertEquals(1, repository.confirmFireEmergency("192.168.0.10", 1, SINCE, "admin"))
-        assertEquals("N", reload(both).resolveYn)
-        assertEquals(0, repository.closeConfirmedFireEmergency("192.168.0.10", 1, SINCE, true, false, at))
-        assertEquals(1, repository.closeConfirmedFireEmergency("192.168.0.10", 1, SINCE, true, true, at))
-        assertEquals("Y" to "admin", reload(both).let { it.resolveYn to it.resolveUser })
+        assertEquals(0, repository.markFireEmergencyEnded("192.168.0.10", 1, SINCE, true, false, true, at))
+        assertEquals(null, reload(both).resolveDate)
+        assertEquals(1, repository.markFireEmergencyEnded("192.168.0.10", 1, SINCE, true, true, true, at))
+        assertEquals("N" to at, reload(both).let { it.resolveYn to it.resolveDate })
     }
 
     @Test
-    fun `게이트 전체 리셋은 전원 장애도 풀지만 화재만 있는 행은 남긴다`() {
+    fun `게이트 전체 리셋은 전원 장애도 풀지만 화재가 있는 행은 남긴다`() {
         gate()
         entityManager.persistAndFlush(sample().apply { analDataObjectCode = "4E" })
         fault { descOperation01 = "S00" }
         val fire = entityManager.persistAndFlush(sample(fire = "FIRE ALARM"))
+        // 센서 장애가 섞인 화재 행은 경보 해제 길(신호 꺼짐·확인)로만 푼다.
+        val mixed = entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { descOperation01 = "S00" })
         entityManager.clear()
 
         assertEquals(2, repository.resolveAllErrors("192.168.0.10", 1, SINCE, UNTIL, "admin", LocalDateTime.now()))
-        assertEquals(listOf(fire.analId), openFaults())
+        assertEquals(listOf("N", "N"), listOf(fire, mixed).map { reload(it).resolveYn })
+    }
+
+    @Test
+    fun `화재 비상 해제는 신호가 꺼진 행만 풀고 지정한 미확인 행은 남긴다`() {
+        gate()
+        val off = LocalDateTime.of(2026, 12, 22, 1, 0)
+        val unconfirmed = entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { resolveDate = off })
+        val confirmed = entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { resolveDate = off })
+        val ringing = entityManager.persistAndFlush(sample(fire = "FIRE ALARM"))
+
+        assertEquals(1, repository.clearEndedFireEmergency("192.168.0.10", 1, SINCE, "admin", off.plusHours(1), listOf(unconfirmed.analId!!), SINCE))
+        assertEquals(listOf("N", "Y", "N"), listOf(unconfirmed, confirmed, ringing).map { reload(it).resolveYn })
+    }
+
+    @Test
+    fun `7일 넘게 갱신 없는 화재 비상은 종료 시각이 없어도 해제한다`() {
+        gate()
+        // 더 갱신되지 않는 행은 종료 시각이 영영 적히지 않는다.
+        val stale = entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { analDate = "202612142359" })
+        val ringing = entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { analDate = SINCE })
+
+        assertEquals(1, repository.clearEndedFireEmergency("192.168.0.10", 1, ALL, "admin", LocalDateTime.now(), listOf(-1L), SINCE))
+        assertEquals(listOf("Y", "N"), listOf(stale, ringing).map { reload(it).resolveYn })
     }
 
     @Test
     fun `권한 범위가 제한되면 그 레인의 장애와 이벤트만 읽는다`() {
         gate()
         gate(lane = 2)
-        val first = entityManager.persistAndFlush(sample(fire = "FIRE ALARM"))
-        entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { dtlLaneNo = 2 })
+        val first = fault { descOperation01 = "S01" }
+        fault { descOperation01 = "S01"; dtlLaneNo = 2 }
         entityManager.clear()
         val keys = listOf("192.168.0.10/1")
 
@@ -234,7 +289,7 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
     @Test
     fun `유형별로 발생과 해결을 나누어 세고 표시가 여럿이면 우선하는 유형 하나로 센다`() {
         gate()
-        entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { descGateStatus10 = "MAIN MOTOR ERROR" })
+        fault { descGateStatus07 = "FIRE ALARM"; descGateStatus10 = "MAIN MOTOR ERROR" }
         entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { resolveYn = "Y" })
         fault { descGateStatus11 = "SLAVE MOTOR ERROR" }
         fault { descGateStatus09 = "SUB BOARD COMMUNICATION ERROR" }
@@ -245,10 +300,8 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
 
         val counts = repository.countFaultsByLane(SINCE).associate { it.faultType to (it.total to it.resolved) }
 
-        assertEquals(
-            mapOf("fire" to (2L to 1L), "motor" to (1L to 0L), "comm" to (1L to 0L), "sensor" to (1L to 0L), "emergency" to (1L to 0L)),
-            counts,
-        )
+        // 화재·비상만 있는 행은 장애가 아니다. 모터 장애와 겹친 화재 행은 모터로 센다.
+        assertEquals(mapOf("motor" to (2L to 0L), "comm" to (1L to 0L), "sensor" to (1L to 0L)), counts)
     }
 
     @Test
@@ -260,7 +313,7 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
 
         val counts = repository.countEventsByLane(SINCE).single()
 
-        assertEquals(listOf(2L, 1L, 0L), listOf(counts.c01, counts.c02, counts.c12))
+        assertEquals(listOf(2L, 1L, 0L), listOf(counts.c01, counts.c02, counts.c07))
         assertEquals(2, repository.findActivities(SINCE, false, emptyList(), page).size)
     }
 
@@ -268,8 +321,8 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
     fun `최근 목록은 장애와 이벤트를 섞어 최신순으로 읽고 해결된 장애도 넣는다`() {
         gate()
         val event = event { descGateStatus02 = "TAILING"; analDate = "202612230000" }
-        val resolved = entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { resolveYn = "Y" })
-        val newest = entityManager.persistAndFlush(sample(fire = "FIRE ALARM").apply { analDate = "202612240000" })
+        val resolved = fault { descOperation01 = "S01"; resolveYn = "Y" }
+        val newest = event { descGateStatus07 = "FIRE ALARM"; analDate = "202612240000" }
         entityManager.persistAndFlush(sample())
         entityManager.clear()
 
@@ -310,5 +363,6 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
     private companion object {
         const val SINCE = "202612150000"
         const val UNTIL = "202612312359"
+        const val ALL = "000000000000"
     }
 }

@@ -36,6 +36,8 @@ data class GateTreeGroupNode(
     val details: List<GateTreeDetailNode>,
     /** 최근 7일의 미해결 장애 건수. 읽지 못하면 null이다. */
     val faults: Long? = 0,
+    /** 화재·비상 경보 중인 레인 수. 읽지 못하면 null이다. */
+    val alarms: Long? = 0,
 )
 
 data class GateTreeLocationNode(
@@ -136,6 +138,16 @@ class GateTreeService(
             }.onFailure { log.warn("게이트 트리의 장애 건수를 읽지 못했습니다.", it) }.getOrNull()
         }
 
+        val alarmsByGroup: Map<Long, Long>? = if (activeGrpIds.isEmpty()) {
+            emptyMap()
+        } else {
+            runCatching {
+                val from = LocalDate.now(clock).minusDays(7).format(DateTimeFormatter.BASIC_ISO_DATE) + "0000"
+                analysisRepository.countOpenAlarmsByGroup(activeGrpIds, from)
+                    .associate { (it[0] as Number).toLong() to (it[1] as Number).toLong() }
+            }.onFailure { log.warn("게이트 트리의 화재·비상 상태를 읽지 못했습니다.", it) }.getOrNull()
+        }
+
         return locations.map { loc ->
             val groups = groupsByLoc[loc.locId].orEmpty()
                 .sortedBy { it.grpId }
@@ -159,6 +171,7 @@ class GateTreeService(
                         grpName = grp.grpName,
                         details = details,
                         faults = faultsByGroup?.let { it[grp.grpId] ?: 0 },
+                        alarms = alarmsByGroup?.let { it[grp.grpId] ?: 0 },
                     )
                 }
             GateTreeLocationNode(

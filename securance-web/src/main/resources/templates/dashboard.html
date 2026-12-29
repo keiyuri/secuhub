@@ -259,6 +259,7 @@
               <li data-requires-node-type="dtl"><hr class="dropdown-divider"></li>
               <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="reset-system"><i class="bi bi-arrow-clockwise"></i> 시스템 리셋</a></li>
               <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="reset-motor"><i class="bi bi-arrow-clockwise"></i> 모터 리셋</a></li>
+              <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="clear-alarm"><i class="bi bi-check2-circle"></i> 화재·비상 해제</a></li>
               <li data-requires-node-type="dtl"><hr class="dropdown-divider"></li>
               <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="mode-change"><i class="bi bi-sliders"></i> 모드 변경</a></li>
               <li data-requires-node-type="dtl"><a class="dropdown-item" href="#" data-action="motor-setup"><i class="bi bi-gear"></i> 모터 설정</a></li>
@@ -309,7 +310,7 @@
               </div>
             </section>
             <p th:unless="${#lists.isEmpty(mapLocations)}" class="small text-muted mt-2 mb-0">
-              <span class="badge text-bg-danger">■ 장애(7일 미해결)</span> <span class="badge text-bg-dark">✕ 미연결</span>
+              <span class="badge text-bg-warning">▲ 화재·비상</span> <span class="badge text-bg-danger">■ 장애(7일 미해결)</span> <span class="badge text-bg-dark">✕ 미연결</span>
               <span class="badge text-bg-success">● 정상</span> <span class="badge text-bg-secondary">◌ 확인 불가</span>
             </p>
           </div>
@@ -364,7 +365,8 @@
                   <td th:text="|${row.deviceName.isEmpty() ? @ipDisplay.mask(row.dtlIp) : row.deviceName} · 레인 ${row.dtlLaneNo}|">장소</td>
                   <td><span class="badge" th:classappend="${row.fault ? 'text-bg-danger' : 'text-bg-info'}"
                             th:text="${row.fault ? '장애' : '이벤트'}">장애</span> <span th:text="${row.typeName}">유형</span>
-                    <span th:if="${row.fault}" class="small text-body-secondary" th:text="${row.resolved ? '해결' : '미해결'}">미해결</span></td>
+                    <span th:if="${row.fault}" class="small text-body-secondary" th:text="${row.resolved ? '해결' : '미해결'}">미해결</span>
+                    <span th:if="${row.alarm}" class="small fw-bold" th:text="${row.resolved ? '해제' : '미해제'}">미해제</span></td>
                 </tr>
               </tbody>
             </table>
@@ -393,7 +395,7 @@
     </div>
   </div>
 
-  <!-- #1 GateControl(장애 알림 팝업) / #17 Warning(화재 경고 팝업). 리셋 실행 버튼은
+  <!-- #1 GateControl(장애 알림 팝업) / #17 Warning(화재·비상 경고 팝업). 리셋 실행 버튼은
        GateControlApiController(/api/gate-control/reset)가 구현된 뒤부터 여기서도 호출한다
        (2026-08-11 B3 — 백엔드는 완성돼 있었는데 이 팝업만 배선이 안 돼 있었다). -->
   <div class="modal fade" id="rt-alert-modal" tabindex="-1" aria-hidden="true">
@@ -430,7 +432,8 @@
   <strong class="text-nowrap"><i class="bi bi-bell"></i> 알림</strong>
   <div class="rt-ticker flex-grow-1 rt-values" tabindex="0">
     <div id="rt-ticker" class="rt-ticker-track">
-      <span th:if="${system.problems.isEmpty() and (view.recentErrors == null or view.recentErrors.isEmpty())}">✓ 새 알림이 없습니다</span>
+      <span th:if="${system.problems.isEmpty() and view.summary.alarmLaneCount == 0 and (view.recentErrors == null or view.recentErrors.isEmpty())}">✓ 새 알림이 없습니다</span>
+      <span th:if="${view.summary.alarmLaneCount != null and view.summary.alarmLaneCount > 0}" th:text="|▲ 화재·비상 ${view.summary.alarmLaneCount}개 레인|">화재·비상</span>
       <span th:each="problem : ${system.problems}" th:text="|▲ ${problem}|">문제</span>
       <span th:each="row : ${view.recentErrors}"
             th:text="|■ ${row.occurredAt} ${row.deviceName.isEmpty() ? @ipDisplay.mask(row.dtlIp) : row.deviceName} ${row.description}|">장애</span>

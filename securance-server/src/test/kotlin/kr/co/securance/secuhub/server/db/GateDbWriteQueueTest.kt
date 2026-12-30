@@ -681,6 +681,142 @@ class GateDbWriteQueueTest {
     }
 
     @Test
+    fun `버려진 DB 호출이 블로킹 풀을 다 써도 대체 저장은 종료 전에 끝난다`() {
+        val queue = GateDbWriteQueue(shardCount = 1, blockingPoolSize = 1)
+        val release = CountDownLatch(1)
+        val fallbackRan = CountDownLatch(1)
+        queue.enqueue(
+            GateDbWriteTask(
+                partitionKey = "192.168.0.61",
+                operationName = "HUNG",
+                maxAttempts = 1,
+                timeout = 100.milliseconds,
+                onDropOrFinalFailure = { fallbackRan.countDown() },
+            ) { release.await() },
+        )
+
+        try {
+            queue.shutdown()
+            assertEquals(0, fallbackRan.count, "최종 실패한 작업의 대체 저장이 멈춘 DB 호출 뒤에서 기다리다 사라졌다")
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `종료는 진행 중인 대체 저장이 끝날 때까지 기다린다`() {
+        val queue = GateDbWriteQueue(shardCount = 1)
+        val fallbackStarted = CountDownLatch(1)
+        val saved = AtomicInteger(0)
+        queue.enqueue(
+            GateDbWriteTask(
+                partitionKey = "192.168.0.62",
+                operationName = "SLOW_FALLBACK",
+                maxAttempts = 1,
+                onDropOrFinalFailure = {
+                    fallbackStarted.countDown()
+                    Thread.sleep(500)
+                    saved.incrementAndGet()
+                },
+            ) { throw RuntimeException("DB 오류") },
+        )
+        assertTrue(fallbackStarted.await(2, TimeUnit.SECONDS))
+
+        queue.shutdown()
+
+        assertEquals(1, saved.get(), "대체 저장 도중에 종료가 끝나면 프로세스와 함께 기록이 사라진다")
+    }
+
+    @Test
+    fun `종료 뒤에 들어온 작업도 대체 저장을 거친다`() {
+        val queue = GateDbWriteQueue(shardCount = 1)
+        queue.shutdown()
+        val fallbackRan = CountDownLatch(1)
+
+        queue.enqueue(
+            GateDbWriteTask(
+                partitionKey = "192.168.0.63",
+                operationName = "AFTER_SHUTDOWN",
+                onDropOrFinalFailure = { fallbackRan.countDown() },
+            ) { },
+        )
+
+        assertTrue(fallbackRan.await(2, TimeUnit.SECONDS), "종료 뒤 등록한 작업의 완료를 기다리는 쪽이 영원히 멈춘다")
+    }
+
+    @Test
+    fun `DB를 기다리는 대체 저장이 앞에 있어도 종료 때 파일 보존은 끝난다`() {
+        val queue = GateDbWriteQueue(shardCount = 1, blockingPoolSize = 1)
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val fileSaved = CountDownLatch(1)
+        queue.enqueue(
+            GateDbWriteTask(partitionKey = "192.168.0.64", operationName = "HUNG", timeout = 60.seconds) {
+                started.countDown()
+                release.await()
+            },
+        )
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        repeat(3) {
+            queue.enqueue(
+                GateDbWriteTask(
+                    partitionKey = "192.168.0.64",
+                    operationName = "OUTBOX",
+                    fallbackUsesDb = true,
+                    onDropOrFinalFailure = { release.await() },
+                ) { },
+            )
+        }
+        queue.enqueue(
+            GateDbWriteTask(
+                partitionKey = "192.168.0.64",
+                operationName = "FILE",
+                onDropOrFinalFailure = { fileSaved.countDown() },
+            ) { },
+        )
+
+        try {
+            queue.shutdown()
+            assertEquals(0, fileSaved.count, "DB 장애 중 통행량 대체 저장이 제한 시간을 다 써 게이트 로그가 사라졌다")
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `종료는 대체 저장이 새로 만든 대체 저장도 기다린다`() {
+        val queue = GateDbWriteQueue(shardCount = 1)
+        val firstStarted = CountDownLatch(1)
+        val saved = AtomicInteger(0)
+        queue.enqueue(
+            GateDbWriteTask(
+                partitionKey = "192.168.0.65",
+                operationName = "FIRST",
+                maxAttempts = 1,
+                onDropOrFinalFailure = {
+                    firstStarted.countDown()
+                    Thread.sleep(500)
+                    queue.enqueue(
+                        GateDbWriteTask(
+                            partitionKey = "192.168.0.65",
+                            operationName = "NESTED",
+                            onDropOrFinalFailure = {
+                                Thread.sleep(300)
+                                saved.incrementAndGet()
+                            },
+                        ) { },
+                    )
+                },
+            ) { throw RuntimeException("DB 오류") },
+        )
+        assertTrue(firstStarted.await(2, TimeUnit.SECONDS))
+
+        queue.shutdown()
+
+        assertEquals(1, saved.get(), "종료 중 늦게 들어온 작업의 대체 저장이 끝나기 전에 종료됐다")
+    }
+
+    @Test
     fun `쌓인 작업 수는 처리 중인 작업을 빼고 세고 다 처리하면 0이 된다`() {
         val queue = GateDbWriteQueue(shardCount = 1)
         val started = CountDownLatch(1)
@@ -696,5 +832,41 @@ class GateDbWriteQueueTest {
         assertEquals(0, queue.pendingCount())
 
         queue.shutdown()
+    }
+
+    @Test
+    fun `DB 대체 저장은 상한까지만 쌓이고 파일 보존은 상한과 무관하게 실행된다`() {
+        val queue = GateDbWriteQueue(shardCount = 1, maxPendingDbFallbacks = 2)
+        val release = CountDownLatch(1)
+        val dbSaved = AtomicInteger(0)
+        val fileSaved = CountDownLatch(1)
+        fun failing(name: String, usesDb: Boolean, fallback: suspend () -> Unit) = GateDbWriteTask(
+            partitionKey = "192.168.0.66",
+            operationName = name,
+            maxAttempts = 1,
+            fallbackUsesDb = usesDb,
+            onDropOrFinalFailure = fallback,
+        ) { throw RuntimeException("DB 오류") }
+
+        try {
+            repeat(5) {
+                queue.enqueue(failing("OUTBOX", usesDb = true) { release.await(); dbSaved.incrementAndGet() })
+            }
+            queue.enqueue(failing("FILE", usesDb = false) { fileSaved.countDown() })
+
+            assertTrue(fileSaved.await(5, TimeUnit.SECONDS), "DB 대체 저장이 밀렸다고 파일 보존까지 버려졌다")
+            assertEquals(3, queue.fallbackDiscardedCount(), "DB 장애 중 대체 저장이 상한 없이 메모리에 쌓인다")
+        } finally {
+            release.countDown()
+        }
+        // 밀린 저장이 끝나면 자리가 비어 다시 받아야 한다.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (dbSaved.get() < 2 && System.nanoTime() < deadline) Thread.sleep(10)
+        Thread.sleep(100)
+        queue.enqueue(failing("OUTBOX", usesDb = true) { dbSaved.incrementAndGet() })
+        queue.shutdown()
+
+        assertEquals(3, dbSaved.get(), "DB가 복구된 뒤에도 대체 저장을 계속 버린다")
+        assertEquals(3, queue.fallbackDiscardedCount())
     }
 }

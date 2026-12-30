@@ -91,7 +91,7 @@ interface OprStatusRepository : JpaRepository<OprStatus, OprStatusId> {
 
     /**
      * [kr.co.securance.secuhub.server.db.OprStatusPersister]가 새 분(分) 버킷을 INSERT하기 전에
-     * "직전 값"을 조회하는 용도 — 레거시 `usp_process_status`의 PREV 조회(최근 24시간 이내,
+     * "직전 값"을 조회하는 용도 — 레거시 `usp_process_status`의 PREV 조회(기간 제한 없이
      * 현재 분보다 이전 레코드 중 가장 최신 1건)와 동일하다. [Pageable]로 1건만 받는다(JPQL은
      * `LIMIT`을 직접 못 쓴다).
      */

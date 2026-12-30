@@ -216,6 +216,22 @@ class OprStatusPersisterTest {
         assertEquals(false, saved.processed)
     }
 
+    @Test
+    fun `통행량 대체 저장은 DB를 쓰는 작업으로 등록해 누적 상한과 파일 보존 분리를 적용받는다`() {
+        val tasks = mutableListOf<GateDbWriteTask>()
+        val queue = object : GateDbWriteQueue(shardCount = 1) {
+            override fun enqueue(task: GateDbWriteTask) {
+                tasks += task
+            }
+        }
+        val persister = OprStatusPersister(queue, mock(OprStatusRepository::class.java), mock(OprStatusOutboxRepository::class.java))
+
+        persister.persistOprStatus(newState("192.168.0.24"), statusPacket(laneBlock(laneNo = 1, total = 100, door = 10, inCount = 60)))
+        queue.shutdown()
+
+        assertEquals(listOf(true), tasks.map { it.fallbackUsesDb }, "표시가 빠지면 DB 장애 중 대체 저장이 상한 없이 쌓인다")
+    }
+
     // ── replayOutboxEntry (코드 리뷰 지적 R-2) ─────────────────────────
 
     private fun outboxEntry(dtlIp: String = "192.168.0.30") = OprStatusOutbox(

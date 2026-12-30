@@ -28,5 +28,7 @@ class GateMetrics(
             .description("큐가 가득 차 버려진 작업 수").register(registry)
         FunctionCounter.builder("securance.db.write.failed", writeQueue) { it.finalFailureCount().toDouble() }
             .description("재시도를 모두 쓰고도 저장하지 못한 작업 수").register(registry)
+        FunctionCounter.builder("securance.db.write.fallback.discarded", writeQueue) { it.fallbackDiscardedCount().toDouble() }
+            .description("대체 저장이 상한까지 쌓여 버린 작업 수").register(registry)
     }
 }

@@ -1,5 +1,7 @@
 package kr.co.securance.secuhub.server.db
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
@@ -18,6 +20,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -41,12 +44,14 @@ data class GateDbWriteTask(
      * 호출부(예: `OprStatusPersister`의 통행량 집계)만 채워 넣는다 — 지정하지 않으면 예전과 동일하게
      * 로그+카운터만 남기고 그대로 유실된다.
      *
-     * [execute]와 마찬가지로 [blockingDispatcher]에서 실행되므로(드롭 시점엔 [enqueue] 호출 스레드,
+     * [execute]와 분리된 실행기에서 실행되므로(드롭 시점엔 [enqueue] 호출 스레드,
      * 최종 실패 시점엔 샤드 워커 코루틴을 막지 않는다), 이 콜백 안에서 블로킹 DB 호출을 해도 안전하다.
      * 이 콜백 자체가 던지는 예외는 로그만 남기고 삼킨다 — durable 저장조차 실패하는 경우(예: DB
      * 완전 다운)는 원본 쓰기도 어차피 실패했을 상황이라 이중 장애이며, 더 할 수 있는 게 없다.
      */
     val onDropOrFinalFailure: (suspend () -> Unit)? = null,
+    /** [onDropOrFinalFailure]가 DB를 쓰면 true. DB 장애 때 멈추므로 파일 보존 같은 다른 대체 저장과 실행기를 나눈다. */
+    val fallbackUsesDb: Boolean = false,
     // 기존 호출부 전부가 `GateDbWriteTask(...) { ... }` 트레일링 람다 문법으로 execute를 채우므로,
     // execute는 반드시 마지막 파라미터여야 한다(트레일링 람다는 항상 마지막 파라미터에 대응된다).
     val execute: suspend () -> Unit,
@@ -206,6 +211,8 @@ open class GateDbWriteQueue(
      * 나머지 샤드의 정상적인 시도가 스레드 부족으로 큐잉되지 않는다.
      */
     blockingPoolSize: Int = shardCount * 4,
+    /** DB를 쓰는 대체 저장이 실행을 기다리며 쌓일 수 있는 상한. 넘으면 저장하지 않고 [fallbackDiscardedCount]만 올린다. */
+    private val maxPendingDbFallbacks: Int = 10_000,
 ) {
     private val logger = LoggerFactory.getLogger(GateDbWriteQueue::class.java)
 
@@ -230,6 +237,20 @@ open class GateDbWriteQueue(
         Thread(runnable, "gate-db-write-blocking-${blockingThreadCounter.incrementAndGet()}").apply { isDaemon = true }
     }
     private val blockingDispatcher = blockingExecutor.asCoroutineDispatcher()
+
+    // DB 장애 때는 블로킹 풀이 버려진 호출로 찬다. 대체 저장이 그 뒤에서 기다리지 않도록 실행기를 나눈다.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val fallbackDispatcher = Dispatchers.IO.limitedParallelism(shardCount)
+
+    // DB를 쓰는 대체 저장은 커넥션 풀을 화면 조회와 나눠 쓰므로 샤드 수까지만 동시에 실행한다.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val dbFallbackDispatcher = Dispatchers.IO.limitedParallelism(shardCount)
+
+    private val pendingDbFallbacks = AtomicInteger(0)
+    private val fallbackDiscardedCount = AtomicLong(0)
+
+    /** 아직 끝나지 않은 대체 저장. [shutdown]이 프로세스가 끝나기 전에 기다린다. */
+    private val fallbackJobs = ConcurrentHashMap.newKeySet<Job>()
 
     /**
      * 샤드별 "현재" 감독 코루틴 — 각각 [scope](SupervisorJob 보유)의 직접 자식으로 걸어 서로
@@ -256,7 +277,8 @@ open class GateDbWriteQueue(
         if (result.isFailure) {
             pendingCount.decrementAndGet()
             droppedCount.incrementAndGet()
-            logger.error("DB 쓰기 큐가 가득 차 작업을 드롭했습니다: shard={}, op={}", shardIndex, task.operationName)
+            val reason = if (result.isClosed) "DB 쓰기 큐가 종료되어" else "DB 쓰기 큐가 가득 차"
+            logger.error("{} 작업을 드롭했습니다: shard={}, op={}", reason, shardIndex, task.operationName)
             runFallback(task, shardIndex)
         }
     }
@@ -268,6 +290,9 @@ open class GateDbWriteQueue(
 
     /** maxAttempts를 모두 소진하고도 끝내 실패한 작업의 누적 건수. */
     fun finalFailureCount(): Long = finalFailureCount.get()
+
+    /** DB 대체 저장이 상한까지 쌓여 저장하지 못하고 버린 누적 건수. */
+    fun fallbackDiscardedCount(): Long = fallbackDiscardedCount.get()
 
     fun shutdown() {
         shards.forEach { it.close() }
@@ -323,28 +348,25 @@ open class GateDbWriteQueue(
     }
 
     /**
-     * 끝내지 못한 작업의 대체 저장. DB 장애 중에는 블로킹 풀이 버려진 호출로 차 있을 수 있어 [Dispatchers.IO]에서
-     * 돌리고, 종료가 무한정 늘어지지 않게 전체 시간에 상한을 둔다.
+     * 끝내지 못한 작업의 대체 저장. 최종 실패로 이미 시작된 대체 저장([fallbackJobs])도 함께 기다린다 — 기다리지 않으면
+     * 프로세스와 함께 사라진다. 종료가 무한정 늘어지지 않게 전체 시간에 상한을 둔다.
      */
     private fun saveRemaining() {
         val pending = ArrayList<GateDbWriteTask>(interruptedTasks)
         shards.forEach { shard ->
             while (true) pending.add(shard.tryReceive().getOrNull() ?: break)
         }
-        val withFallback = pending.filter { it.onDropOrFinalFailure != null }
-        if (withFallback.isEmpty()) return
-        var saved = 0
+        // 차례로 하면 DB 연결을 기다리는 한 건이 제한 시간을 다 써 뒤의 파일 보존까지 사라진다.
+        pending.forEach { runFallback(it, shardIndexOf(it.partitionKey)) }
         runBlocking {
             withTimeoutOrNull(SHUTDOWN_FALLBACK_TIMEOUT_MILLIS) {
-                for (task in withFallback) {
-                    val result = scope.async(Dispatchers.IO) { runCatching { task.onDropOrFinalFailure?.invoke() } }.await()
-                    result.onFailure { logger.error("종료 중 대체 저장 실패: op={}", task.operationName, it) }
-                    saved++
-                }
+                // 기다리는 동안 늦게 들어온 작업의 대체 저장이 더해질 수 있다.
+                while (fallbackJobs.isNotEmpty()) fallbackJobs.toList().joinAll()
             }
         }
-        if (saved < withFallback.size) {
-            logger.error("종료 대기 시간 안에 대체 저장을 끝내지 못했습니다: 남은 작업 {}건", withFallback.size - saved)
+        val unfinished = fallbackJobs.count { it.isActive }
+        if (unfinished > 0) {
+            logger.error("종료 대기 시간 안에 대체 저장을 끝내지 못했습니다: 남은 작업 {}건", unfinished)
         }
     }
 
@@ -501,14 +523,27 @@ open class GateDbWriteQueue(
     }
 
     /**
-     * [GateDbWriteTask.onDropOrFinalFailure]가 지정돼 있으면 [blockingDispatcher]에서 실행한다.
+     * [GateDbWriteTask.onDropOrFinalFailure]가 지정돼 있으면 [fallbackDispatcher](DB를 쓰면 [dbFallbackDispatcher])에서 실행한다.
      * 드롭 경로([enqueue])에서 호출될 때는 호출 스레드(Netty 이벤트루프 등)를, 최종 실패 경로
      * ([runShardWorker])에서 호출될 때는 샤드 워커 코루틴을 막지 않기 위해 항상 별도 launch로
      * 던지고 완료를 기다리지 않는다 — 어느 쪽도 이 fallback 저장 때문에 지연되어서는 안 된다.
      */
     private fun runFallback(task: GateDbWriteTask, shardIndex: Int) {
         val fallback = task.onDropOrFinalFailure ?: return
-        scope.launch(blockingDispatcher) {
+        // DB 장애가 길면 처리보다 빨리 쌓인다. 힙이 차면 프로세스가 끝나 게이트 연결까지 모두 끊기므로, 통행량 일부를 버리는 쪽을 택한다.
+        if (task.fallbackUsesDb && pendingDbFallbacks.incrementAndGet() > maxPendingDbFallbacks) {
+            pendingDbFallbacks.decrementAndGet()
+            val discarded = fallbackDiscardedCount.incrementAndGet()
+            // 장애 중에는 패킷마다 발생하므로 전부 남기면 장애 시작 시점의 로그가 밀려난다.
+            if (discarded % DISCARD_LOG_INTERVAL == 1L) {
+                logger.error(
+                    "DB 대체 저장이 상한({}건)까지 쌓여 저장하지 않고 버립니다: 누적 {}건, shard={}, op={}",
+                    maxPendingDbFallbacks, discarded, shardIndex, task.operationName,
+                )
+            }
+            return
+        }
+        val job = scope.launch(if (task.fallbackUsesDb) dbFallbackDispatcher else fallbackDispatcher) {
             try {
                 fallback()
             } catch (ex: CancellationException) {
@@ -519,6 +554,11 @@ open class GateDbWriteQueue(
                     shardIndex, task.operationName, ex,
                 )
             }
+        }
+        fallbackJobs.add(job)
+        job.invokeOnCompletion {
+            fallbackJobs.remove(job)
+            if (task.fallbackUsesDb) pendingDbFallbacks.decrementAndGet()
         }
     }
 
@@ -557,6 +597,9 @@ open class GateDbWriteQueue(
         /** 종료 시 대기 작업을 비우는 상한 — 서비스 종료 제한 시간보다 짧게 둔다. */
         private const val SHUTDOWN_DRAIN_TIMEOUT_MILLIS = 5_000L
         private const val SHUTDOWN_FALLBACK_TIMEOUT_MILLIS = 5_000L
+
+        /** 버린 대체 저장을 로그로 남기는 간격(건). */
+        private const val DISCARD_LOG_INTERVAL = 1_000L
 
         /**
          * [shutdown]이 `activeWorkerJobs`의 슬롯 교체(ThreadDeath 후임)를 재확인하며 취소를

@@ -80,7 +80,7 @@ import java.time.format.DateTimeFormatter
  *
  * 지금은 [GateDbWriteTask.onDropOrFinalFailure]에 [saveOutboxFallback]을 연결해, 드롭/최종 실패
  * 시점에 UPSERT에 필요한 원시값을 `tb_opr_status_outbox`에 동기 저장한다([GateDbWriteQueue]가
- * 이 콜백을 [blockingDispatcher][GateDbWriteQueue]에서 실행하므로 호출 스레드는 막지 않는다).
+ * 이 콜백을 DB 쓰기와 분리된 실행기에서 실행하므로 호출 스레드는 막지 않는다).
  * `OprStatusOutboxReplayJob`(securance-scheduler)이 주기적으로 미처리 행을 읽어 [replayOutboxEntry]로
  * 원래 UPSERT를 재시도한다 — 재시도 자체가 다시 실패해도 outbox 행은 남아 있으니 다음 실행에서
  * 또 시도한다. 이 fallback 저장 자체가 실패하는 경우(DB 완전 다운 등 이중 장애)만 여전히 진짜
@@ -147,6 +147,7 @@ class OprStatusPersister(
                 GateDbWriteTask(
                     partitionKey = state.dtlIp,
                     operationName = "UpsertOprStatus(${state.dtlIp},$laneNo)",
+                    fallbackUsesDb = true,
                     onDropOrFinalFailure = {
                         saveOutboxFallback(
                             state.dtlIp, laneNo, dtlId, info.dtlType, dtlNo, info.locId, info.grpId,
@@ -166,8 +167,8 @@ class OprStatusPersister(
     }
 
     /**
-     * 드롭/최종 실패한 작업을 `tb_opr_status_outbox`에 동기 저장한다([GateDbWriteQueue.blockingDispatcher]에서
-     * 실행되므로 블로킹 JPA 호출이 안전하다). 이 저장 자체가 던지는 예외는 호출부([GateDbWriteQueue.runFallback])가
+     * 드롭/최종 실패한 작업을 `tb_opr_status_outbox`에 동기 저장한다([GateDbWriteQueue]의 대체 저장
+     * 실행기에서 실행되므로 블로킹 JPA 호출이 안전하다). 이 저장 자체가 던지는 예외는 호출부([GateDbWriteQueue.runFallback])가
      * 잡아 로그로 남기므로 여기서는 별도 처리하지 않는다.
      */
     private fun saveOutboxFallback(
@@ -340,7 +341,7 @@ class OprStatusPersister(
             return
         }
 
-        // 신규 분 버킷 — 최근 24시간 이내 직전 레코드를 PREV로 삼는다(없으면 0).
+        // 신규 분 버킷 — 기간 제한 없이 직전 레코드를 PREV로 삼는다(없으면 0).
         val prev = oprStatusRepository
             .findLatestBefore(dtlId, dtlIp, laneNo, dateKey, sinceDateKey, PageRequest.of(0, 1))
             .firstOrNull()

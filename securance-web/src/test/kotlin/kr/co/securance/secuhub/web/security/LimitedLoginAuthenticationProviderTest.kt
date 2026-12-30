@@ -1,8 +1,14 @@
 package kr.co.securance.secuhub.web.security
 
+import kr.co.securance.secuhub.domain.repository.AppUserRepository
+import org.mockito.ArgumentMatchers.anyString
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
+import org.springframework.dao.DataAccessResourceFailureException
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.security.authentication.BadCredentialsException
 import org.springframework.security.authentication.DisabledException
+import org.springframework.security.authentication.InternalAuthenticationServiceException
 import org.springframework.security.authentication.LockedException
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.core.userdetails.User
@@ -37,9 +43,17 @@ class LimitedLoginAuthenticationProviderTest {
         }
     }
 
+    private val aliceVariants = setOf("alıce", "alice\u200B", "ＡLICE", "Alice", "alice")
+
+    private val repository: AppUserRepository = mock(AppUserRepository::class.java).also { repository ->
+        `when`(repository.findStoredUserId(anyString())).thenAnswer { call ->
+            call.getArgument<String>(0).let { if (it in aliceVariants) "alice" else null }
+        }
+    }
+
     private val users = UserDetailsService { name ->
         when (name) {
-            "alice" -> User.withUsername(name).password("enc:right").authorities("ROLE_VIEW").build()
+            in aliceVariants -> User.withUsername("alice").password("enc:right").authorities("ROLE_VIEW").build()
             "off" -> User.withUsername(name).password("enc:right").authorities("ROLE_VIEW").disabled(true).build()
             else -> throw UsernameNotFoundException(name)
         }
@@ -51,6 +65,7 @@ class LimitedLoginAuthenticationProviderTest {
             override fun updatePassword(user: UserDetails, newPassword: String?): UserDetails = user
         },
         LoginAttemptService(settings = SecuritySettingsProperties(loginIpMaxFailures = ipLimit)),
+        repository,
     )
 
     private fun token(name: String, password: String, ip: String = "10.0.0.1") =
@@ -89,12 +104,36 @@ class LimitedLoginAuthenticationProviderTest {
     }
 
     @Test
+    fun `DB가 같은 계정으로 보는 아이디 변형은 한 계정으로 센다`() {
+        // DB 비교 규칙(collation)은 로케일마다 달라 문자 정규화만으로는 모두 따라갈 수 없다.
+        // 예: utf8mb4_general_ci에서 'ı'='i', 'ſ'='s', utf8mb4_uca1400_ai_ci에서는 폭 없는 문자를 무시한다.
+        val provider = provider()
+        aliceVariants.forEach {
+            assertFailsWith<BadCredentialsException> { provider.authenticate(token(it, "wrong")) }
+        }
+
+        assertFailsWith<LockedException> { provider.authenticate(token("alıce", "right")) }
+        assertFailsWith<LockedException> { provider.authenticate(token("alice", "right")) }
+        assertEquals(5, checks.get())
+    }
+
+    @Test
     fun `여러 계정을 바꿔 가며 실패해도 IP 한도에서 막힌다`() {
         val provider = provider(ipLimit = 3)
         repeat(3) { i -> assertFailsWith<BadCredentialsException> { provider.authenticate(token("ghost$i", "x")) } }
 
         assertFailsWith<LockedException> { provider.authenticate(token("alice", "right")) }
         assertNotNull(provider.authenticate(token("alice", "right", ip = "10.0.0.2")))
+    }
+
+    @Test
+    fun `아이디를 찾다가 DB가 끊기면 인증 오류로 알리고 실패로 세지 않는다`() {
+        val provider = provider()
+        `when`(repository.findStoredUserId("down")).thenThrow(DataAccessResourceFailureException("끊김"))
+
+        repeat(10) { assertFailsWith<InternalAuthenticationServiceException> { provider.authenticate(token("down", "x")) } }
+
+        assertNotNull(provider.authenticate(token("alice", "right")))
     }
 
     @Test

@@ -46,7 +46,8 @@ class LoginAttemptService(
     private val ips = LinkedHashMap<String, Attempt>(16, 0.75f, true)
 
     // DB의 user_id 비교(utf8mb4_general_ci)는 대소문자·악센트·뒤 공백을 구분하지 않는다 — 키를 통일하지
-    // 않으면 "Admin"이나 "àdmin"처럼 바꿔 입력해 잠금 횟수를 늘릴 수 있다.
+    // 않으면 "Admin"이나 "àdmin"처럼 바꿔 입력해 잠금 횟수를 늘릴 수 있다. 있는 계정은 호출부가 DB의 아이디로 바꿔
+    // 넘기므로(LimitedLoginAuthenticationProvider) 이 정규화는 없는 아이디의 키를 모으는 역할이다.
     // 길이를 자르는 것은 수 MB짜리 아이디를 여러 개 보내 메모리를 채우지 못하게 하기 위해서다.
     private fun keyOf(username: String): String =
         Normalizer.normalize(username.take(MAX_KEY_LENGTH).trimEnd(), Normalizer.Form.NFD)

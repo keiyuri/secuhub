@@ -95,7 +95,7 @@ class OprStatus(
     @Column(name = "opr_total_count")
     var totalCount: Long? = null,
 
-    /** 직전 레코드(전일 포함 최근 24시간 이내)의 누적 총 카운트 — delta 계산 기준값. */
+    /** 직전 레코드(기간 제한 없음)의 누적 총 카운트 — delta 계산 기준값. */
     @Column(name = "opr_before_total")
     var beforeTotal: Long? = null,
 

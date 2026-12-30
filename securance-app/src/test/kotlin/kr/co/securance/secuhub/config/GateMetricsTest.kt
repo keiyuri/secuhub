@@ -33,6 +33,7 @@ class GateMetricsTest {
         assertEquals(0.0, meters.get("securance.db.write.pending").gauge().value())
         assertEquals(1.0, meters.get("securance.db.write.failed").functionCounter().count())
         assertEquals(0.0, meters.get("securance.db.write.dropped").functionCounter().count())
+        assertEquals(0.0, meters.get("securance.db.write.fallback.discarded").functionCounter().count())
         queue.shutdown()
     }
 }

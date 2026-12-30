@@ -1,6 +1,6 @@
 # SR_Speed_Server 전환 계획
 
-레거시 윈도우 서비스(`D:\workspace\vstudio\Maintenance\GateControl\SR_Speed_Server`, C# .NET
+레거시 윈도우 서비스(`D:\workspace\App_Maint\vstudio\GateControl\SR_Speed_Server`, C# .NET
 Framework 4.8, 총 8,975줄)의 기능을 신규 `secuhub`(Kotlin/Spring Boot 멀티모듈)로 옮기는 작업의
 현황과 남은 범위를 정리한 문서. `SR_Speed_Client_전환_계획.md`와 같은 형식이다.
 

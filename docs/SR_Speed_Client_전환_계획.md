@@ -1,6 +1,6 @@
 # SR_Speed_Client 전환 계획
 
-레거시 WinForms 클라이언트(`D:\workspace\vstudio\Maintenance\GateControl\SR_Speed_Client`)의
+레거시 WinForms 클라이언트(`D:\workspace\App_Maint\vstudio\GateControl\SR_Speed_Client`)의
 20개 화면을 웹(`securance-web`)으로 전환하는 작업의 계획과 현황.
 
 > **문서 이력**: 최초에는 착수 전 설계서로 작성됐고(2026-08-06), Phase 1~7 구현이 진행되며

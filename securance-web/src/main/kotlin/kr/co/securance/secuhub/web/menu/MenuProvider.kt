@@ -1,5 +1,6 @@
 package kr.co.securance.secuhub.web.menu
 
+import kr.co.securance.secuhub.web.security.effectiveRoles
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Component
 
@@ -8,10 +9,11 @@ import org.springframework.stereotype.Component
 class MenuProvider {
     /** `SecurityConfig`가 막는 화면은 메뉴에도 보이지 않게 한다. */
     fun menu(): List<MenuNode> {
-        val roles = SecurityContextHolder.getContext().authentication?.authorities?.map { it.authority }.orEmpty().toSet()
-        val visible = allItems().filterNot { node ->
-            node is MenuNode.Item && REQUIRED_ROLE[node.href]?.let { it !in roles } == true
-        }
+        val roles = SecurityContextHolder.getContext().authentication.effectiveRoles()
+        fun allowed(node: MenuNode) = node !is MenuNode.Item || REQUIRED_ROLE[node.href]?.let { it in roles } != false
+        val visible = allItems()
+            .map { if (it is MenuNode.Group) it.copy(children = it.children.filter(::allowed)) else it }
+            .filter { allowed(it) && (it !is MenuNode.Group || it.children.isNotEmpty()) }
         // 항목이 모두 빠진 구역의 제목은 남기지 않는다.
         return visible.filterIndexed { index, node ->
             node !is MenuNode.Header || visible.getOrNull(index + 1).let { it != null && it !is MenuNode.Header }

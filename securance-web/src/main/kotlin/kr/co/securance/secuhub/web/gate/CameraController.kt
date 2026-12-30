@@ -2,9 +2,12 @@ package kr.co.securance.secuhub.web.gate
 
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
+import kr.co.securance.secuhub.web.security.effectiveRoles
+import org.slf4j.LoggerFactory
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.core.Authentication
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Controller
 import org.springframework.stereotype.Service
 import org.springframework.ui.Model
@@ -31,6 +34,7 @@ data class CameraRow(
  */
 @Service
 class CameraAddressService(private val jdbc: JdbcTemplate) {
+    private val logger = LoggerFactory.getLogger(CameraAddressService::class.java)
 
     fun list(): List<CameraRow> =
         query("group", "SELECT grp_id, grp_nm, rtsp_addr, loc_id, grp_id FROM tb_gate_grp WHERE use_yn = 'Y' ORDER BY grp_nm") +
@@ -40,6 +44,19 @@ class CameraAddressService(private val jdbc: JdbcTemplate) {
         jdbc.query(sql) { rs, _ ->
             CameraRow(kind, rs.getLong(1), rs.getString(2).orEmpty(), rs.getString(3)?.takeUnless { it == UNSET }.orEmpty(), rs.getLong(4), rs.getLong(5))
         }
+
+    /**
+     * 목록 화면에 "카메라 보기"를 달 대상. 카메라 화면 권한(ROLE_VIEW)이 없으면 비운다.
+     * 카메라 컬럼이 없는 DB에서도 게이트 목록은 열려야 하므로 조회 실패는 삼키고 기록한다.
+     */
+    fun idsWithCamera(kind: String): Set<Long> {
+        if ("ROLE_VIEW" !in SecurityContextHolder.getContext().authentication.effectiveRoles()) return emptySet()
+        return runCatching { list().filter { it.kind == kind && it.address.isNotEmpty() }.map { it.id }.toSet() }
+            .getOrElse {
+                logger.warn("카메라 주소를 읽지 못해 카메라 보기 버튼을 숨깁니다: {}", it.javaClass.simpleName)
+                emptySet()
+            }
+    }
 
     fun save(kind: String, id: Long, address: String, userId: String) {
         val value = normalize(address)

@@ -186,6 +186,7 @@ class GateDetailController(
     private val locationService: GateLocationService,
     private val groupService: GateGroupService,
     private val gateTypeCodeService: GateTypeCodeService,
+    private val cameraService: CameraAddressService,
     private val menuProvider: MenuProvider,
 ) {
     @GetMapping
@@ -323,6 +324,7 @@ class GateDetailController(
     }
 
     private fun populateCommon(model: Model, grpId: Long?, showInactive: Boolean) {
+        model.addAttribute("cameraIds", cameraService.idsWithCamera("gate"))
         model.addAttribute("menu", menuProvider.menu())
         model.addAttribute("pageTitle", "게이트 상세(레인) 관리")
         model.addAttribute("allLocations", locationService.findAllActive())

@@ -24,7 +24,7 @@
         <div class="col-auto">
           <label class="form-label mb-0">그룹</label>
           <select name="grpId" class="form-select form-select-sm" onchange="this.form.submit()">
-            <option value="">선택하세요</option>
+            <option value="">전체</option>
             <option th:each="grp : ${allGroups}" th:value="${grp.grpId}" th:text="${grp.grpName}"
                     th:selected="${grp.grpId == selectedGrpId}"></option>
           </select>
@@ -42,17 +42,18 @@
       <div class="card-header"><h3 class="card-title">레인 목록</h3></div>
       <div class="table-responsive">
         <table class="table table-sm table-striped mb-0">
-          <thead><tr><th style="width:2rem"><input type="checkbox" onclick="document.querySelectorAll('.reset-row').forEach(c => c.checked = this.checked)"/></th><th>레인</th><th>IP</th><th>이름</th><th>연결상태</th></tr></thead>
+          <thead><tr><th style="width:2rem" th:if="${selectedGrpId != null}"><input type="checkbox" onclick="document.querySelectorAll('.reset-row').forEach(c => c.checked = this.checked)"/></th><th th:if="${selectedGrpId == null}">그룹</th><th>레인</th><th>IP</th><th>이름</th><th>연결상태</th></tr></thead>
           <tbody>
-            <tr th:if="${selectedGrpId == null}">
-              <td colspan="5" class="text-center text-muted">위에서 위치/그룹을 먼저 선택하세요.</td>
+            <tr th:if="${selectedLocId == null and selectedGrpId == null}">
+              <td colspan="6" class="text-center text-muted">위에서 위치를 먼저 선택하세요.</td>
             </tr>
-            <tr th:if="${selectedGrpId != null and #lists.isEmpty(rows)}">
-              <td colspan="5" class="text-center text-muted">레인이 없습니다.</td>
+            <tr th:if="${(selectedLocId != null or selectedGrpId != null) and #lists.isEmpty(rows)}">
+              <td colspan="6" class="text-center text-muted">레인이 없습니다.</td>
             </tr>
             <tr th:each="row : ${rows}">
-              <td><input type="checkbox" class="reset-row" name="dtlIds" th:value="${row.dtlId}"
+              <td th:if="${selectedGrpId != null}"><input type="checkbox" class="reset-row" name="dtlIds" th:value="${row.dtlId}"
                          th:checked="${checkedDtlIds != null and #lists.contains(checkedDtlIds, row.dtlId)}"/></td>
+              <td th:if="${selectedGrpId == null}" th:text="${row.grpName}">그룹</td>
               <td th:text="${row.dtlLaneNo}">0</td>
               <td th:text="${@ipDisplay.mask(row.dtlIp)}">IP</td>
               <td th:text="${row.dtlName}">이름</td>
@@ -64,6 +65,7 @@
           </tbody>
         </table>
       </div>
+      <div class="card-footer text-muted small" th:if="${selectedGrpId == null and not #lists.isEmpty(rows)}">리셋은 그룹 단위로 합니다. 위에서 그룹을 고르세요.</div>
       <div class="card-footer" th:if="${selectedGrpId != null and not #lists.isEmpty(rows)}">
         <div th:replace="~{fragments/widgets/mode-confirm :: modeConfirm()}"></div>
         <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>

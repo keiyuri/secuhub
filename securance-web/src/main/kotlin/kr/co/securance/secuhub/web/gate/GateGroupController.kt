@@ -194,6 +194,7 @@ data class GateGroupForm(
 class GateGroupController(
     private val groupService: GateGroupService,
     private val locationService: GateLocationService,
+    private val cameraService: CameraAddressService,
     private val menuProvider: MenuProvider,
     private val imageStore: LocationImageStore,
 ) {
@@ -318,6 +319,7 @@ class GateGroupController(
     }
 
     private fun populateCommon(model: Model, locId: Long?, showInactive: Boolean) {
+        model.addAttribute("cameraIds", cameraService.idsWithCamera("group"))
         model.addAttribute("menu", menuProvider.menu())
         model.addAttribute("pageTitle", "게이트그룹 관리")
         model.addAttribute("allLocations", locationOptions(locId, showInactive))

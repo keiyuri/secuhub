@@ -5,6 +5,8 @@ import kr.co.securance.secuhub.domain.entity.GateGroup
 import kr.co.securance.secuhub.domain.entity.GateLocation
 import kr.co.securance.secuhub.web.menu.MenuProvider
 import org.hamcrest.Matchers.containsString
+import org.hamcrest.Matchers.containsString
+import org.hamcrest.Matchers.not
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.`when`
@@ -33,11 +35,14 @@ import org.springframework.test.web.servlet.post
  * BindingResult 부재 시 평범한 모델 객체로 폴백하기 때문).
  */
 @WebMvcTest(GateLocationController::class, GateGroupController::class, GateDetailController::class)
-@Import(GateLocationController::class, GateGroupController::class, GateDetailController::class)
+@Import(GateLocationController::class, GateGroupController::class, GateDetailController::class, kr.co.securance.secuhub.web.common.IpDisplayUtil::class)
 class GateFieldsErrorsRenderingTest {
 
     @Autowired
     private lateinit var mockMvc: MockMvc
+
+    @MockitoBean
+    private lateinit var cameraService: CameraAddressService
 
     @MockitoBean
     private lateinit var menuProvider: MenuProvider
@@ -56,6 +61,33 @@ class GateFieldsErrorsRenderingTest {
 
     @MockitoBean
     private lateinit var gateTypeCodeService: GateTypeCodeService
+
+    @Test
+    @WithMockUser(roles = ["VIEW"])
+    fun `그룹과 레인 목록에는 카메라가 등록된 대상에만 카메라 보기 링크가 있다`() {
+        val location = kr.co.securance.secuhub.domain.entity.GateLocation(locId = 1L, locName = "본관")
+        val group = kr.co.securance.secuhub.domain.entity.GateGroup(grpId = 2L, location = location, grpName = "1층")
+        `when`(groupService.findAllForManagement(null, false)).thenReturn(listOf(group))
+        `when`(groupService.findAllActiveByLocation(null)).thenReturn(listOf(group))
+        `when`(detailService.findAllForManagement(2L, false)).thenReturn(
+            listOf(5L, 6L).map {
+                kr.co.securance.secuhub.domain.entity.GateDetail(dtlId = it, location = location, group = group, dtlIp = "10.0.0.$it", dtlLaneNo = 1, dtlType = 1)
+            },
+        )
+        `when`(cameraService.idsWithCamera("group")).thenReturn(setOf(2L))
+        `when`(cameraService.idsWithCamera("gate")).thenReturn(setOf(5L))
+
+        mockMvc.get("/gates/groups") { with(csrf()) }.andExpect {
+            content { string(containsString("href=\"/cameras/group/2\"")) }
+        }
+        mockMvc.get("/gates/details") {
+            param("grpId", "2")
+            with(csrf())
+        }.andExpect {
+            content { string(containsString("href=\"/cameras/gate/5\"")) }
+            content { string(not(containsString("/cameras/gate/6"))) }
+        }
+    }
 
     @Test
     @WithMockUser

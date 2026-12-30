@@ -2,6 +2,7 @@ package kr.co.securance.secuhub.web.report
 
 import kr.co.securance.secuhub.web.security.AccessScopeProvider
 import jakarta.servlet.http.HttpServletResponse
+import kr.co.securance.secuhub.domain.entity.GateGroup
 import kr.co.securance.secuhub.domain.repository.OprStatusRepository
 import kr.co.securance.secuhub.web.common.DisplayFormat
 import kr.co.securance.secuhub.web.common.ExcelExportService
@@ -52,6 +53,27 @@ class AccessReportService(
             totalIn = totals.totalIn,
             totalOut = totals.totalOut,
             totalDoor = totals.totalDoor,
+        )
+    }
+
+    /** 위치만 고른 조회. [grpIds]는 그 위치에서 이 사용자가 볼 수 있는 그룹이다. */
+    fun searchGroups(locId: Long, grpIds: List<Long>, fromDate: LocalDate, toDate: LocalDate, page: Int): AccessReportResult {
+        grpIds.forEach { scopeProvider.require(locId, it) }
+        val from = "${fromDate.format(DAY)}0000"
+        val to = "${toDate.format(DAY)}2359"
+        val rows = oprStatusRepository.findByLocIdAndGrpIdInAndIdOprDateBetween(
+            locId, grpIds, from, to,
+            PageRequest.of(page, PAGE_SIZE, SORT),
+        )
+        val totals = oprStatusRepository.sumAccessTotalsOfGroups(locId, grpIds, from, to)
+        return AccessReportResult(rows, totals.totalIn, totals.totalOut, totals.totalDoor)
+    }
+
+    fun searchGroupsForExport(locId: Long, grpIds: List<Long>, fromDate: LocalDate, toDate: LocalDate): Page<kr.co.securance.secuhub.domain.entity.OprStatus> {
+        grpIds.forEach { scopeProvider.require(locId, it) }
+        return oprStatusRepository.findByLocIdAndGrpIdInAndIdOprDateBetween(
+            locId, grpIds, "${fromDate.format(DAY)}0000", "${toDate.format(DAY)}2359",
+            PageRequest.of(0, MAX_EXPORT_ROWS, SORT),
         )
     }
 
@@ -111,21 +133,36 @@ class AccessReportController(
         model.addAttribute("menu", menuProvider.menu())
         model.addAttribute("pageTitle", "이용자 통계 조회")
         model.addAttribute("allLocations", locationService.findAllActive())
-        model.addAttribute("allGroups", groupService.findAllActiveByLocation(locId))
+        val groups = groupService.findAllActiveByLocation(locId)
+        // 위치를 바꾸면 이전 위치의 그룹이 함께 넘어온다. 하위가 아니면 "전체"로 본다.
+        val selected = grpId?.takeUnless { locId != null && groups.none { it.grpId == grpId } }
+        model.addAttribute("allGroups", groups)
         model.addAttribute("selectedLocId", locId)
-        model.addAttribute("selectedGrpId", grpId)
+        model.addAttribute("selectedGrpId", selected)
         model.addAttribute("fromDate", range.first)
         model.addAttribute("toDate", range.second)
-        if (locId != null && grpId != null) {
-            model.addAttribute("result", accessReportService.search(locId, grpId, range.first, range.second, page.coerceAtLeast(0)))
+        if (locId != null) {
+            val number = page.coerceAtLeast(0)
+            val result = if (selected != null) {
+                accessReportService.search(locId, selected, range.first, range.second, number)
+            } else {
+                val all = groupService.findByLocation(locId)
+                model.addAttribute("groupNames", historyNames(all))
+                accessReportService.searchGroups(locId, all.mapNotNull { it.grpId }, range.first, range.second, number)
+            }
+            model.addAttribute("result", result)
         }
         return "reports/access"
     }
 
+    // "전체" 조회는 과거 통행이 빠지지 않도록 사용 안 함 그룹까지 담고, 지금 쓰는 그룹과 구분해 보인다.
+    private fun historyNames(groups: List<GateGroup>) =
+        groups.associate { it.grpId to if (it.useYn) it.grpName else "${it.grpName} (사용 안 함)" }
+
     @GetMapping("/excel")
     fun exportExcel(
         @RequestParam locId: Long,
-        @RequestParam grpId: Long,
+        @RequestParam(required = false) grpId: Long?,
         @RequestParam(required = false) fromDate: String?,
         @RequestParam(required = false) toDate: String?,
         response: HttpServletResponse,
@@ -133,7 +170,13 @@ class AccessReportController(
         // 엑셀 다운로드 응답에는 안내 메시지를 실을 화면이 없다(LogReportController.exportExcel과
         // 동일한 이유로 Model을 요구하지 않는 대신 빈 Model을 넘긴다).
         val range = resolveRange(fromDate, toDate, ExtendedModelMap())
-        val page = accessReportService.searchForExport(locId, grpId, range.first, range.second)
+        val groups = if (grpId == null) groupService.findByLocation(locId) else emptyList()
+        val page = if (grpId != null) {
+            accessReportService.searchForExport(locId, grpId, range.first, range.second)
+        } else {
+            accessReportService.searchGroupsForExport(locId, groups.mapNotNull { it.grpId }, range.first, range.second)
+        }
+        val groupNames = historyNames(groups)
         // Codex 적대적 리뷰 지적(2026-08-28): 조회 결과가 상한(MAX_EXPORT_ROWS)을 넘으면 오래된
         // 행이 조용히 잘린 채로 "정상" 엑셀 파일이 내려갔다 — 감사/운영 담당자가 이를 완전한
         // 결과로 오인할 위험이 있어, 상한 초과 시에는 파일을 내려주는 대신 명시적으로 거부하고
@@ -149,10 +192,12 @@ class AccessReportController(
         excelExportService.export(
             response = response,
             fileName = "이용자통계",
-            headers = listOf("일시", "순번", "레인", "통행", "입", "출", "도어"),
+            headers = listOfNotNull("일시", "순번", "그룹".takeIf { grpId == null }, "레인", "통행", "입", "출", "도어"),
             rows = page.content.map {
-                listOf(
-                    DisplayFormat.dateTime(it.id.oprDate), it.id.oprSeq, it.id.dtlLaneNo,
+                listOf<Any?>(DisplayFormat.dateTime(it.id.oprDate), it.id.oprSeq) +
+                    (if (grpId == null) listOf<Any?>(groupNames[it.grpId].orEmpty()) else emptyList()) +
+                    listOf<Any?>(
+                    it.id.dtlLaneNo,
                     // 인원은 Long으로 넘겨야 천 단위 쉼표가 붙는다(ExcelExportService 참고).
                     it.userCount?.toLong(), it.inCount?.toLong(), it.outCount?.toLong(), it.doorCount?.toLong(),
                 )

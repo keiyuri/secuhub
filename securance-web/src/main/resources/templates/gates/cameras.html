@@ -11,19 +11,19 @@
 
   <div class="card">
     <div class="table-responsive">
-      <table class="table table-sm table-striped mb-0">
-        <thead><tr><th>구분</th><th>이름</th><th>주소</th></tr></thead>
+      <table class="table table-sm table-striped align-middle text-nowrap mb-0">
+        <thead><tr><th>구분</th><th>이름</th><th class="w-100">주소</th></tr></thead>
         <tbody>
           <tr th:if="${#lists.isEmpty(rows)}"><td colspan="3" class="text-center text-muted">등록된 게이트가 없습니다.</td></tr>
           <tr th:each="row : ${rows}">
             <td th:text="${row.kind == 'group'} ? '그룹' : '게이트'"></td>
             <td th:text="${row.name}"></td>
             <td>
-              <form th:action="@{/gates/cameras}" method="post" class="d-flex gap-2">
+              <form th:action="@{/gates/cameras}" method="post" class="d-flex flex-nowrap gap-2">
                 <input type="hidden" name="kind" th:value="${row.kind}"/>
                 <input type="hidden" name="id" th:value="${row.id}"/>
-                <input type="text" name="address" maxlength="200" class="form-control form-control-sm" th:value="${row.address}" th:aria-label="${row.name} + ' 카메라 주소'"/>
-                <button type="submit" class="btn btn-sm btn-primary">저장</button>
+                <input type="text" name="address" maxlength="200" class="form-control form-control-sm flex-grow-1" style="min-width: 20rem" th:value="${row.address}" th:aria-label="${row.name} + ' 카메라 주소'"/>
+                <button type="submit" class="btn btn-sm btn-primary flex-shrink-0">저장</button>
               </form>
             </td>
           </tr>

@@ -72,6 +72,9 @@
                   <a class="btn btn-sm btn-outline-info" target="_blank" rel="noopener"
                      th:if="${#sets.contains(groupImageIds, grp.grpId)}"
                      th:href="@{/gates/groups/{id}/map-image(id=${grp.grpId})}">배치도</a>
+                  <a class="btn btn-sm btn-outline-success" target="_blank" rel="noopener"
+                     th:if="${#sets.contains(cameraIds, grp.grpId)}"
+                     th:href="@{/cameras/group/{id}(id=${grp.grpId})}"><i class="bi bi-camera-video"></i> 카메라 보기</a>
                   <a class="btn btn-sm btn-outline-secondary" th:href="@{/gates/details(grpId=${grp.grpId})}">레인</a>
                   <a class="btn btn-sm btn-outline-secondary"
                      th:href="@{/gates/groups/{id}/edit(id=${grp.grpId},showInactive=${showInactive})}">수정</a>

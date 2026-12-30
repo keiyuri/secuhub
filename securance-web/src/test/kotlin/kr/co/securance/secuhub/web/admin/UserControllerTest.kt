@@ -61,6 +61,20 @@ class UserControllerTest {
         userName = "테스트",
     )
 
+    // Thymeleaf는 문자열 "no"·"off"·"false"를 거짓으로 본다. 아이디로 분기하면 수정 화면이 등록 화면으로 바뀐다.
+    @Test
+    @WithMockUser
+    fun `아이디가 no인 사용자도 수정 화면이 수정 주소로 제출한다`() {
+        `when`(menuProvider.menu()).thenReturn(emptyList())
+        `when`(scopeOptionProvider.options()).thenReturn(ScopeOptions(emptyList(), emptyList()))
+        `when`(userManagementService.findByIdOrNull("no")).thenReturn(sampleUser("no"))
+
+        val html = mockMvc.get("/admin/users/no/edit") { with(csrf()) }.andReturn().response.contentAsString
+
+        org.junit.jupiter.api.Assertions.assertTrue(html.contains("action=\"/admin/users/no\""))
+        org.junit.jupiter.api.Assertions.assertTrue(html.contains("사용자 수정"))
+    }
+
     @Test
     @WithMockUser
     fun `showInactive 파라미터를 서비스 조회에 그대로 전달한다`() {

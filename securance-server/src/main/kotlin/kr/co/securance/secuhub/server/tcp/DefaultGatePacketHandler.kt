@@ -99,8 +99,12 @@ class DefaultGatePacketHandler(
 
         val isStatusPacket = packet.objectCode == SpeedGateProtocolConstants.ObjectCode.GATE_STATUS
 
+        // 상태 블록 없이 로그만 실은 상태 패킷. 레인 정보가 없는 것이지 레인이 사라진 것이 아니므로 연결 상태와 상태 저장은
+        // 건드리지 않고 로그만 처리한다(빈 패킷과 같이 보면 게이트 전체가 오프라인으로 기록된다).
+        val isLogsOnly = isStatusPacket && packet.dataCount > 0 && PacketDiffer.statusBlockCountOf(packet.raw) == 0
+
         // 3. 0x4D 상태 패킷만 레인 집합을 authoritative하게 교체한다(레거시 H-1/H-3).
-        if (isStatusPacket) {
+        if (isStatusPacket && !isLogsOnly) {
             val laneOffsets = PacketDiffer.laneOffsetsOf(packet.raw)
             val lanes = laneOffsets.keys.toList()
 
@@ -189,39 +193,7 @@ class DefaultGatePacketHandler(
         // 4. 상태 패킷은 저장 규칙(StatusSaveRule)대로, 그 외 패킷은 항상 저장한다
         //    (설정/모터/스케줄/휴일은 저빈도이고 내용 자체가 곧 변경 이벤트다).
         if (isStatusPacket) {
-            val now = LocalDateTime.now(clock)
-            val nowMillis = clock.millis()
-            // 날짜가 바뀌면 같은 상태라도 한 번은 저장한다. 고장 난 채 상태가 바뀌지 않는 장치는 새 행이 없어,
-            // 조회 기간(7일)이 지나면 고장이 이어지는데도 대시보드에서 사라진다.
-            val decision = StatusSaveRule.decide(
-                state.lastStatusPacket, state.lastStatusDate, state.lastStatusSavedAtMillis, packet.raw, now, nowMillis,
-                StatusSaveRule.intervalFor(state.dtlIp, config.statusSaveIntervalMinutes),
-            )
-            state.deferStatusSave(if (decision.deferred) deferredSave(state, packet.raw, laneNo, now.toLocalDate()) else null)
-            if (decision.action != StatusSaveAction.NONE) {
-                state.lastStatusPacket = packet.raw
-                state.lastStatusDate = now.toLocalDate()
-                state.lastStatusSavedAtMillis = nowMillis
-            }
-            if (decision.action == StatusSaveAction.INSERT) {
-                // persistReceivedPacket이 돌려주는 Deferred를 persistStatusAnalysis에 그대로
-                // 넘긴다(코드 리뷰 지적 D-1) — 그래야 분석 행의 rcv_id가 "가장 최근 행"이 아니라
-                // 정확히 이번 패킷의 원시 INSERT 결과를 가리킨다(GatePacketPersister.resolveRcvId
-                // KDoc 참고).
-                val rcvIdDeferred = persister.persistReceivedPacket(state, packet, laneNo)
-                state.lastStatusRcvId = rcvIdDeferred
-                // 원시 저장과 분석 적재를 한 지점에서 함께 호출한다 — 레거시는 원시 INSERT의 DB
-                // 트리거가 분석을 수행해 "저장은 됐는데 분석은 안 된" 상태를 추적할 수 없었다.
-                persister.persistStatusAnalysis(state, packet.raw, rcvIdDeferred)
-                // 통행량 집계(tb_opr_status, 2026-08-12 B6) — 레거시 usp_process_status 이식.
-                // errType과 무관하게 항상 반영한다(장애 여부와 통행량 집계는 별개).
-                oprStatusPersister.persistOprStatus(state, packet.raw)
-                logger.debug("커넥션[{}] 상태 변경 저장: lane={}", state.dtlIp, laneNo)
-            } else if (decision.action == StatusSaveAction.UPDATE) {
-                updateStatus(state, packet.raw, laneNo)
-            } else {
-                persister.observeUnchangedStatus(state, packet.raw)
-            }
+            if (!isLogsOnly) saveStatus(state, packet, laneNo)
 
             // 로그 엔트리는 GATE_STATUS 패킷 끝에 이어 붙어 온다(레거시 SpeedServer.cs 검증 결과 —
             // GateLogService 클래스 KDoc "레이아웃 정정" 참고). 헤더의 DATA_COUNT 필드가 곧 로그
@@ -271,6 +243,43 @@ class DefaultGatePacketHandler(
             // 전송 자체가 이뤄지지 않은 경우 — 장비는 ACK를 못 받아 같은 패킷을 재전송하며 포화를
             // 심화시킬 수 있으므로 반드시 가시화한다(레거시 SendAckData의 체인 거부 로깅과 동일 취지).
             logger.warn("커넥션[{}] ACK 전송이 거부되었습니다: objectCode=0x{}", state.dtlIp, "%02X".format(packet.objectCode))
+        }
+    }
+
+    /** 저장 규칙([StatusSaveRule])에 따라 상태를 새 행으로 저장하거나 마지막 행을 갱신한다. */
+    private fun saveStatus(state: GateConnectionState, packet: GatePacket, laneNo: Int) {
+        val now = LocalDateTime.now(clock)
+        val nowMillis = clock.millis()
+        // 날짜가 바뀌면 같은 상태라도 한 번은 저장한다. 고장 난 채 상태가 바뀌지 않는 장치는 새 행이 없어,
+        // 조회 기간(7일)이 지나면 고장이 이어지는데도 대시보드에서 사라진다.
+        val decision = StatusSaveRule.decide(
+            state.lastStatusPacket, state.lastStatusDate, state.lastStatusSavedAtMillis, packet.raw, now, nowMillis,
+            StatusSaveRule.intervalFor(state.dtlIp, config.statusSaveIntervalMinutes),
+        )
+        state.deferStatusSave(if (decision.deferred) deferredSave(state, packet.raw, laneNo, now.toLocalDate()) else null)
+        if (decision.action != StatusSaveAction.NONE) {
+            state.lastStatusPacket = packet.raw
+            state.lastStatusDate = now.toLocalDate()
+            state.lastStatusSavedAtMillis = nowMillis
+        }
+        if (decision.action == StatusSaveAction.INSERT) {
+            // persistReceivedPacket이 돌려주는 Deferred를 persistStatusAnalysis에 그대로
+            // 넘긴다(코드 리뷰 지적 D-1) — 그래야 분석 행의 rcv_id가 "가장 최근 행"이 아니라
+            // 정확히 이번 패킷의 원시 INSERT 결과를 가리킨다(GatePacketPersister.resolveRcvId
+            // KDoc 참고).
+            val rcvIdDeferred = persister.persistReceivedPacket(state, packet, laneNo)
+            state.lastStatusRcvId = rcvIdDeferred
+            // 원시 저장과 분석 적재를 한 지점에서 함께 호출한다 — 레거시는 원시 INSERT의 DB
+            // 트리거가 분석을 수행해 "저장은 됐는데 분석은 안 된" 상태를 추적할 수 없었다.
+            persister.persistStatusAnalysis(state, packet.raw, rcvIdDeferred)
+            // 통행량 집계(tb_opr_status, 2026-08-12 B6) — 레거시 usp_process_status 이식.
+            // errType과 무관하게 항상 반영한다(장애 여부와 통행량 집계는 별개).
+            oprStatusPersister.persistOprStatus(state, packet.raw)
+            logger.debug("커넥션[{}] 상태 변경 저장: lane={}", state.dtlIp, laneNo)
+        } else if (decision.action == StatusSaveAction.UPDATE) {
+            updateStatus(state, packet.raw, laneNo)
+        } else {
+            persister.observeUnchangedStatus(state, packet.raw)
         }
     }
 

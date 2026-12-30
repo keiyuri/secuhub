@@ -147,13 +147,16 @@
     const csrfToken = document.querySelector('meta[name="_csrf"]')?.content;
     const csrfHeader = document.querySelector('meta[name="_csrf_header"]')?.content;
 
-    function savePosition(marker, leftPercent, topPercent) {
+    function savePosition(marker, leftPercent, topPercent, before) {
       // 방어적 재확인 — pointerdown에서 이미 mapSizeValid가 false면 dragging을 세팅하지 않지만,
       // 향후 호출부가 바뀌어도 null 크기로 좌표가 (0,0) 저장되는 일이 없도록 한 번 더 막는다.
       if (!mapSizeValid) return;
       const grpId = marker.dataset.grpId;
-      const x = Math.round((leftPercent / 100) * locMapWidth);
-      const y = Math.round((topPercent / 100) * locMapHeight);
+      let x = Math.round((leftPercent / 100) * locMapWidth);
+      let y = Math.round((topPercent / 100) * locMapHeight);
+      // (0,0)은 미배치를 뜻하므로 왼쪽 위 끝에 놓으면 한 픽셀 안쪽으로 저장한다.
+      if (x === 0 && y === 0) x = y = 1;
+      const dropped = { left: marker.style.left, top: marker.style.top };
       const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
       if (csrfToken && csrfHeader) headers[csrfHeader] = csrfToken;
       fetch('/gates/groups/' + grpId + '/position', {
@@ -164,6 +167,11 @@
         // fetch는 4xx/5xx여도 reject하지 않으므로 상태코드를 직접 확인해야 실패를 놓치지 않는다.
         if (!res.ok) throw new Error('HTTP ' + res.status);
       }).catch(function () {
+        // 저장되지 않은 자리에 두면 저장된 것으로 보인다. 그 사이 다시 옮겼으면 건드리지 않는다.
+        if (marker !== dragging && marker.style.left === dropped.left && marker.style.top === dropped.top) {
+          marker.style.left = before.left;
+          marker.style.top = before.top;
+        }
         alert('그룹 "' + marker.dataset.grpName + '" 위치 저장에 실패했습니다. 다시 시도해 주세요.');
       });
     }
@@ -193,7 +201,7 @@
       if (!dragging) return;
       if (start.moved) {
         const pos = toPercent(e.clientX, e.clientY);
-        savePosition(dragging, pos.left, pos.top);
+        savePosition(dragging, pos.left, pos.top, start);
       }
       dragging.style.cursor = 'grab';
       dragging = null;

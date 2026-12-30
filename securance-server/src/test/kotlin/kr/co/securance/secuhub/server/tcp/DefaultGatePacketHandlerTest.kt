@@ -251,6 +251,40 @@ class DefaultGatePacketHandlerTest {
     }
 
     @Test
+    fun `로그만 실은 상태 패킷은 온라인 레인과 마지막 상태를 그대로 두고 로그만 저장한다`() = runBlocking<Unit> {
+        val registry = mock(GateConnectionRegistryImpl::class.java)
+        val persister = mock(GatePacketPersister::class.java)
+        val oprStatusPersister = mock(OprStatusPersister::class.java)
+        val gateLogService = mock(GateLogService::class.java)
+        val handler = DefaultGatePacketHandler(registry, persister, mock(GateControlDispatcher::class.java), gateLogService, oprStatusPersister)
+        val state = newState()
+        val status = fakeStatusPacket(laneCount = 2)
+        handler.handle(state, status)
+        org.mockito.Mockito.clearInvocations(registry, persister, oprStatusPersister)
+
+        val dataInfo = ByteArray(SpeedGateProtocolConstants.DATA_INFO_LENGTH)
+        dataInfo[dataInfo.size - 1] = 2 // 레인 2개를 선언했지만 상태 블록은 없다
+        val logs = ByteArray(3 * SpeedGateProtocolConstants.LOG_ENTRY_LENGTH) { 1 }
+        val raw = SpeedGatePacketCodec.buildPacket(
+            address = SpeedGatePacketCodec.buildAddress(comSlot = 1, controller = 1, deviceNumber = 1),
+            command1 = SpeedGateProtocolConstants.Command1.SEND_DATA,
+            command2 = SpeedGateProtocolConstants.Command2.READ,
+            objectCode = SpeedGateProtocolConstants.ObjectCode.GATE_STATUS,
+            dataInfoLength = SpeedGateProtocolConstants.DATA_INFO_LENGTH,
+            dataCount = 3,
+            dataLength = logs.size,
+            payload = dataInfo + logs,
+        )
+        handler.handle(state, status.copy(dataCount = 3, dataLength = logs.size, raw = raw))
+
+        verify(registry, never()).enqueueNetStateUpdate(anyKtState(), anyKtInt(), org.mockito.ArgumentMatchers.anyBoolean(), anyKtRawPacket())
+        org.mockito.Mockito.verifyNoInteractions(persister, oprStatusPersister)
+        assertEquals(setOf(1, 2), state.onlineLanesRecorded)
+        assertTrue(state.lastStatusPacket === status.raw)
+        verify(gateLogService, times(1)).handleEmbedded("192.168.0.30", raw, 72, 3)
+    }
+
+    @Test
     fun `GATE_LOG 패킷은 GateLogService에 위임하고 net_state는 건드리지 않는다`() = runBlocking {
         val registry = mock(GateConnectionRegistryImpl::class.java)
         val gateLogService = mock(GateLogService::class.java)

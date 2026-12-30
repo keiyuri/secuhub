@@ -121,7 +121,7 @@ class GateControlReauthInterceptorTest {
         assertFalse(passed)
         // 코드 리뷰 지적(2026-08-14): Referer는 클라이언트가 완전히 제어하는 값이라 스킴/호스트를
         // 그대로 신뢰해 리다이렉트하면 오픈 리다이렉트가 된다 — 경로만 남기고 붙여야 한다.
-        verify(response).sendRedirect("/gates/details/1/mode?reauthError=1")
+        verify(response).sendRedirect("/gates/details/1/mode?foo=bar&reauthError=1")
     }
 
     @Test
@@ -145,6 +145,15 @@ class GateControlReauthInterceptorTest {
     fun `Referer 경로가 슬래시 두 개로 시작하면 다른 호스트로 해석되므로 대시보드로 보낸다`() {
         assertEquals("/dashboard", safeRedirectPath("https://host//evil.example.com/phishing"))
         assertEquals("/gates/details", safeRedirectPath("https://host/gates/details?grpId=1"))
+    }
+
+    @Test
+    fun `되돌아갈 때 고른 위치와 게이트는 남기고 이전 실패 표시는 겹치지 않게 한다`() {
+        assertEquals("/schedule?locId=1&dtlId=3&reauthError=1", redirectBackTo("https://host/schedule?locId=1&dtlId=3", "reauthError"))
+        assertEquals("/schedule?locId=1&reauthError=1", redirectBackTo("https://host/schedule?reauthError=1&locId=1&idleLogin=1", "reauthError"))
+        assertEquals("/gates/reset?idleLogin=1", redirectBackTo("https://host/gates/reset", "idleLogin"))
+        // 경로를 버렸으면 그 경로의 쿼리도 붙이지 않는다.
+        assertEquals("/dashboard?reauthError=1", redirectBackTo("https://host//evil.example.com/x?locId=1", "reauthError"))
     }
 
     @Test

@@ -197,7 +197,7 @@
             <div class="rt-kpi-value" id="rt-people-remaining" th:text="${@displayFormat.count(view.summary.people?.remaining)}">0</div>
             <div class="small text-body-secondary">입장 <span id="rt-people-in" th:text="${@displayFormat.count(view.summary.people?.inCount)}">0</span>
               · 퇴장 <span id="rt-people-out" th:text="${@displayFormat.count(view.summary.people?.outCount)}">0</span>
-              · <a class="link-secondary" th:href="@{/control/history}">통행 <span id="rt-traffic-count" th:text="${@displayFormat.count(view.summary.todayTrafficCount)}">0</span></a></div>
+              · <a class="link-secondary" th:href="@{/reports/access}">통행 <span id="rt-traffic-count" th:text="${@displayFormat.count(view.summary.todayTrafficCount)}">0</span></a></div>
           </div></div>
         </div>
       </div>

@@ -99,6 +99,9 @@ class ReportDisplayFormatTest {
     @Test
     @WithMockUser
     fun `이용자 통계는 일시와 인원을 읽기 쉽게 보여 준다`() {
+        val location = kr.co.securance.secuhub.domain.entity.GateLocation(locId = 1L, locName = "본관")
+        `when`(groupService.findAllActiveByLocation(1L))
+            .thenReturn(listOf(kr.co.securance.secuhub.domain.entity.GateGroup(grpId = 2L, location = location, grpName = "1층")))
         `when`(accessReportService.search(anyLong(), anyLong(), any(LocalDate::class.java, today), any(LocalDate::class.java, today), anyInt()))
             .thenReturn(AccessReportResult(page(access), 1234567, 7654321, 1000))
         `when`(accessReportService.searchForExport(anyLong(), anyLong(), any(LocalDate::class.java, today), any(LocalDate::class.java, today)))

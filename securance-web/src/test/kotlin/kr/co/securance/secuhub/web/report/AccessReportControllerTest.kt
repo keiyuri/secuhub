@@ -103,7 +103,7 @@ class AccessReportControllerTest {
     fun `위치와 그룹을 지정하면 조회 결과를 모델에 담는다`() {
         `when`(menuProvider.menu()).thenReturn(emptyList())
         `when`(locationService.findAllActive()).thenReturn(emptyList())
-        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(emptyList())
+        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(listOf(group(2L)))
         `when`(accessReportService.search(anyLong(), anyLong(), anyLocalDate(), anyLocalDate(), anyInt()))
             .thenReturn(emptyResult)
 
@@ -200,7 +200,91 @@ class AccessReportControllerTest {
 
     @Test
     @WithMockUser
+    fun `위치만 고르면 하위 그룹 전체를 조회한다`() {
+        val location = kr.co.securance.secuhub.domain.entity.GateLocation(locId = 1L, locName = "본관")
+        val today = LocalDate.now()
+        `when`(groupService.findByLocation(1L)).thenReturn(
+            listOf(
+                kr.co.securance.secuhub.domain.entity.GateGroup(grpId = 2L, location = location, grpName = "1층"),
+                kr.co.securance.secuhub.domain.entity.GateGroup(grpId = 3L, location = location, grpName = "2층"),
+            ),
+        )
+        `when`(accessReportService.searchGroups(1L, listOf(2L, 3L), today, today, 0)).thenReturn(emptyResult)
+
+        mockMvc.get("/reports/access") {
+            param("locId", "1")
+            param("grpId", "")
+            param("fromDate", today.toString())
+            param("toDate", today.toString())
+            with(csrf())
+        }.andExpect {
+            status { isOk() }
+            model { attributeExists("result") }
+        }
+
+        verify(accessReportService).searchGroups(1L, listOf(2L, 3L), today, today, 0)
+    }
+
+    @Test
+    @WithMockUser
+    fun `전체 조회는 사용 안 함 그룹의 과거 기록도 더하고 이름에 표시한다`() {
+        val today = LocalDate.now()
+        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(listOf(group(2L)))
+        `when`(groupService.findByLocation(1L)).thenReturn(listOf(group(2L), group(3L, useYn = false)))
+        `when`(accessReportService.searchGroups(1L, listOf(2L, 3L), today, today, 0)).thenReturn(emptyResult)
+
+        mockMvc.get("/reports/access") {
+            param("locId", "1")
+            param("fromDate", today.toString())
+            param("toDate", today.toString())
+            with(csrf())
+        }.andExpect {
+            status { isOk() }
+            model { attribute("groupNames", mapOf(2L to "1층", 3L to "1층 (사용 안 함)")) }
+            // 그룹 선택 목록에는 사용 중인 그룹만 남는다.
+            model { attribute("allGroups", org.hamcrest.Matchers.hasSize<Any>(1)) }
+        }
+    }
+
+    @Test
+    @WithMockUser
+    fun `전체 엑셀에도 사용 안 함 그룹을 표시해 담는다`() {
+        val row = OprStatus(id = OprStatusId(oprDate = "20260828", oprSeq = 1, dtlIp = "10.0.0.1", dtlLaneNo = 1), grpId = 3L)
+        `when`(groupService.findByLocation(1L)).thenReturn(listOf(group(3L, useYn = false)))
+        `when`(accessReportService.searchGroupsForExport(eqOf(1L), eqOf(listOf(3L)), anyLocalDate(), anyLocalDate()))
+            .thenReturn(PageImpl(listOf(row), PageRequest.of(0, AccessReportService.MAX_EXPORT_ROWS), 1))
+
+        mockMvc.get("/reports/access/excel") {
+            param("locId", "1")
+            with(csrf())
+        }.andExpect { status { isOk() } }
+
+        val rows = Mockito.mockingDetails(excelExportService).invocations.single().arguments[3] as List<*>
+        org.junit.jupiter.api.Assertions.assertEquals("1층 (사용 안 함)", (rows.single() as List<*>)[2])
+    }
+
+    @Test
+    @WithMockUser
+    fun `그룹이 없는 위치로 바꾸면 이전 위치의 그룹으로 조회하지 않는다`() {
+        val today = LocalDate.now()
+        `when`(groupService.findAllActiveByLocation(5L)).thenReturn(emptyList())
+        `when`(accessReportService.searchGroups(5L, emptyList(), today, today, 0)).thenReturn(emptyResult)
+
+        mockMvc.get("/reports/access") {
+            param("locId", "5")
+            param("grpId", "2")
+            param("fromDate", today.toString())
+            param("toDate", today.toString())
+            with(csrf())
+        }.andExpect { status { isOk() } }
+
+        verify(accessReportService).searchGroups(5L, emptyList(), today, today, 0)
+    }
+
+    @Test
+    @WithMockUser
     fun `음수 페이지는 첫 페이지로 조회한다`() {
+        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(listOf(group(2L)))
         val today = LocalDate.now()
         `when`(accessReportService.search(1L, 2L, today, today, 0)).thenReturn(emptyResult)
 
@@ -217,6 +301,13 @@ class AccessReportControllerTest {
     }
 }
 
+private fun group(id: Long, useYn: Boolean = true) = kr.co.securance.secuhub.domain.entity.GateGroup(
+    grpId = id,
+    location = kr.co.securance.secuhub.domain.entity.GateLocation(locId = 1L, locName = "본관"),
+    grpName = "1층",
+    useYn = useYn,
+)
+
 // Kotlin에서 Mockito의 Java any(Class)는 null을 반환하는데, Kotlin이 그 반환값을 비-nullable
 // LocalDate로 취급해 즉시 null 체크 예외("any(...) must not be null")를 던진다 — 이 프로젝트는
 // mockito-kotlin을 쓰지 않으므로, unchecked cast로 그 체크를 우회하는 표준 우회법을 쓴다.
@@ -229,3 +320,9 @@ private fun <T> anyOf(): T {
     return null as T
 }
 private fun anyLocalDate(): LocalDate = anyOf()
+
+@Suppress("UNCHECKED_CAST")
+private fun <T> eqOf(value: T): T {
+    Mockito.eq(value)
+    return value
+}

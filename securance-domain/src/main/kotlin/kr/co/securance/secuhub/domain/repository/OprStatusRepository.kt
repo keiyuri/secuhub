@@ -27,6 +27,31 @@ interface OprStatusRepository : JpaRepository<OprStatus, OprStatusId> {
         pageable: Pageable,
     ): Page<OprStatus>
 
+    /** 위치만 고른 조회 — 하위 그룹 전체. */
+    fun findByLocIdAndGrpIdInAndIdOprDateBetween(
+        locId: Long,
+        grpIds: Collection<Long>,
+        fromDate: String,
+        toDate: String,
+        pageable: Pageable,
+    ): Page<OprStatus>
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(o.inCount), 0) AS totalIn,
+               COALESCE(SUM(o.outCount), 0) AS totalOut,
+               COALESCE(SUM(o.doorCount), 0) AS totalDoor
+        FROM OprStatus o
+        WHERE o.locId = :locId AND o.grpId IN :grpIds AND o.id.oprDate BETWEEN :fromDateKey AND :toDateKey
+        """,
+    )
+    fun sumAccessTotalsOfGroups(
+        @Param("locId") locId: Long,
+        @Param("grpIds") grpIds: Collection<Long>,
+        @Param("fromDateKey") fromDateKey: String,
+        @Param("toDateKey") toDateKey: String,
+    ): AccessTotals
+
     /**
      * 레인이 마지막으로 보고한 상태(운영·보안 모드). 값이 바뀔 때만 저장되는 환경이 있어 기간을 제한하지 않는다.
      *

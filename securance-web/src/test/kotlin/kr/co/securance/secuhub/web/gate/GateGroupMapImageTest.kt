@@ -26,6 +26,9 @@ class GateGroupMapImageTest {
     private lateinit var mockMvc: MockMvc
 
     @MockitoBean
+    private lateinit var cameraService: CameraAddressService
+
+    @MockitoBean
     private lateinit var menuProvider: MenuProvider
 
     @MockitoBean

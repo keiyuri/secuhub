@@ -10,6 +10,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod
+import org.springframework.security.core.Authentication
 import org.springframework.security.access.hierarchicalroles.RoleHierarchy
 import org.springframework.security.access.hierarchicalroles.RoleHierarchyImpl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
@@ -27,6 +28,17 @@ import org.springframework.security.web.context.SecurityContextHolderFilter
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter
 import org.springframework.security.web.session.HttpSessionEventPublisher
 import java.nio.file.Path
+
+private val ROLE_HIERARCHY: RoleHierarchy = RoleHierarchyImpl.fromHierarchy(
+    """
+    ROLE_ADMIN > ROLE_VIEW
+    ROLE_CONTROL > ROLE_VIEW
+    """.trimIndent(),
+)
+
+/** 화면에서 메뉴·버튼을 보일지 정할 때도 접근 제어와 같은 권한 계층을 쓴다. */
+fun Authentication?.effectiveRoles(): Set<String> =
+    ROLE_HIERARCHY.getReachableGrantedAuthorities(this?.authorities.orEmpty()).mapNotNull { it.authority }.toSet()
 
 /**
  * 폼 로그인 기반 인증(계획서 5.4절). 세션은 서버 기본(in-memory)으로 시작하고,
@@ -101,12 +113,7 @@ class SecurityConfig {
      * 포함하도록 좁혀, 그 결정을 깨지 않으면서 위 결함만 해소한다.
      */
     @Bean
-    fun roleHierarchy(): RoleHierarchy = RoleHierarchyImpl.fromHierarchy(
-        """
-        ROLE_ADMIN > ROLE_VIEW
-        ROLE_CONTROL > ROLE_VIEW
-        """.trimIndent(),
-    )
+    fun roleHierarchy(): RoleHierarchy = ROLE_HIERARCHY
 
     @Bean
     fun securityFilterChain(

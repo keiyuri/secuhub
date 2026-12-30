@@ -119,7 +119,7 @@ class GateResetControllerTest {
     fun `그룹을 지정해 조회하면 그리드 행을 모델에 담는다`() {
         `when`(menuProvider.menu()).thenReturn(emptyList())
         `when`(locationService.findAllActive()).thenReturn(emptyList())
-        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(emptyList())
+        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(listOf(group(2L, "1층")))
         `when`(gateResetGridService.rowsFor(2L)).thenReturn(
             listOf(GateResetRow(dtlId = 1L, dtlLaneNo = 1, dtlIp = "192.168.0.10", dtlName = "1번", online = true)),
         )
@@ -132,6 +132,65 @@ class GateResetControllerTest {
             status { isOk() }
             model { attribute("rows", listOf(GateResetRow(1L, 1, "192.168.0.10", "1번", true))) }
         }
+    }
+
+    private fun group(id: Long, name: String) =
+        kr.co.securance.secuhub.domain.entity.GateGroup(grpId = id, location = kr.co.securance.secuhub.domain.entity.GateLocation(locId = 1L, locName = "본관"), grpName = name)
+
+    @Test
+    @WithMockUser
+    fun `위치만 고르면 하위 그룹 전체의 레인을 그룹명과 함께 보여 준다`() {
+        val groups = listOf(group(2L, "1층"), group(3L, "2층"))
+        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(groups)
+        `when`(gateResetGridService.rowsFor(2L)).thenReturn(listOf(GateResetRow(1L, 1, "192.168.0.11", "1번", true)))
+        `when`(gateResetGridService.rowsFor(3L)).thenReturn(listOf(GateResetRow(2L, 1, "192.168.0.12", "2번", true)))
+
+        mockMvc.get("/gates/reset") {
+            param("locId", "1")
+            // 위치를 바꾸면 이전 위치의 그룹이 함께 넘어온다. 하위가 아니면 버린다.
+            param("grpId", "99")
+            with(csrf())
+        }.andExpect {
+            status { isOk() }
+            model {
+                attribute("rows", listOf(GateResetRow(1L, 1, "192.168.0.11", "1번", true, "1층"), GateResetRow(2L, 1, "192.168.0.12", "2번", true, "2층")))
+            }
+        }
+    }
+
+    @Test
+    @WithMockUser
+    fun `위치 전체 조회는 조회 전용이고 그룹을 고르지 않은 리셋은 보내지 않는다`() {
+        `when`(groupService.findAllActiveByLocation(1L)).thenReturn(listOf(group(2L, "1층")))
+        `when`(gateResetGridService.rowsFor(2L)).thenReturn(listOf(GateResetRow(1L, 1, "192.168.0.11", "1번", true)))
+
+        val html = mockMvc.get("/gates/reset") {
+            param("locId", "1")
+            with(csrf())
+        }.andExpect { status { isOk() } }.andReturn().response.contentAsString
+        assert(html.contains("1번") && !html.contains("name=\"dtlIds\"") && !html.contains("선택 리셋 실행")) { "위치 전체에서는 고를 수 없어야 한다" }
+
+        mockMvc.post("/gates/reset/execute") {
+            param("locId", "1")
+            param("dtlIds", "1")
+            with(csrf())
+        }.andExpect { status { is3xxRedirection() } }
+        verify(gateControlService, never()).sendReset(anyLong(), anyString())
+    }
+
+    @Test
+    @WithMockUser
+    fun `그룹이 없는 위치로 바꾸면 이전 위치의 그룹을 남기지 않는다`() {
+        `when`(groupService.findAllActiveByLocation(5L)).thenReturn(emptyList())
+        `when`(gateResetGridService.rowsFor(2L)).thenReturn(listOf(GateResetRow(1L, 1, "192.168.0.11", "1번", true)))
+
+        val html = mockMvc.get("/gates/reset") {
+            param("locId", "5")
+            param("grpId", "2")
+            with(csrf())
+        }.andExpect { status { isOk() } }.andReturn().response.contentAsString
+        assert(!html.contains("name=\"dtlIds\"")) { "다른 위치의 게이트를 고를 수 있으면 안 된다" }
+        verify(gateResetGridService, never()).rowsFor(2L)
     }
 
     @Test

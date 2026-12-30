@@ -76,6 +76,9 @@
                 <td th:text="${dtl.useYn} ? '사용' : '미사용'">사용</td>
                 <td th:text="${dtl.analysisYn} ? 'Y' : 'N'">Y</td>
                 <td class="text-end text-nowrap">
+                  <a class="btn btn-sm btn-outline-success" target="_blank" rel="noopener"
+                     th:if="${#sets.contains(cameraIds, dtl.dtlId)}"
+                     th:href="@{/cameras/gate/{id}(id=${dtl.dtlId})}"><i class="bi bi-camera-video"></i> 카메라 보기</a>
                   <!--/* #12/#13(계획서 Phase 4) — 개별 게이트 제어 팝업 진입점 */-->
                   <a class="btn btn-sm btn-outline-primary" th:href="@{/gates/details/{id}/mode(id=${dtl.dtlId})}">모드변경</a>
                   <a class="btn btn-sm btn-outline-warning" th:href="@{/gates/details/{id}/motor(id=${dtl.dtlId})}">모터설정</a>

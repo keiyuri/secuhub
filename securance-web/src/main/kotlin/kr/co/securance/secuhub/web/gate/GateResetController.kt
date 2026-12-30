@@ -83,6 +83,7 @@ data class GateResetRow(
     val dtlIp: String,
     val dtlName: String?,
     val online: Boolean,
+    val grpName: String = "",
 )
 
 @Controller
@@ -104,10 +105,22 @@ class GateResetController(
         model.addAttribute("menu", menuProvider.menu())
         model.addAttribute("pageTitle", "게이트 일괄 리셋")
         model.addAttribute("allLocations", locationService.findAllActive())
-        model.addAttribute("allGroups", groupService.findAllActiveByLocation(locId))
+        val groups = groupService.findAllActiveByLocation(locId)
+        // 위치를 바꾸면 이전 위치의 그룹이 함께 넘어온다. 하위가 아니면 "전체"로 본다.
+        val selected = grpId?.takeUnless { locId != null && groups.none { it.grpId == grpId } }
+        model.addAttribute("allGroups", groups)
         model.addAttribute("selectedLocId", locId)
-        model.addAttribute("selectedGrpId", grpId)
-        model.addAttribute("rows", gateResetGridService.rowsFor(grpId))
+        model.addAttribute("selectedGrpId", selected)
+        model.addAttribute(
+            "rows",
+            when {
+                selected != null -> gateResetGridService.rowsFor(selected)
+                locId != null -> groups.flatMap { group ->
+                    gateResetGridService.rowsFor(group.grpId).map { it.copy(grpName = group.grpName) }
+                }
+                else -> emptyList()
+            },
+        )
         return "gates/reset"
     }
 

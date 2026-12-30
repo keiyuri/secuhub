@@ -66,6 +66,23 @@ class OprStatusRepositoryTest {
     )
 
     @Test
+    fun `위치의 여러 그룹을 함께 조회하고 합산하며 그룹이 없으면 비어 있다`() {
+        entityManager.persist(sample(oprSeq = 1))
+        entityManager.persist(sample(oprSeq = 2).apply { grpId = 2 })
+        entityManager.persist(sample(oprSeq = 3).apply { grpId = 9 })
+        entityManager.flush()
+
+        fun rows(groups: List<Long>) =
+            repository.findByLocIdAndGrpIdInAndIdOprDateBetween(1, groups, "202608260000", "202608262359", PageRequest.of(0, 10))
+        fun totalIn(groups: List<Long>) = repository.sumAccessTotalsOfGroups(1, groups, "202608260000", "202608262359").totalIn
+
+        assertEquals(2L, rows(listOf(1, 2)).totalElements)
+        assertEquals(4L, totalIn(listOf(1, 2)))
+        assertEquals(0L, rows(emptyList()).totalElements)
+        assertEquals(0L, totalIn(emptyList()))
+    }
+
+    @Test
     fun `엔티티가 매핑한 컬럼 전체가 스키마에 있어 저장과 재조회가 성공한다`() {
         val saved = entityManager.persistAndFlush(sample())
         entityManager.clear()

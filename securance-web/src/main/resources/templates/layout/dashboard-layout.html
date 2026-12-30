@@ -78,7 +78,7 @@
     }
   </style>
 </head>
-<body class="layout-fixed sidebar-expand-lg fixed-header fixed-sidebar bg-body-tertiary">
+<body class="layout-fixed sidebar-expand-lg fixed-header fixed-sidebar sidebar-mini sidebar-collapse sidebar-without-hover bg-body-tertiary">
   <div class="app-wrapper">
     <div th:replace="~{fragments/topbar :: topbar}"></div>
     <div th:replace="~{fragments/sidebar :: sidebar(${menu})}"></div>
@@ -110,6 +110,7 @@
 
   <script th:src="@{/vendor/bootstrap/js/bootstrap.bundle.min.js}"></script>
   <script th:src="@{/vendor/adminlte/js/adminlte.min.js}"></script>
+  <script th:src="@{/js/sidebar-mini.js}"></script>
   <script th:src="@{/vendor/sortablejs/sortable.min.js}"></script>
   <script th:src="@{/js/gate-popup-modal.js}"></script>
   <!--/* 자리를 오래 비워 게이트 명령이 막혔을 때의 안내. 명령 버튼과 결과 문구를 가리지 않도록 위쪽에 띄운다.

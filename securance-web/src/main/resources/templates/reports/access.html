@@ -23,7 +23,7 @@
         <div class="col-auto">
           <label class="form-label mb-0">그룹</label>
           <select name="grpId" class="form-select form-select-sm">
-            <option value="">선택하세요</option>
+            <option value="">전체</option>
             <option th:each="grp : ${allGroups}" th:value="${grp.grpId}" th:text="${grp.grpName}"
                     th:selected="${grp.grpId == selectedGrpId}"></option>
           </select>
@@ -63,13 +63,14 @@
     </div>
     <div class="table-responsive">
       <table class="table table-sm table-striped mb-0">
-        <thead><tr><th>일시</th><th>레인</th><th class="text-end">통행</th><th class="text-end">입</th><th class="text-end">출</th><th class="text-end">도어</th></tr></thead>
+        <thead><tr><th>일시</th><th th:if="${selectedGrpId == null}">그룹</th><th>레인</th><th class="text-end">통행</th><th class="text-end">입</th><th class="text-end">출</th><th class="text-end">도어</th></tr></thead>
         <tbody>
           <tr th:if="${result.rows.empty}">
-            <td colspan="6" class="text-center text-muted">조회된 데이터가 없습니다.</td>
+            <td colspan="7" class="text-center text-muted">조회된 데이터가 없습니다.</td>
           </tr>
           <tr th:each="row : ${result.rows.content}">
             <td class="text-nowrap" th:text="${@displayFormat.dateTime(row.id.oprDate)}">일시</td>
+            <td th:if="${selectedGrpId == null}" th:text="${groupNames[row.grpId]}">그룹</td>
             <td th:text="${row.id.dtlLaneNo}">0</td>
             <td class="text-end" th:text="${@displayFormat.count(row.userCount)}">0</td>
             <td class="text-end" th:text="${@displayFormat.count(row.inCount)}">0</td>
@@ -93,7 +94,7 @@
     </div>
   </div>
 
-  <div class="alert alert-light border" th:if="${result == null}">위치와 그룹을 선택하고 조회하세요.</div>
+  <div class="alert alert-light border" th:if="${result == null}">위치를 선택하고 조회하세요. 그룹을 "전체"로 두면 하위 그룹을 모두 조회합니다.</div>
 
 </div>
 </body>

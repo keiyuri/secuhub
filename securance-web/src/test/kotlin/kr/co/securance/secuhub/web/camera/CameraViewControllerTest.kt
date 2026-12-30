@@ -106,6 +106,14 @@ class CameraViewControllerTest {
     }
 
     @Test
+    fun `관리자 권한만 있으면 카메라는 보지만 제어 대상은 싣지 않는다`() {
+        val admin = TestingAuthenticationToken("a", "", "ROLE_ADMIN")
+        val model = ExtendedModelMap().also { controller.view("group", 10, admin, it) }
+
+        assertEquals(emptyList<CameraGate>(), model.getAttribute("gates"))
+    }
+
+    @Test
     fun `범위 밖 카메라는 화면도 영상도 없다`() {
         assertFailsWith<ResponseStatusException> { controller.view("group", 20, viewer, ExtendedModelMap()) }
         val response = MockHttpServletResponse()

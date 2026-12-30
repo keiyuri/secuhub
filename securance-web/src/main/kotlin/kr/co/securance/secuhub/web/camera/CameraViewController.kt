@@ -100,7 +100,7 @@ class CameraViewController(
     @GetMapping("/{kind}/{id}")
     fun view(@PathVariable kind: String, @PathVariable id: Long, authentication: Authentication?, model: Model): String {
         val camera = find(kind, id) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "대상을 찾을 수 없습니다.")
-        val canControl = authentication?.authorities.orEmpty().any { it.authority == "ROLE_CONTROL" || it.authority == "ROLE_ADMIN" }
+        val canControl = authentication?.authorities.orEmpty().any { it.authority == "ROLE_CONTROL" }
         val scope = scopeProvider.current()
         model.addAttribute("menu", menuProvider.menu())
         model.addAttribute("pageTitle", "카메라 보기")

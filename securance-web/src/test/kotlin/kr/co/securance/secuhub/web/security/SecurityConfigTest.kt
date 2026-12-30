@@ -255,6 +255,16 @@ class SecurityConfigTest {
     }
 
     @Test
+    @WithMockUser(roles = ["ADMIN"])
+    fun `ROLE_ADMIN만으로는 장치에 명령을 보내는 경로를 호출할 수 없다`() {
+        listOf(
+            "/gates/details/1/mode", "/gates/details/1/motor", "/gates/details/1/fast-motor",
+            "/gates/details/1/device/read", "/gates/reset/execute", "/schedule/apply", "/schedule/timezones/sync",
+            "/api/gate-control/command", "/api/gate-control/reset", "/api/gate-control/alarm-clear",
+        ).forEach { path -> mockMvc.post(path) { with(csrf()) }.andExpect { status { isForbidden() } } }
+    }
+
+    @Test
     @WithMockUser(roles = ["CONTROL"])
     fun `ROLE_CONTROL 사용자는 실제 게이트 제어 엔드포인트를 호출할 수 있다`() {
         mockMvc.post("/gates/details/1/mode") { with(csrf()) }.andExpect { status { isOk() } }

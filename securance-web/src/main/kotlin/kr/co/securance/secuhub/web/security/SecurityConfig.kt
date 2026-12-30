@@ -175,29 +175,29 @@ class SecurityConfig {
                 // 갖게 되는 셈이다. 실제 제어 엔드포인트(모드변경/모터설정/리셋 실행)만 좁게 먼저
                 // 매칭시키고, 나머지 "/gates/**" 상태변경 요청(=마스터 데이터 CRUD)은 ROLE_ADMIN으로
                 // 좁힌다. Spring Security는 먼저 매칭되는 규칙을 적용하므로 순서가 중요하다.
-                authorize(HttpMethod.POST, "/gates/details/*/mode", hasAnyRole("CONTROL", "ADMIN"))
-                authorize(HttpMethod.POST, "/gates/details/*/motor", hasAnyRole("CONTROL", "ADMIN"))
+                authorize(HttpMethod.POST, "/gates/details/*/mode", hasRole("CONTROL"))
+                authorize(HttpMethod.POST, "/gates/details/*/motor", hasRole("CONTROL"))
                 // Codex 리뷰(2026-08-14) 지적: Fast Gate 전용 모터 설정 화면(P11)이 위 일반 모터
                 // 규칙과 별도 경로(/gates/details/*/fast-motor)로 구현됐는데 이 규칙이 없어 아래
                 // "/gates/**" -> ROLE_ADMIN 규칙에 걸려버려, 의도한 ROLE_CONTROL 사용자가 제출하면
-                // 403이 났다. 다른 모터 설정과 동일하게 CONTROL/ADMIN을 허용한다.
-                authorize(HttpMethod.POST, "/gates/details/*/fast-motor", hasAnyRole("CONTROL", "ADMIN"))
-                authorize(HttpMethod.POST, "/gates/details/*/device/*", hasAnyRole("CONTROL", "ADMIN"))
-                authorize(HttpMethod.POST, "/gates/reset/execute", hasAnyRole("CONTROL", "ADMIN"))
+                // 403이 났다. 다른 모터 설정과 동일하게 CONTROL을 허용한다.
+                authorize(HttpMethod.POST, "/gates/details/*/fast-motor", hasRole("CONTROL"))
+                authorize(HttpMethod.POST, "/gates/details/*/device/*", hasRole("CONTROL"))
+                authorize(HttpMethod.POST, "/gates/reset/execute", hasRole("CONTROL"))
                 authorize(HttpMethod.POST, "/gates/**", hasRole("ADMIN"))
                 authorize(HttpMethod.PUT, "/gates/**", hasRole("ADMIN"))
                 authorize(HttpMethod.DELETE, "/gates/**", hasRole("ADMIN"))
-                authorize(HttpMethod.POST, "/schedule/**", hasAnyRole("CONTROL", "ADMIN"))
-                authorize(HttpMethod.PUT, "/schedule/**", hasAnyRole("CONTROL", "ADMIN"))
-                authorize(HttpMethod.DELETE, "/schedule/**", hasAnyRole("CONTROL", "ADMIN"))
+                authorize(HttpMethod.POST, "/schedule/**", hasRole("CONTROL"))
+                authorize(HttpMethod.PUT, "/schedule/**", hasRole("CONTROL"))
+                authorize(HttpMethod.DELETE, "/schedule/**", hasRole("CONTROL"))
                 // 적대적 리뷰 지적: anyRequest -> authenticated였다 — auth_view/ctrl/admin이 전부
                 // 'N'인(즉 어떤 권한도 없는) 계정도 use_yn='Y'이기만 하면 인증만으로 대시보드를 포함한
                 // 나머지 모든 경로에 접근할 수 있었다(3종 권한을 매핑해놓고 실제로는 admin/control
                 // 경로에만 강제하고 있어 사실상 나머지 화면에는 인가가 없는 셈이었다). ROLE_VIEW를
                 // 최소 요구 권한으로 승격한다.
-                // 게이트 제어/리셋 API는 tb_users.auth_ctrl(ROLE_CONTROL) 또는 auth_admin(ROLE_ADMIN)
-                // 권한을 가진 사용자만 호출할 수 있다(계획서 5.4/5.5절).
-                authorize("/api/gate-control/**", hasAnyRole("CONTROL", "ADMIN"))
+                // 게이트 제어/리셋 API는 tb_users.auth_ctrl(ROLE_CONTROL) 권한을 가진 사용자만 호출할 수 있다.
+                // 장치에 명령을 보내는 경로는 관리자 권한만으로 허용하지 않는다(SecurePro와 같은 기준, 2026-12-30).
+                authorize("/api/gate-control/**", hasRole("CONTROL"))
                 // 2026-08-12 사용자 확인: 웹 접근 자체의 로그인 요구 여부를 설정으로 켜고 끌 수
                 // 있어야 한다(securance.security.web-login-required). false여도 위에서 이미 명시한
                 // 역할 기반 규칙(admin/control/게이트 제어 API 등)은 이 값과 무관하게 그대로 유지된다

@@ -238,6 +238,40 @@ describe('sendBulkOperationCommand', () => {
     expect(attempted[0].dtlIp).toBe('10.0.0.1');
   });
 
+  // 틀린 비밀번호를 대상 수만큼 보내면 오타 한 번으로 재인증이 잠긴다(GateControlReauthAttemptService).
+  test('비밀번호가 틀리면 한 번만 확인하고 나머지 대상에는 보내지 않는다', async () => {
+    const gateTree = loadGateTree();
+    const withPassword = [];
+    gateTree.__setPostGateControl((path, gateKey, dtlLaneNo, command, reauthPassword) => {
+      if (reauthPassword) withPassword.push(gateKey);
+      return Promise.resolve({ ok: false, status: 401, body: { reauthRequired: true } });
+    });
+    global.window.prompt = vi.fn(() => 'wrong');
+
+    const targets = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6'].map((gateKey) => ({ dtlIp: gateKey, gateKey, dtlLaneNo: 1 }));
+    const result = await gateTree.sendBulkOperationCommand(targets, 'CLOSE');
+
+    expect(withPassword).toEqual(['g1']);
+    expect(result).toEqual({ reauthFailed: true });
+  });
+
+  test('비밀번호가 맞으면 대상마다 한 번씩만 보낸다', async () => {
+    const gateTree = loadGateTree();
+    const withPassword = [];
+    gateTree.__setPostGateControl((path, gateKey, dtlLaneNo, command, reauthPassword) => {
+      if (!reauthPassword) return Promise.resolve({ ok: false, status: 401, body: { reauthRequired: true } });
+      withPassword.push(gateKey);
+      return Promise.resolve({ ok: true, status: 200, body: {} });
+    });
+    global.window.prompt = vi.fn(() => 'right');
+
+    const targets = ['g1', 'g2', 'g3'].map((gateKey) => ({ dtlIp: gateKey, gateKey, dtlLaneNo: 1 }));
+    const promises = await gateTree.sendBulkOperationCommand(targets, 'CLOSE');
+
+    expect(withPassword).toEqual(['g1', 'g2', 'g3']);
+    expect((await Promise.all(promises)).every((r) => r.ok)).toBe(true);
+  });
+
   test('재인증이 필요 없으면 첫 대상 응답을 재사용하고 나머지만 전송한다', async () => {
     const gateTree = loadGateTree();
     const calls = [];

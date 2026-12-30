@@ -386,10 +386,16 @@
       if (r.body && r.body.reauthRequired) {
         password = window.prompt('게이트 제어 재인증 — 비밀번호를 입력하세요.');
         if (!password) return null;
-        // 첫 대상도 아직 실행되지 않았으므로 targets 전체를 비밀번호와 함께 다시 보낸다.
-        return sendBulkSequentialByIp(targets, function (gateKey, dtlLaneNo) {
-          return postGateControl('/api/gate-control/command', gateKey, dtlLaneNo, command, password);
-        });
+        // 첫 대상으로 비밀번호부터 확인한다. 틀린 비밀번호를 대상 수만큼 보내면 오타 한 번으로 재인증이 잠긴다.
+        var verified = postGateControl('/api/gate-control/command', first.gateKey, first.dtlLaneNo, command, password);
+        var sendRest = function () {
+          return [verified].concat(sendBulkSequentialByIp(rest, function (gateKey, dtlLaneNo) {
+            return postGateControl('/api/gate-control/command', gateKey, dtlLaneNo, command, password);
+          }));
+        };
+        return verified.then(function (v) {
+          return v.body && v.body.reauthRequired ? { reauthFailed: true } : sendRest();
+        }, sendRest);
       }
       // 재인증 불필요 — 첫 대상은 이미 전송·응답까지 끝났으니 그 결과를 그대로 쓰고 나머지만 보낸다.
       var restPromises = sendBulkSequentialByIp(rest, function (gateKey, dtlLaneNo) {
@@ -413,7 +419,8 @@
       });
       return [firstPromise].concat(restPromises);
     }).then(function (promises) {
-      return promises && confirmFireBlocked(targets, promises, command, password);
+      if (!promises || promises.reauthFailed) return promises;
+      return confirmFireBlocked(targets, promises, command, password);
     });
   }
 
@@ -773,6 +780,10 @@
             .then(function (promises) {
               if (!promises) {
                 showResultToast(targetLabel, false, '재인증이 취소되어 전송하지 않았습니다.');
+                return;
+              }
+              if (promises.reauthFailed) {
+                showResultToast(targetLabel, false, '재인증에 실패해 어느 게이트에도 보내지 않았습니다. 비밀번호를 확인하세요.');
                 return;
               }
               reportBulkCommandResult(promises, targetLabel, bulkTargets);

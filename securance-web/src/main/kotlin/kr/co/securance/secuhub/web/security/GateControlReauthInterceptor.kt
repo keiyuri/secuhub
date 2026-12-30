@@ -83,10 +83,10 @@ class GateControlReauthInterceptor(
      *
      * 코드 리뷰 지적(2026-08-14): `Referer` 헤더는 클라이언트가 완전히 제어할 수 있는 값이라
      * 검증 없이 `sendRedirect`에 넣으면 오픈 리다이렉트가 된다([MultipartExceptionHandler]의
-     * `safeRedirectPath`와 동일한 이유·방식으로 스킴/호스트를 버리고 같은 서버 내 경로만 쓴다).
+     * `safeRedirectPath`와 동일한 이유·방식으로 스킴/호스트를 버리고 같은 서버 내 경로와 쿼리만 쓴다).
      */
     private fun redirectBack(request: HttpServletRequest, response: HttpServletResponse) {
-        response.sendRedirect("${safeRedirectPath(request.getHeader("Referer"))}?reauthError=1")
+        response.sendRedirect(redirectBackTo(request.getHeader("Referer"), "reauthError"))
     }
 
 }
@@ -103,3 +103,17 @@ internal fun safeRedirectPath(referer: String?): String {
     if (path.isNullOrBlank() || !path.startsWith("/") || path.startsWith("//")) return "/dashboard"
     return path
 }
+
+/**
+ * 명령을 거부하고 원래 화면으로 돌려보낼 주소. 스케줄·리셋 화면은 고른 위치와 게이트를 쿼리로 들고 있어,
+ * 쿼리를 버리면 선택이 풀려 처음부터 다시 골라야 한다. 이전에 붙인 실패 표시만 떼고 나머지는 남긴다.
+ */
+internal fun redirectBackTo(referer: String?, flag: String): String {
+    val path = safeRedirectPath(referer)
+    // 경로를 버렸으면 그 경로의 쿼리도 붙이지 않는다.
+    val query = if (path == "/dashboard") null else runCatching { URI(referer!!).rawQuery }.getOrNull()
+    val kept = query.orEmpty().split("&").filter { it.isNotBlank() && it.substringBefore("=") !in REJECT_FLAGS }
+    return "$path?${(kept + "$flag=1").joinToString("&")}"
+}
+
+private val REJECT_FLAGS = setOf("reauthError", "idleLogin")

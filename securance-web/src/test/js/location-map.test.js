@@ -56,6 +56,26 @@ describe('위치 배치도 끌기', () => {
     expect(position()).toEqual(['40%', '60%']);
   });
 
+  test('저장하지 못하면 원래 자리로 돌린다', async () => {
+    vi.stubGlobal('alert', vi.fn());
+    fetch.mockImplementation(() => Promise.resolve({ ok: false, status: 500 }));
+    fire('pointerdown', 400, 300);
+    fire('pointermove', 500, 250);
+    fire('pointerup', 500, 250);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(alert).toHaveBeenCalled();
+    expect(position()).toEqual(['40%', '60%']);
+  });
+
+  test('왼쪽 위 끝에 놓아도 미배치 좌표 (0,0)으로 저장하지 않는다', () => {
+    fire('pointerdown', 400, 300);
+    fire('pointermove', 0, 0);
+    fire('pointerup', 0, 0);
+
+    expect(saved()).toEqual(['x=1&y=1']);
+  });
+
   test('누르기만 하면 저장하지 않는다', () => {
     fire('pointerdown', 405, 305);
     fire('pointerup', 405, 305);

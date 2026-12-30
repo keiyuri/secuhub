@@ -78,6 +78,7 @@ class DashboardRenderingTest {
         assertFalse(html.contains("192.0.2.1"), "장치명이 없을 때도 IP 원본을 화면에 내보내지 않는다")
         listOf("12,345", "7,000", "6,995").forEach { assertContains(html, ">$it<") }
         assertContains(html, "정문 2")
+        assertContains(html, Regex("href=\"/reports/access\">통행 <"), "통행 수는 제어 명령 이력이 아니라 이용자 통계로 연결한다")
         assertContains(html, ">이벤트</span>")
         assertContains(html, Regex("id=\"rt-clients\"[^>]*>2 / 5<"))
         assertContains(html, "저장 공간 여유율 5%")

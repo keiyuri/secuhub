@@ -78,7 +78,7 @@ class GateControlIdleInterceptor(
                 ),
             )
         } else {
-            response.sendRedirect("${safeRedirectPath(request.getHeader("Referer"))}?idleLogin=1")
+            response.sendRedirect(redirectBackTo(request.getHeader("Referer"), "idleLogin"))
         }
         return false
     }

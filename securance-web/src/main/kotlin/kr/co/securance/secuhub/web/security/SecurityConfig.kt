@@ -187,6 +187,9 @@ class SecurityConfig {
                 authorize(HttpMethod.POST, "/gates/**", hasRole("ADMIN"))
                 authorize(HttpMethod.PUT, "/gates/**", hasRole("ADMIN"))
                 authorize(HttpMethod.DELETE, "/gates/**", hasRole("ADMIN"))
+                // 타임존 삭제는 장치에 아무것도 보내지 않으므로 관리자도 허용한다(SecurePro와 같은 기준).
+                // 등록·수정은 저장과 동시에 전체 게이트로 전송되어 아래 규칙(ROLE_CONTROL)을 따른다.
+                authorize(HttpMethod.POST, "/schedule/timezones/*/delete", hasAnyRole("CONTROL", "ADMIN"))
                 authorize(HttpMethod.POST, "/schedule/**", hasRole("CONTROL"))
                 authorize(HttpMethod.PUT, "/schedule/**", hasRole("CONTROL"))
                 authorize(HttpMethod.DELETE, "/schedule/**", hasRole("CONTROL"))

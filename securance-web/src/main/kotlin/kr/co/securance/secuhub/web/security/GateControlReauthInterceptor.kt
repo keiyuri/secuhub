@@ -33,7 +33,7 @@ class GateControlReauthInterceptor(
 
         // [2026-08-14 사용자 요청] 게이트 제어 요청의 권한(재인증 비밀번호) 검증보다 먼저 최초
         // 로그인 여부를 확인한다. Spring Security 필터 체인이 이 경로들을 이미
-        // hasAnyRole(CONTROL, ADMIN)으로 보호하므로 실제로는 미인증 상태로 여기 도달할 수 없지만,
+        // 권한 규칙(SecurityConfig)으로 보호하므로 실제로는 미인증 상태로 여기 도달할 수 없지만,
         // 방어적으로 명시해 둔다 — 인증이 없거나(anonymousAuthenticationFilter가 채운
         // AnonymousAuthenticationToken 포함) isAuthenticated가 false인 경우 비밀번호 검증 자체를
         // 시도하지 않고 즉시 거부한다.

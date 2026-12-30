@@ -56,6 +56,7 @@ class SecurityTestFixtureController {
     // Major #10(2026-08-13 코드 리뷰) 회귀 방지용 — 실제 GateControlController(/gates/details/{id}/mode)
     // 와 마스터 데이터 컨트롤러(GateGroupController, /gates/groups)의 경로 형태를 그대로 흉내낸다.
     @PostMapping("/gates/details/{dtlId}/mode") fun gateMode(): String = "gate-mode-ok"
+    @PostMapping("/schedule/timezones/{timezoneId}/delete") fun timezoneDelete(): String = "timezone-delete-ok"
     @PostMapping("/gates/groups") fun gateGroupCreate(): String = "gate-group-ok"
 
     // 2026-08-14 Codex 리뷰 회귀 방지용 — GateControlController의 Fast Gate 전용 모터 설정
@@ -262,6 +263,24 @@ class SecurityConfigTest {
             "/gates/details/1/device/read", "/gates/reset/execute", "/schedule/apply", "/schedule/timezones/sync",
             "/api/gate-control/command", "/api/gate-control/reset", "/api/gate-control/alarm-clear",
         ).forEach { path -> mockMvc.post(path) { with(csrf()) }.andExpect { status { isForbidden() } } }
+    }
+
+    @Test
+    @WithMockUser(roles = ["ADMIN"])
+    fun `ROLE_ADMIN은 장치에 전송하지 않는 타임존 삭제를 할 수 있다`() {
+        mockMvc.post("/schedule/timezones/1/delete") { with(csrf()) }.andExpect { status { isOk() } }
+    }
+
+    @Test
+    @WithMockUser(roles = ["CONTROL"])
+    fun `ROLE_CONTROL은 타임존 삭제를 계속 할 수 있다`() {
+        mockMvc.post("/schedule/timezones/1/delete") { with(csrf()) }.andExpect { status { isOk() } }
+    }
+
+    @Test
+    @WithMockUser(roles = ["VIEW"])
+    fun `ROLE_VIEW는 타임존을 삭제할 수 없다`() {
+        mockMvc.post("/schedule/timezones/1/delete") { with(csrf()) }.andExpect { status { isForbidden() } }
     }
 
     @Test

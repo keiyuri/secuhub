@@ -39,7 +39,7 @@ data class GateControlResponse(
  * 레거시 `SR_F_GateControl`(개방/폐쇄/모드 변경)과 `SR_F_GateReset`(시스템/센서/모터 리셋)의
  * 버튼 핸들러에 대응한다. 접근 권한은 별도 애너테이션 없이
  * [kr.co.securance.secuhub.web.security.SecurityConfig]의 URL 규칙
- * (`/api/gate-control` 하위 전체 → ROLE_CONTROL 또는 ROLE_ADMIN)으로 통제한다.
+ * (`/api/gate-control` 하위 전체 → ROLE_CONTROL)으로 통제한다.
  */
 @RestController
 @RequestMapping("/api/gate-control")

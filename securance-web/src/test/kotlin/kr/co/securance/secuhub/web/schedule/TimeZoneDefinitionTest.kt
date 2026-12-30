@@ -12,10 +12,12 @@ import kr.co.securance.secuhub.domain.repository.GateTimeZoneRepository
 import kr.co.securance.secuhub.server.control.GateLastModeLookup
 import kr.co.securance.secuhub.web.security.scopeProviderOf
 import org.mockito.ArgumentCaptor
+import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyList
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import java.util.Optional
 import kotlin.test.Test
@@ -77,6 +79,35 @@ class TimeZoneDefinitionTest {
             assertFailsWith<IllegalStateException> { TimeZoneDefinition.dataOf(bad) }
             assertFalse(TimeZoneDefinition.matchesSent(bad))
         }
+    }
+
+    private fun form() = TimeZoneForm(
+        timezoneName = "야간", slot1 = TimeZoneSlotForm(fromHour = 20, toHour = 22, monday = true),
+    )
+
+    @Test
+    fun `전송 없이 등록하면 게이트에 보내지 않고 미전송으로 남긴다`() {
+        `when`(timeZones.saveAndFlush(any(GateTimeZone::class.java)))
+            .thenReturn(GateTimeZone(timezoneId = 9, timezoneName = "야간", timezoneHexData = ""))
+
+        val created = service.create(form(), "admin", send = false)
+
+        assertEquals("20:00", created.timezoneFr1)
+        assertFalse(TimeZoneDefinition.matchesSent(created))
+        verifyNoInteractions(sends)
+    }
+
+    @Test
+    fun `전송 없이 수정하면 마지막으로 보낸 값을 남겨 다시 동기화하게 한다`() {
+        val existing = row(hex = correctHex)
+        `when`(timeZones.findById(4)).thenReturn(Optional.of(existing))
+
+        service.update(4, form(), "admin", send = false)
+
+        assertEquals("20:00", existing.timezoneFr1)
+        assertEquals(correctHex, existing.timezoneHexData)
+        assertFalse(TimeZoneDefinition.matchesSent(existing))
+        verifyNoInteractions(sends)
     }
 
     @Test

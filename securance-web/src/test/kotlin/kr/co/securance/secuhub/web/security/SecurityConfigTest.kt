@@ -57,6 +57,8 @@ class SecurityTestFixtureController {
     // 와 마스터 데이터 컨트롤러(GateGroupController, /gates/groups)의 경로 형태를 그대로 흉내낸다.
     @PostMapping("/gates/details/{dtlId}/mode") fun gateMode(): String = "gate-mode-ok"
     @PostMapping("/schedule/timezones/{timezoneId}/delete") fun timezoneDelete(): String = "timezone-delete-ok"
+    @PostMapping("/schedule/timezones") fun timezoneCreate(): String = "timezone-create-ok"
+    @PostMapping("/schedule/timezones/{timezoneId}") fun timezoneUpdate(): String = "timezone-update-ok"
     @PostMapping("/gates/groups") fun gateGroupCreate(): String = "gate-group-ok"
 
     // 2026-08-14 Codex 리뷰 회귀 방지용 — GateControlController의 Fast Gate 전용 모터 설정
@@ -269,6 +271,22 @@ class SecurityConfigTest {
     @WithMockUser(roles = ["ADMIN"])
     fun `ROLE_ADMIN은 장치에 전송하지 않는 타임존 삭제를 할 수 있다`() {
         mockMvc.post("/schedule/timezones/1/delete") { with(csrf()) }.andExpect { status { isOk() } }
+    }
+
+    @Test
+    @WithMockUser(roles = ["ADMIN"])
+    fun `ROLE_ADMIN은 타임존을 등록하고 수정할 수 있다`() {
+        listOf("/schedule/timezones", "/schedule/timezones/1").forEach { path ->
+            mockMvc.post(path) { with(csrf()) }.andExpect { status { isOk() } }
+        }
+    }
+
+    @Test
+    @WithMockUser(roles = ["VIEW"])
+    fun `ROLE_VIEW는 타임존을 저장할 수 없다`() {
+        listOf("/schedule/timezones", "/schedule/timezones/1").forEach { path ->
+            mockMvc.post(path) { with(csrf()) }.andExpect { status { isForbidden() } }
+        }
     }
 
     @Test

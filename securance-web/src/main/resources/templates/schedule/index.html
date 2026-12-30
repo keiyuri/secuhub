@@ -56,7 +56,7 @@
             </div>
 
             <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
-            <button type="submit" class="btn btn-primary btn-sm" th:text="${editingId == null} ? '등록(전체 게이트 자동 전송)' : '수정(전체 게이트 재전송)'">등록</button>
+            <button type="submit" class="btn btn-primary btn-sm" th:text="${canControl} ? (${editingId == null} ? '등록(전체 게이트 자동 전송)' : '수정(전체 게이트 재전송)') : (${editingId == null} ? '등록(전송 안 함)' : '수정(전송 안 함)')">등록</button>
             <a class="btn btn-outline-secondary btn-sm" th:href="@{/schedule}" th:if="${editingId != null}">취소</a>
           </form>
         </div>
@@ -66,7 +66,7 @@
         <div class="card-header">
           <h3 class="card-title">등록된 타임존</h3>
           <div class="card-tools">
-            <form th:action="@{/schedule/timezones/sync}" method="post" class="d-inline">
+            <form th:if="${canControl}" th:action="@{/schedule/timezones/sync}" method="post" class="d-inline">
               <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
               <button type="submit" class="btn btn-sm btn-outline-secondary">전체 게이트 동기화</button>
             </form>

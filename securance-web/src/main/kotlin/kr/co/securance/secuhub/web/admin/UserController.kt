@@ -170,11 +170,15 @@ class UserManagementService(
         }
         requireCovered(user)
         val (authLoc, authGrp) = requestedScope(keepDeletedScope(user, form))
-        // 권한은 로그인 때 세션에 고정되므로, 바뀌면 기존 세션을 끊어야 반영된다. 본인 세션은 남긴다.
-        val revoked = !userId.equals(currentUserId, ignoreCase = true) && (
+        // 권한은 로그인 때 세션에 고정되므로, 바뀌면 기존 세션을 끊어야 반영된다.
+        // 본인 세션은 권한을 해제할 때만 끊는다. 해제한 권한이 로그아웃 전까지 남으면 안 된다.
+        val revoked = if (userId.equals(currentUserId, ignoreCase = true)) {
+            (user.useYn && !form.useYn) || (user.authView && !form.authView) ||
+                (user.authControl && !form.authControl) || (user.authAdmin && !form.authAdmin)
+        } else {
             user.useYn != form.useYn || user.authView != form.authView || user.authControl != form.authControl ||
                 user.authAdmin != form.authAdmin || form.password.isNotBlank()
-            )
+        }
         // 자기 범위를 좁히면 되돌릴 수 없다.
         require(
             !userId.equals(currentUserId, ignoreCase = true) ||

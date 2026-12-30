@@ -187,6 +187,12 @@ class SecurityConfig {
                 authorize(HttpMethod.POST, "/gates/**", hasRole("ADMIN"))
                 authorize(HttpMethod.PUT, "/gates/**", hasRole("ADMIN"))
                 authorize(HttpMethod.DELETE, "/gates/**", hasRole("ADMIN"))
+                // 타임존 저장·삭제는 장치에 보내지 않고도 할 수 있어 관리자도 허용한다. 저장할 때의 전송 여부는
+                // ScheduleController가 ROLE_CONTROL 보유로 정한다. "동기화"는 전송이므로 아래 "*" 패턴보다 먼저 막는다.
+                authorize(HttpMethod.POST, "/schedule/timezones/sync", hasRole("CONTROL"))
+                authorize(HttpMethod.POST, "/schedule/timezones", hasAnyRole("CONTROL", "ADMIN"))
+                authorize(HttpMethod.POST, "/schedule/timezones/*", hasAnyRole("CONTROL", "ADMIN"))
+                authorize(HttpMethod.POST, "/schedule/timezones/*/delete", hasAnyRole("CONTROL", "ADMIN"))
                 authorize(HttpMethod.POST, "/schedule/**", hasRole("CONTROL"))
                 authorize(HttpMethod.PUT, "/schedule/**", hasRole("CONTROL"))
                 authorize(HttpMethod.DELETE, "/schedule/**", hasRole("CONTROL"))

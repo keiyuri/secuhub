@@ -23,10 +23,13 @@ import kr.co.securance.secuhub.web.gate.GateDetailService
 import kr.co.securance.secuhub.web.gate.GateGroupService
 import kr.co.securance.secuhub.web.gate.GateLocationService
 import kr.co.securance.secuhub.web.menu.MenuProvider
+import org.slf4j.LoggerFactory
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Controller
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.ui.Model
 import org.springframework.validation.BindingResult
 import org.springframework.validation.annotation.Validated
@@ -57,15 +60,17 @@ class TimeZoneService(
     private val dataSendRepository: DataSendRepository,
     private val scopeProvider: AccessScopeProvider,
 ) {
+    private val logger = LoggerFactory.getLogger(TimeZoneService::class.java)
+
     fun findAllActive(): List<GateTimeZone> = timeZoneRepository.findByUseYnTrueOrderByTimezoneIdDesc()
 
     /**
-     * 신규 타임존을 저장한다. 레거시 `SaveSchedule`/`SaveScheduleTime`과 동일하게 **저장이 성공하면
+     * 신규 타임존을 저장한다. [send]가 false(제어 권한 없음)이면 저장만 하고 [syncAll]로 나중에 보낸다. 레거시 `SaveSchedule`/`SaveScheduleTime`과 동일하게 **저장이 성공하면
      * 자동으로 활성 게이트 전체에 TIME_SYNC(`DATA_TIME`) 명령을 큐에 적재한다** — 별도 "전송" 버튼이
      * 없고 등록 자체가 곧 배포다.
      */
     @Transactional
-    fun create(form: TimeZoneForm, requestedBy: String): GateTimeZone {
+    fun create(form: TimeZoneForm, requestedBy: String, send: Boolean): GateTimeZone {
         scopeProvider.requireUnrestricted()
         // 레거시는 저장 전에 SelectTimeZoneID(MAX+1)로 ID를 미리 얻어 hex 페이로드에 반영하지만,
         // 여기서는 JPA IDENTITY 채번을 그대로 쓴다 — 우선 빈 hexData로 저장해 PK를 발급받은 뒤
@@ -82,25 +87,37 @@ class TimeZoneService(
         check(requireNotNull(entity.timezoneId) <= TimeZoneCommandBuilder.MAX_TIMEZONE_ID) {
             "타임존 ID(1~${TimeZoneCommandBuilder.MAX_TIMEZONE_ID})를 모두 써서 더 등록할 수 없습니다."
         }
-        broadcastToAllGates(applyForm(entity, form), requestedBy)
+        val data = applyForm(entity, form)
+        if (send) {
+            broadcastToAllGates(data, requestedBy)
+        } else {
+            // 저장값은 "장비에 마지막으로 보낸 정의"다. 보내지 않았으니 비워 두어야 동기화 전 예약 적용이 막힌다.
+            entity.timezoneHexData = ""
+        }
+        audit("등록", requestedBy, describe(entity, data, send))
         return entity
     }
 
     /** 수정은 같은 ID의 페이로드를 다시 보내는 것으로 장비에 반영된다. */
     @Transactional
-    fun update(timezoneId: Long, form: TimeZoneForm, requestedBy: String) {
+    fun update(timezoneId: Long, form: TimeZoneForm, requestedBy: String, send: Boolean) {
         scopeProvider.requireUnrestricted()
         val entity = requireActive(timezoneId)
         entity.timezoneName = form.timezoneName
         entity.timezoneDesc = form.timezoneDesc
-        broadcastToAllGates(applyForm(entity, form), requestedBy)
+        val lastSent = entity.timezoneHexData
+        val data = applyForm(entity, form)
+        if (send) broadcastToAllGates(data, requestedBy) else entity.timezoneHexData = lastSent
+        audit("수정", requestedBy, describe(entity, data, send))
     }
 
     /** 장비에서 타임존을 지우는 명령은 프로토콜에 없어, 목록과 동기화 대상에서만 뺀다. */
     @Transactional
-    fun delete(timezoneId: Long) {
+    fun delete(timezoneId: Long, requestedBy: String) {
         scopeProvider.requireUnrestricted()
-        requireActive(timezoneId).useYn = false
+        val entity = requireActive(timezoneId)
+        entity.useYn = false
+        audit("삭제", requestedBy, "ID=$timezoneId, 이름=${oneLine(entity.timezoneName)}")
     }
 
     fun formOf(timezoneId: Long): TimeZoneForm? {
@@ -116,7 +133,7 @@ class TimeZoneService(
     }
 
     private fun requireActive(timezoneId: Long): GateTimeZone =
-        timeZoneRepository.findById(timezoneId).orElse(null)?.takeIf { it.useYn }
+        timeZoneRepository.findForUpdate(timezoneId)?.takeIf { it.useYn }
             ?: throw NoSuchElementException("타임존을 찾을 수 없습니다: $timezoneId")
 
     /** 화면 값을 컬럼에 옮기고 장비 전송용 26바이트를 만든다. */
@@ -144,10 +161,17 @@ class TimeZoneService(
 
     /** #7 "동기화" 버튼 — 등록된 모든 활성 타임존을 다시 전체 게이트에 전송한다(레거시 `pbSync`). */
     @Transactional
-    fun syncAll(requestedBy: String): Int {
+    fun syncAll(requestedBy: String, confirmed: String): Int {
         scopeProvider.requireUnrestricted()
         // 먼저 전부 만들어, 잘못된 행이 하나라도 있으면 아무것도 보내지 않는다.
-        val definitions = findAllActive().map { it to TimeZoneDefinition.dataOf(it) }
+        val rows = findAllActive()
+        val definitions = rows.map { it to TimeZoneDefinition.dataOf(it) }
+        // 다른 사용자가 저장만 한 값이 제어 권한자가 보지 못한 채 장비에 나가지 않게 한다.
+        val unsent = staleToken(rows)
+        check(unsent.isEmpty() || unsent == confirmed) {
+            "아직 보내지 않은 타임존이 화면을 연 뒤에 바뀌었습니다. 값을 확인하고 동기화를 다시 실행하세요."
+        }
+        val unsentIds = staleIds(rows)
         for ((tz, data) in definitions) {
             val stale = !TimeZoneDefinition.matchesSent(tz)
             // 보낸 곳이 없는데 저장값을 맞추면, 장비에 없는 정의로 예약을 적용하게 된다.
@@ -160,12 +184,40 @@ class TimeZoneService(
                 }
             }
         }
+        audit("동기화", requestedBy, "타임존 ${definitions.size}건, 보낸 값이 달랐던 ID=${unsentIds.joinToString(",").ifEmpty { "없음" }}")
         return definitions.size
     }
 
     /** 장비에 보낸 정의가 화면에 보이는 값과 달라, 동기화 전에는 적용할 수 없는 타임존 ID. */
     fun staleIds(timezones: List<GateTimeZone>): List<Long> =
         timezones.filterNot(TimeZoneDefinition::matchesSent).mapNotNull { it.timezoneId }.sorted()
+
+    /** 화면에서 확인한 미전송 타임존의 ID와 정의. 동기화할 때 그사이 바뀌었는지 비교한다. */
+    fun staleToken(timezones: List<GateTimeZone>): String =
+        timezones.filterNot(TimeZoneDefinition::matchesSent)
+            .sortedBy { it.timezoneId }
+            .joinToString(",") { tz ->
+                val data = runCatching { HexCodec.toHex(TimeZoneDefinition.dataOf(tz)) }.getOrDefault("?")
+                "${tz.timezoneId}:$data"
+            }
+
+    private fun describe(tz: GateTimeZone, data: ByteArray, sent: Boolean): String =
+        "ID=${tz.timezoneId}, 이름=${oneLine(tz.timezoneName)}, 전송=${if (sent) "Y" else "N"}, 정의=${HexCodec.toHex(data)}"
+
+    /** 저장한 사람과 보낸 사람이 다를 수 있어 둘 다 남긴다. 롤백된 변경이 기록되지 않도록 커밋된 뒤에 쓴다. */
+    private fun audit(action: String, actor: String, detail: String) {
+        val write = { logger.info("[타임존변경] {} 작업자={}, {}", action, oneLine(actor), detail) }
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            write()
+            return
+        }
+        TransactionSynchronizationManager.registerSynchronization(object : TransactionSynchronization {
+            override fun afterCommit() = write()
+        })
+    }
+
+    // 이름에 줄바꿈을 넣어 가짜 기록을 끼워 넣는 것을 막는다.
+    private fun oneLine(value: String): String = value.replace(Regex("[\\p{Cc}\\p{Zl}\\p{Zp}]"), "_")
 
     /** @return 전송 등록한 레인 수. */
     private fun broadcastToAllGates(timezoneData: ByteArray, requestedBy: String): Int {
@@ -474,6 +526,9 @@ data class ScheduleApplyForm(
     var secuTimezoneId: Long? = null,
 )
 
+private const val SAVED_ONLY_MESSAGE =
+    "타임존을 저장했습니다. 게이트에는 보내지 않았습니다. 제어 권한 사용자가 [전체 게이트 동기화]를 눌러야 적용됩니다."
+
 @Controller
 @RequestMapping("/schedule")
 class ScheduleController(
@@ -496,9 +551,11 @@ class ScheduleController(
     ): String {
         model.addAttribute("menu", menuProvider.menu())
         model.addAttribute("pageTitle", "스케줄/타임존 관리")
+        model.addAttribute("canControl", canControl())
         val timezones = timeZoneService.findAllActive()
         model.addAttribute("timezones", timezones)
         model.addAttribute("staleTimezoneIds", timeZoneService.staleIds(timezones).joinToString(", "))
+        model.addAttribute("staleToken", timeZoneService.staleToken(timezones))
         val editing = editId?.let { timeZoneService.formOf(it) }
         model.addAttribute("editingId", editId.takeIf { editing != null })
         model.addAttribute("timezoneForm", editing ?: TimeZoneForm())
@@ -538,12 +595,15 @@ class ScheduleController(
             return "redirect:/schedule"
         }
         try {
-            timeZoneService.create(form, currentUsername())
+            timeZoneService.create(form, currentUsername(), send = canControl())
         } catch (ex: IllegalStateException) {
             redirectAttributes.addFlashAttribute("errorMessage", ex.message)
             return "redirect:/schedule"
         }
-        redirectAttributes.addFlashAttribute("message", "타임존이 등록되었고, 전체 게이트에 시간 동기화 명령을 전송했습니다.")
+        redirectAttributes.addFlashAttribute(
+            "message",
+            if (canControl()) "타임존이 등록되었고, 전체 게이트에 시간 동기화 명령을 전송했습니다." else SAVED_ONLY_MESSAGE,
+        )
         return "redirect:/schedule"
     }
 
@@ -558,14 +618,17 @@ class ScheduleController(
             redirectAttributes.addFlashAttribute("errorMessage", firstError(binding))
             return "redirect:/schedule?editId=$timezoneId"
         }
-        timeZoneService.update(timezoneId, form, currentUsername())
-        redirectAttributes.addFlashAttribute("message", "타임존을 수정하고 전체 게이트에 다시 전송했습니다.")
+        timeZoneService.update(timezoneId, form, currentUsername(), send = canControl())
+        redirectAttributes.addFlashAttribute(
+            "message",
+            if (canControl()) "타임존을 수정하고 전체 게이트에 다시 전송했습니다." else SAVED_ONLY_MESSAGE,
+        )
         return "redirect:/schedule"
     }
 
     @PostMapping("/timezones/{timezoneId}/delete")
     fun deleteTimezone(@PathVariable timezoneId: Long, redirectAttributes: RedirectAttributes): String {
-        timeZoneService.delete(timezoneId)
+        timeZoneService.delete(timezoneId, currentUsername())
         redirectAttributes.addFlashAttribute("message", "타임존을 삭제했습니다. 장비에 이미 저장된 값은 바뀌지 않습니다.")
         return "redirect:/schedule"
     }
@@ -574,9 +637,12 @@ class ScheduleController(
         binding.allErrors.firstOrNull()?.defaultMessage ?: "입력값을 확인하세요."
 
     @PostMapping("/timezones/sync")
-    fun syncTimezones(redirectAttributes: RedirectAttributes): String {
+    fun syncTimezones(
+        redirectAttributes: RedirectAttributes,
+        @RequestParam(defaultValue = "") confirmStale: String = "",
+    ): String {
         val count = try {
-            timeZoneService.syncAll(currentUsername())
+            timeZoneService.syncAll(currentUsername(), confirmStale)
         } catch (ex: IllegalStateException) {
             redirectAttributes.addFlashAttribute("errorMessage", ex.message)
             return "redirect:/schedule"
@@ -655,6 +721,10 @@ class ScheduleController(
         }
         return "redirect:/schedule" + if (params.isEmpty()) "" else "?" + params.joinToString("&")
     }
+
+    /** 장치에 명령을 보낼 수 있는지. 관리자 권한만으로는 보낼 수 없다([SecurityConfig]와 같은 기준). */
+    private fun canControl(): Boolean =
+        SecurityContextHolder.getContext().authentication?.authorities.orEmpty().any { it.authority == "ROLE_CONTROL" }
 
     private fun currentUsername(): String = SecurityContextHolder.getContext().authentication?.name ?: "system"
 }

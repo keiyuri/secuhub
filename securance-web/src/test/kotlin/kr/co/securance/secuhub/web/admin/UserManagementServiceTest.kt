@@ -222,6 +222,34 @@ class UserManagementServiceTest {
         kotlin.test.assertTrue(registry.getSessionInformation("s1")!!.isExpired)
     }
 
+    /** 본인 계정을 [form]대로 고친 뒤 본인 세션이 만료됐는지. */
+    private fun selfSessionExpired(form: UserForm): Boolean {
+        val userRepository = mock(AppUserRepository::class.java)
+        `when`(userRepository.findById("admin"))
+            .thenReturn(Optional.of(user(userId = "admin", authControl = true, authAdmin = true)))
+        val encoder = mock(PasswordEncoder::class.java)
+        `when`(encoder.encode("secret123")).thenReturn("new-hash")
+        val registry = SessionRegistryImpl()
+        registry.registerNewSession("s1", org.springframework.security.core.userdetails.User("admin", "x", emptyList()))
+        val service = UserManagementService(userRepository, encoder, scopeProviderOf(), registry, scopeOptions())
+
+        service.update("admin", form, "admin")
+
+        return registry.getSessionInformation("s1")!!.isExpired
+    }
+
+    @Test
+    fun `본인의 권한을 해제하면 본인 세션도 만료시킨다`() {
+        assertTrue(selfSessionExpired(UserForm(userId = "admin", userName = "a", authAdmin = true)))
+    }
+
+    @Test
+    fun `본인의 이름이나 비밀번호만 바꾸면 세션을 유지한다`() {
+        val form = UserForm(userId = "admin", userName = "새 이름", password = "secret123", authControl = true, authAdmin = true)
+
+        assertFalse(selfSessionExpired(form))
+    }
+
     private fun scopeOptions(groupIds: List<Long> = emptyList()): ScopeOptionProvider =
         mock(ScopeOptionProvider::class.java).also {
             `when`(it.options()).thenReturn(ScopeOptions(emptyList(), groupIds.map { id -> ScopeOption(id, "g$id") }))

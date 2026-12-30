@@ -20,7 +20,7 @@
         <div class="alert alert-success py-2" th:if="${param.logout}">로그아웃되었습니다.</div>
         <!--/* SecurityConfig의 sessionConcurrency(EvictedSessionRedirectStrategy)가 다른 위치의
              새 로그인으로 세션이 밀려났을 때 이 파라미터와 함께 로그인 화면으로 돌려보낸다. */-->
-        <div class="alert alert-warning py-2" th:if="${param.expired}">다른 위치에서 로그인하여 세션이 만료되었습니다.</div>
+        <div class="alert alert-warning py-2" th:if="${param.expired}">다른 위치에서 로그인했거나 계정 권한이 바뀌어 세션이 만료되었습니다.</div>
         <div class="alert alert-warning py-2" th:if="${param.timeout}">화면이 만료되었습니다. 다시 로그인하세요.</div>
         <form th:action="@{/login}" method="post">
           <div class="mb-3">

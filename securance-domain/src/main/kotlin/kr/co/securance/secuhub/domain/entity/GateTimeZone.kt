@@ -9,6 +9,7 @@ import jakarta.persistence.Id
 import jakarta.persistence.Lob
 import jakarta.persistence.Table
 import kr.co.securance.secuhub.domain.converter.YnConverter
+import org.hibernate.annotations.DynamicUpdate
 import java.time.LocalDateTime
 
 /**
@@ -24,6 +25,8 @@ import java.time.LocalDateTime
  */
 @Entity
 @Table(name = "tb_time")
+// 바꾼 컬럼만 쓴다. 전송 없는 저장이 읽어 둔 timezone_hex_data로 그사이 동기화된 값을 되돌리지 않게 한다.
+@DynamicUpdate
 class GateTimeZone(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

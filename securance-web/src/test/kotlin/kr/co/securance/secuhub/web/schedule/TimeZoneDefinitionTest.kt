@@ -1,5 +1,8 @@
 package kr.co.securance.secuhub.web.schedule
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kr.co.securance.secuhub.common.util.HexCodec
 import kr.co.securance.secuhub.domain.entity.DataSend
 import kr.co.securance.secuhub.domain.entity.GateDetail
@@ -19,6 +22,7 @@ import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
+import org.slf4j.LoggerFactory
 import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -81,6 +85,60 @@ class TimeZoneDefinitionTest {
         }
     }
 
+    private fun token(vararg rows: GateTimeZone) = service.staleToken(rows.toList())
+
+    /** [block]이 남긴 타임존 변경 기록. */
+    private fun auditOf(block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(TimeZoneService::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.map { it.formattedMessage }.filter { it.startsWith("[타임존변경]") }
+    }
+
+    @Test
+    fun `확인한 뒤 바뀐 미전송 타임존은 보내지 않는다`() {
+        `when`(details.findByUseYnTrueOrderByDtlIp()).thenReturn(listOf(gate))
+        for (confirmed in listOf("", token(row()))) {
+            `when`(timeZones.findByUseYnTrueOrderByTimezoneIdDesc()).thenReturn(listOf(row(from = "02:00")))
+            val error = assertFailsWith<IllegalStateException> { service.syncAll("tester", confirmed) }
+            assertContains(error.message.orEmpty(), "다시")
+        }
+        verify(sends, never()).saveAll(anyList<DataSend>())
+    }
+
+    @Test
+    fun `전송한 값과 같은 타임존만 있으면 확인값 없이 동기화한다`() {
+        `when`(timeZones.findByUseYnTrueOrderByTimezoneIdDesc()).thenReturn(listOf(row(hex = correctHex)))
+        `when`(details.findByUseYnTrueOrderByDtlIp()).thenReturn(listOf(gate))
+
+        assertEquals("", token(row(hex = correctHex)))
+        assertEquals(1, service.syncAll("tester", ""))
+    }
+
+    @Test
+    fun `수정과 삭제와 동기화는 누가 했는지 기록한다`() {
+        `when`(timeZones.findForUpdate(4)).thenReturn(row(hex = correctHex))
+        `when`(timeZones.findByUseYnTrueOrderByTimezoneIdDesc()).thenReturn(listOf(row(hex = correctHex)))
+        `when`(details.findByUseYnTrueOrderByDtlIp()).thenReturn(listOf(gate))
+
+        val lines = auditOf {
+            service.update(4, form().apply { timezoneName = "야\n간\u2028가\u2029짜\u0085임" }, "admin", send = false)
+            service.delete(4, "admin")
+            service.syncAll("tester", "")
+        }
+
+        assertEquals(3, lines.size, lines.toString())
+        assertTrue(lines[0].contains("수정") && lines[0].contains("작업자=admin") && lines[0].contains("전송=N"), lines[0])
+        assertTrue(lines[0].contains("이름=야_간_가_짜_임"), lines[0])
+        assertTrue(lines[1].contains("삭제") && lines[1].contains("ID=4"), lines[1])
+        assertTrue(lines[2].contains("동기화") && lines[2].contains("작업자=tester"), lines[2])
+    }
+
     private fun form() = TimeZoneForm(
         timezoneName = "야간", slot1 = TimeZoneSlotForm(fromHour = 20, toHour = 22, monday = true),
     )
@@ -100,7 +158,7 @@ class TimeZoneDefinitionTest {
     @Test
     fun `전송 없이 수정하면 마지막으로 보낸 값을 남겨 다시 동기화하게 한다`() {
         val existing = row(hex = correctHex)
-        `when`(timeZones.findById(4)).thenReturn(Optional.of(existing))
+        `when`(timeZones.findForUpdate(4)).thenReturn(existing)
 
         service.update(4, form(), "admin", send = false)
 
@@ -116,7 +174,7 @@ class TimeZoneDefinitionTest {
         `when`(timeZones.updateSentHex(4, correctHex, shiftedHex)).thenReturn(1)
         `when`(details.findByUseYnTrueOrderByDtlIp()).thenReturn(listOf(gate))
 
-        assertEquals(1, service.syncAll("tester"))
+        assertEquals(1, service.syncAll("tester", token(row())))
 
         assertEquals(correctHex, saved().single().sndRaw.substring(54, 54 + correctHex.length))
         verify(timeZones).updateSentHex(4, correctHex, shiftedHex)
@@ -126,21 +184,21 @@ class TimeZoneDefinitionTest {
     fun `동기화하는 동안 다른 곳에서 고친 타임존이 있으면 되돌린다`() {
         `when`(timeZones.findByUseYnTrueOrderByTimezoneIdDesc()).thenReturn(listOf(row()))
         `when`(details.findByUseYnTrueOrderByDtlIp()).thenReturn(listOf(gate))
-        val error = assertFailsWith<IllegalStateException> { service.syncAll("tester") }
+        val error = assertFailsWith<IllegalStateException> { service.syncAll("tester", token(row())) }
         assertContains(error.message.orEmpty(), "수정되었습니다")
     }
 
     @Test
     fun `보낼 게이트가 없으면 저장값을 바로잡지 않는다`() {
         `when`(timeZones.findByUseYnTrueOrderByTimezoneIdDesc()).thenReturn(listOf(row()))
-        assertFailsWith<IllegalStateException> { service.syncAll("tester") }
+        assertFailsWith<IllegalStateException> { service.syncAll("tester", token(row())) }
         verify(timeZones, never()).updateSentHex(4, correctHex, shiftedHex)
     }
 
     @Test
     fun `잘못된 행이 하나라도 있으면 아무것도 보내지 않는다`() {
         `when`(timeZones.findByUseYnTrueOrderByTimezoneIdDesc()).thenReturn(listOf(row(), row(id = 5, from = "8시")))
-        assertFailsWith<IllegalStateException> { service.syncAll("tester") }
+        assertFailsWith<IllegalStateException> { service.syncAll("tester", token(row())) }
         verify(sends, never()).saveAll(anyList<DataSend>())
     }
 

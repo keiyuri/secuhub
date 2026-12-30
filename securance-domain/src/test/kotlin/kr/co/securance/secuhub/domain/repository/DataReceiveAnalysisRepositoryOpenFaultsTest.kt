@@ -104,6 +104,44 @@ class DataReceiveAnalysisRepositoryOpenFaultsTest {
         assertEquals(1, repository.findBurningLanes(SINCE).size)
     }
 
+    /** 단독 스키마는 상태 열이 NULL을 허용한다. NULL을 화재·비상 있음처럼 걸러 내면 옛 행의 장애가 리셋으로도 풀리지 않는다. */
+    @Test
+    fun `화재 비상 열이 NULL인 장애도 리셋으로 해제한다`() {
+        val now = LocalDateTime.now()
+        val resolvers = listOf<Pair<DataReceiveAnalysis.() -> Unit, () -> Int>>(
+            { it: DataReceiveAnalysis -> it.analDataObjectCode = "4E" } to
+                { repository.resolveAllErrors("192.168.0.10", 1, SINCE, "202612312359", "admin", now) },
+            { it: DataReceiveAnalysis -> it.descOperation01 = "S01" } to
+                { repository.resolveSensorErrors("192.168.0.10", 1, SINCE, "202612312359", "admin", now) },
+            { it: DataReceiveAnalysis -> it.descGateStatus10 = "MOTOR" } to
+                { repository.resolveMotorErrors("192.168.0.10", 1, SINCE, "202612312359", "admin", now) },
+            { it: DataReceiveAnalysis -> it.analDataObjectCode = "4E" } to
+                { repository.resolvePowerErrors("192.168.0.10", 1, SINCE, "202612312359", "admin", now) },
+        )
+        for ((fill, resolve) in resolvers) {
+            val row = entityManager.persistAndFlush(sample().apply(fill))
+            nullAlarmCells(row)
+            assertEquals(1, resolve())
+        }
+    }
+
+    @Test
+    fun `한쪽 열이 NULL인 화재도 신호가 꺼지면 종료 시각을 적는다`() {
+        val row = entityManager.persistAndFlush(sample(fire = "FIRE ALARM"))
+        entityManager.entityManager
+            .createNativeQuery("UPDATE tb_data_rcv_anal SET desc_gate_status12 = NULL WHERE anal_id = ${row.analId}").executeUpdate()
+        entityManager.clear()
+
+        assertEquals(1, repository.markFireEmergencyEnded("192.168.0.10", 1, SINCE, true, false, false, LocalDateTime.now()))
+    }
+
+    private fun nullAlarmCells(row: DataReceiveAnalysis) {
+        entityManager.entityManager
+            .createNativeQuery("UPDATE tb_data_rcv_anal SET desc_gate_status07 = NULL, desc_gate_status12 = NULL WHERE anal_id = ${row.analId}")
+            .executeUpdate()
+        entityManager.clear()
+    }
+
     @Test
     fun `전원 장애는 다른 표시가 없어도 장애로 본다`() {
         val group = gate()

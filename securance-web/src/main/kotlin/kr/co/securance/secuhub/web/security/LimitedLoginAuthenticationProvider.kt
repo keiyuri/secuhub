@@ -1,6 +1,8 @@
 package kr.co.securance.secuhub.web.security
 
+import kr.co.securance.secuhub.domain.repository.AppUserRepository
 import org.springframework.security.authentication.BadCredentialsException
+import org.springframework.security.authentication.InternalAuthenticationServiceException
 import org.springframework.security.authentication.LockedException
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider
 import org.springframework.security.core.Authentication
@@ -21,6 +23,7 @@ class LimitedLoginAuthenticationProvider(
     passwordEncoder: PasswordEncoder,
     passwordService: UserDetailsPasswordService,
     private val attempts: LoginAttemptService,
+    private val users: AppUserRepository,
 ) : DaoAuthenticationProvider(userDetailsService) {
 
     init {
@@ -30,7 +33,7 @@ class LimitedLoginAuthenticationProvider(
 
     override fun authenticate(authentication: Authentication): Authentication {
         val ip = (authentication.details as? WebAuthenticationDetails)?.remoteAddress
-        val ticket = attempts.tryAcquire(authentication.name, ip)
+        val ticket = attempts.tryAcquire(accountOf(authentication.name), ip)
             ?: throw LockedException("로그인 시도가 너무 많아 잠시 제한되었습니다.")
         val result = try {
             super.authenticate(authentication)
@@ -43,5 +46,16 @@ class LimitedLoginAuthenticationProvider(
         }
         attempts.succeed(ticket)
         return result
+    }
+
+    /**
+     * 실패 횟수를 셀 계정. DB는 collation에 따라 다른 문자열을 같은 아이디로 보므로(general_ci에서 'ı'='i', 'ſ'='s')
+     * 입력값으로 세면 글자를 바꿔 가며 잠금을 피할 수 있다. 그래서 DB가 찾은 아이디로 센다. 없는 아이디는 입력값으로 센다.
+     */
+    private fun accountOf(username: String): String = try {
+        users.findStoredUserId(username) ?: username
+    } catch (ex: Exception) {
+        // DB 장애를 인증 예외로 바꾸지 않으면 로그인 화면 대신 500이 나간다.
+        throw InternalAuthenticationServiceException(ex.message, ex)
     }
 }

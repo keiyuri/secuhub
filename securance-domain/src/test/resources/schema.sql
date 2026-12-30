@@ -100,12 +100,12 @@ CREATE TABLE tb_data_rcv_anal (
     desc_gate_status04      VARCHAR(50) NOT NULL DEFAULT '',
     desc_gate_status05      VARCHAR(50) NOT NULL DEFAULT '',
     desc_gate_status06      VARCHAR(50) NOT NULL DEFAULT '',
-    desc_gate_status07      VARCHAR(50) NOT NULL DEFAULT '',
+    desc_gate_status07      VARCHAR(50) DEFAULT NULL, -- 단독 스키마(V1)처럼 NULL을 허용한다
     desc_gate_status08      VARCHAR(50) NOT NULL DEFAULT '',
     desc_gate_status09      VARCHAR(50) NOT NULL DEFAULT '',
     desc_gate_status10      VARCHAR(50) NOT NULL DEFAULT '',
     desc_gate_status11      VARCHAR(50) NOT NULL DEFAULT '',
-    desc_gate_status12      VARCHAR(50) NOT NULL DEFAULT '',
+    desc_gate_status12      VARCHAR(50) DEFAULT NULL, -- 단독 스키마(V1)처럼 NULL을 허용한다
     err_type                TINYINT     NOT NULL DEFAULT 0,
     resolve_yn              VARCHAR(1)  NOT NULL DEFAULT 'N',
     resolve_user            VARCHAR(50) NULL,

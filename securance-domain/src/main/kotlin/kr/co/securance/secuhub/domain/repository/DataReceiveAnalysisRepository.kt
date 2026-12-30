@@ -235,7 +235,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
            SET a.resolveYn = 'Y', a.resolveDate = :resolvedAt, a.resolveUser = :resolvedBy
          WHERE a.errType = 3 AND a.resolveYn = 'N'
            AND (a.hasErrorEvent = true OR a.analDataObjectCode = '4E')
-           AND TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''
+           AND COALESCE(TRIM(a.descGateStatus07), '') = '' AND COALESCE(TRIM(a.descGateStatus12), '') = ''
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
            AND a.analDate >= :fromDate AND a.analDate <= :toDate
         """,
@@ -254,7 +254,8 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
      *
      * 레거시는 `LENGTH(TRIM(CONCAT(...)))`로 판정하면서 NULL 컬럼 하나가 CONCAT 전체를 NULL로
      * 만들어 실제 장애가 있어도 누락되는 버그가 있었다(2026-07-22 `IFNULL` 추가로 수정).
-     * 여기서는 컬럼이 `NOT NULL DEFAULT ''`이고 조건도 컬럼별 OR이라 그 문제가 발생하지 않는다.
+     * 여기서는 조건이 컬럼별 OR이라 그 문제가 발생하지 않는다. 화재·비상이 없는지 보는 조건만은 NULL에서
+     * 거짓이 되므로(단독 스키마는 NULL 허용) `COALESCE`로 감싼다. 이 파일의 다른 해제 쿼리도 같다.
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
@@ -271,7 +272,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
              OR TRIM(a.descOperation05) <> '' OR TRIM(a.descOperation06) <> ''
              OR TRIM(a.descOperation07) <> '' OR TRIM(a.descOperation08) <> ''
              OR TRIM(a.descGateStatus09) <> '')
-           AND TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''
+           AND COALESCE(TRIM(a.descGateStatus07), '') = '' AND COALESCE(TRIM(a.descGateStatus12), '') = ''
         """,
     )
     fun resolveSensorErrors(
@@ -293,7 +294,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
            AND a.analDate >= :fromDate AND a.analDate <= :toDate
            AND (TRIM(a.descGateStatus10) <> '' OR TRIM(a.descGateStatus11) <> '')
-           AND TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''
+           AND COALESCE(TRIM(a.descGateStatus07), '') = '' AND COALESCE(TRIM(a.descGateStatus12), '') = ''
         """,
     )
     fun resolveMotorErrors(
@@ -315,7 +316,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo
            AND a.analDate >= :fromDate AND a.analDate <= :toDate
            AND a.analDataObjectCode = '4E'
-           AND TRIM(a.descGateStatus07) = '' AND TRIM(a.descGateStatus12) = ''
+           AND COALESCE(TRIM(a.descGateStatus07), '') = '' AND COALESCE(TRIM(a.descGateStatus12), '') = ''
         """,
     )
     fun resolvePowerErrors(
@@ -339,7 +340,7 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
     fun findBurningLanes(@Param("fromDate") fromDate: String): List<Array<Any>>
 
     // ── 화재(07)·비상(12) — 자동으로 해제하지 않는다. 미해결 행의 `resolve_date`는 신호가 꺼진 시각,
-    //    `resolve_user`는 리셋으로 확인한 운영자를 뜻한다.
+    //    `resolve_user`는 해제할 때만 적는다(리셋으로는 풀리지 않는다).
 
     /** GateControl 스키마에만 있는 `fire_close_yn`(경고 창에서 확인) 열이 이 DB에 있는지. */
     @Query(
@@ -427,8 +428,8 @@ interface DataReceiveAnalysisRepository : JpaRepository<DataReceiveAnalysis, Lon
            AND a.dtlIp = :dtlIp AND a.dtlLaneNo = :dtlLaneNo AND a.analDate >= :fromDate
            AND (TRIM(a.descGateStatus07) <> '' OR TRIM(a.descGateStatus12) <> '')
            AND a.resolveDate IS NULL
-           AND (TRIM(a.descGateStatus07) = '' OR :fireOff = TRUE)
-           AND (TRIM(a.descGateStatus12) = '' OR :emergencyOff = TRUE)
+           AND (COALESCE(TRIM(a.descGateStatus07), '') = '' OR :fireOff = TRUE)
+           AND (COALESCE(TRIM(a.descGateStatus12), '') = '' OR :emergencyOff = TRUE)
            AND (TRIM(a.descGateStatus07) <> '' OR a.hasErrorEvent = FALSE OR :normal = TRUE)
         """,
     )

@@ -103,7 +103,7 @@
                  th:styleappend="${!(grp.grpX &lt;= 0 and grp.grpY &lt;= 0) and location.locMapWidth != null and location.locMapHeight != null and location.locMapWidth > 0 and location.locMapHeight > 0 ? ('left:' + (grp.grpX * 100.0 / location.locMapWidth) + '%;top:' + (grp.grpY * 100.0 / location.locMapHeight) + '%;') : ('left:' + (5 + iter.index * 8) + '%;top:8%;')}"
                  style="position:absolute; width:32px; height:32px; margin-left:-16px; margin-top:-16px;
                         border-radius:50%; background:#0d6efd; color:#fff; display:flex; align-items:center;
-                        justify-content:center; font-size:.7rem; cursor:grab; box-shadow:0 1px 3px rgba(0,0,0,.4);"
+                        justify-content:center; font-size:.7rem; cursor:grab; touch-action:none; box-shadow:0 1px 3px rgba(0,0,0,.4);"
                  th:text="${#strings.substring(grp.grpName, 0, T(java.lang.Math).min(2, #strings.length(grp.grpName)))}">그룹
             </div>
           </div>
@@ -131,6 +131,7 @@
     const mapSizeValid = typeof locMapWidth === 'number' && typeof locMapHeight === 'number'
       && locMapWidth > 0 && locMapHeight > 0;
     let dragging = null;
+    let start = null; // 끌기 전 자리. 취소되면 되돌리고, 움직였는지도 이 값으로 안다.
 
     function clampPercent(v) { return Math.max(0, Math.min(100, v)); }
 
@@ -174,6 +175,7 @@
       }
       marker.addEventListener('pointerdown', function (e) {
         dragging = marker;
+        start = { left: marker.style.left, top: marker.style.top, moved: false };
         marker.setPointerCapture(e.pointerId);
         marker.style.cursor = 'grabbing';
       });
@@ -181,6 +183,7 @@
 
     container.addEventListener('pointermove', function (e) {
       if (!dragging) return;
+      start.moved = true;
       const pos = toPercent(e.clientX, e.clientY);
       dragging.style.left = pos.left + '%';
       dragging.style.top = pos.top + '%';
@@ -188,8 +191,19 @@
 
     function endDrag(e) {
       if (!dragging) return;
-      const pos = toPercent(e.clientX, e.clientY);
-      savePosition(dragging, pos.left, pos.top);
+      if (start.moved) {
+        const pos = toPercent(e.clientX, e.clientY);
+        savePosition(dragging, pos.left, pos.top);
+      }
+      dragging.style.cursor = 'grab';
+      dragging = null;
+    }
+
+    // 취소 이벤트의 좌표는 0일 수 있다. 그대로 저장하면 (0,0), 곧 미배치로 바뀌므로 원래 자리로 되돌린다.
+    function cancelDrag() {
+      if (!dragging) return;
+      dragging.style.left = start.left;
+      dragging.style.top = start.top;
       dragging.style.cursor = 'grab';
       dragging = null;
     }
@@ -223,7 +237,7 @@
     setInterval(refreshStatus, 5000);
 
     container.addEventListener('pointerup', endDrag);
-    container.addEventListener('pointercancel', endDrag);
+    container.addEventListener('pointercancel', cancelDrag);
   })();
 </script>
 </body>

@@ -4,6 +4,7 @@ import jakarta.validation.Validation
 import jakarta.validation.Validator
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -28,17 +29,32 @@ class ScheduleApplyFormTest {
     @Test
     fun `화면이 제공하는 모든 운영-보안 모드 조합은 통과한다`() {
         // schedule/index.html의 select option 값 = USER_MODE_SLOTS/SECU_MODE_SLOTS 키와 동일.
-        val allowedUserModes = ScheduleApplyService.USER_MODE_SLOTS.keys
+        val allowedUserModes = ScheduleApplyService.USER_MODE_SLOTS.keys + "NA"
         val allowedSecuModes = ScheduleApplyService.SECU_MODE_SLOTS.keys
+        assertEquals(0x04, ScheduleApplyService.SECU_MODE_SLOTS["HH"], "HighHigh")
 
         allowedUserModes.forEach { userMode ->
-            allowedSecuModes.forEach { secuMode ->
+            allowedSecuModes.filterNot { userMode == "NA" && it == "NA" }.forEach { secuMode ->
                 assertTrue(
                     violationCount(userMode, secuMode) == 0,
                     "userMode=$userMode, secuMode=$secuMode 조합은 위반이 없어야 한다",
                 )
             }
         }
+    }
+
+    @Test
+    fun `모드도 타임존도 고르지 않은 적용은 해제와 같으므로 거부된다`() {
+        val form = ScheduleApplyForm()
+        assertEquals("NA" to "NA", form.userMode to form.secuMode)
+        assertTrue(validator.validate(form).isNotEmpty())
+        assertEquals(0, validator.validate(form.copy(secuTimezoneId = 3)).size)
+    }
+
+    @Test
+    fun `운영 타임존에는 그 시간에 적용할 운영 모드가 필요하다`() {
+        assertTrue(validator.validate(ScheduleApplyForm(secuMode = "HM", userTimezoneId = 3)).isNotEmpty())
+        assertEquals(0, validator.validate(ScheduleApplyForm(userMode = "CL", userTimezoneId = 3)).size)
     }
 
     @Test

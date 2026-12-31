@@ -70,4 +70,55 @@ class ScheduleFireConfirmFormTest {
         controller.reset(form, RedirectAttributesModelMap(), confirmFire = true, confirmMode = warning.laneKeys)
         verify(applyService).resetMode(1L, null, null, "system")
     }
+
+    @Test
+    fun `예약 적용은 고르지 않은 모드의 경고를 확인받은 뒤에만 보낸다`() {
+        val location = GateLocation(locId = 1L, locName = "본관")
+        val gate = GateDetail(
+            dtlId = 1L, location = location, group = GateGroup(grpId = 2L, location = location, grpName = "1층"),
+            dtlIp = "10.0.0.1", dtlLaneNo = 1, dtlType = 1,
+        )
+        val lanes = listOf("10.0.0.1" to 1)
+        val warning = LastModeGuard.Warning("모드 경고", listOf("10.0.0.1/1/CCHM"))
+        `when`(applyService.targets(1L, null, null)).thenReturn(listOf(gate))
+        `when`(lastModeGuard.keepWarning("NAHM", lanes)).thenReturn(warning)
+        val form = ScheduleApplyForm(locId = 1L, secuMode = "HM")
+        val binding = org.springframework.validation.BeanPropertyBindingResult(form, "applyForm")
+
+        val redirect = RedirectAttributesModelMap()
+        controller.apply(form, binding, redirect)
+        assertEquals(warning, redirect.flashAttributes["applyModeWarning"])
+        // 해제 폼에 같은 확인란이 보이면 적용의 확인으로 해제가 나갈 수 있다.
+        assertEquals(null, redirect.flashAttributes["modeWarning"])
+        assertSame(form, redirect.flashAttributes["applyForm"])
+        verify(applyService, never()).applyMode(form, "system")
+
+        controller.apply(form, binding, RedirectAttributesModelMap(), confirmMode = warning.laneKeys, confirmBlank = "USER,SECU")
+        verify(applyService).applyMode(form, "system")
+    }
+
+    @Test
+    fun `고르지 않은 타임존은 지워질 수 있음을 확인받은 뒤에만 보낸다`() {
+        fun send(form: ScheduleApplyForm, confirmBlank: String): Any? {
+            val redirect = RedirectAttributesModelMap()
+            val binding = org.springframework.validation.BeanPropertyBindingResult(form, "applyForm")
+            controller.apply(form, binding, redirect, confirmBlank = confirmBlank)
+            return redirect.flashAttributes["blankTimezone"]
+        }
+        val none = ScheduleApplyForm(locId = 1L, userMode = "CC", secuMode = "LM")
+        val userOnly = none.copy(userTimezoneId = 3)
+
+        assertEquals("운영모드 타임존과 보안모드 타임존", (send(none, "") as ScheduleApplyForm.BlankTimezone).names)
+        assertEquals("보안모드 타임존", (send(userOnly, "") as ScheduleApplyForm.BlankTimezone).names)
+        // 확인한 뒤 다른 타임존을 비웠으면 다시 묻는다.
+        assertEquals("USER,SECU", (send(none, "SECU") as ScheduleApplyForm.BlankTimezone).key)
+        verify(applyService, never()).applyMode(none, "system")
+        verify(applyService, never()).applyMode(userOnly, "system")
+
+        assertEquals(null, send(userOnly, "SECU"))
+        verify(applyService).applyMode(userOnly, "system")
+        val both = userOnly.copy(secuTimezoneId = 4)
+        assertEquals(null, send(both, ""))
+        verify(applyService).applyMode(both, "system")
+    }
 }

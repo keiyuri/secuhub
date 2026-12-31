@@ -15,6 +15,7 @@ import kr.co.securance.secuhub.domain.entity.GateTimeZone
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
 import kr.co.securance.secuhub.domain.repository.GateTimeZoneRepository
+import kr.co.securance.secuhub.protocol.GateLastMode
 import kr.co.securance.secuhub.protocol.GateControlCommandBuilder
 import kr.co.securance.secuhub.protocol.TimeZoneCommandBuilder
 import kr.co.securance.secuhub.server.control.GateLastModeLookup
@@ -421,18 +422,23 @@ class ScheduleApplyService(
         val gates = targets(form.locId, form.grpId, form.dtlId)
         if (gates.isEmpty()) return 0
 
-        val userMode = form.userMode.ifBlank { "CC" }.uppercase()
-        val secuMode = form.secuMode.ifBlank { "NA" }.uppercase()
-        val combined = userMode + secuMode
+        val userMode = form.userMode.ifBlank { GateLastMode.KEEP }.uppercase()
+        val secuMode = form.secuMode.ifBlank { GateLastMode.KEEP }.uppercase()
 
         val timeDataUser = form.userTimezoneId?.let {
-            TimeZoneCommandBuilder.buildScheduleReference(USER_MODE_SLOTS[userMode] ?: 0x01, requireSent(it))
+            val slot = checkNotNull(USER_MODE_SLOTS[userMode]) { USER_MODE_REQUIRED }
+            TimeZoneCommandBuilder.buildScheduleReference(slot, requireSent(it))
         }
         val timeDataSecu = form.secuTimezoneId?.let {
             TimeZoneCommandBuilder.buildScheduleReference(SECU_MODE_SLOTS[secuMode] ?: 0x00, requireSent(it))
         }
 
-        insertBulk(gates, combined, timeDataUser, timeDataSecu, requestedBy)
+        val keeps = userMode == GateLastMode.KEEP || secuMode == GateLastMode.KEEP
+        insertBulk(gates, timeDataUser, timeDataSecu, requestedBy) { detail ->
+            // 고르지 않은 모드도 본문에 실리므로 레인마다 마지막 모드로 채운다.
+            val last = if (keeps) lastModeLookup.find(detail.dtlIp, detail.dtlLaneNo) else null
+            ModeCommand(GateLastMode.fill(userMode + secuMode, last))
+        }
         return gates.size
     }
 
@@ -455,26 +461,27 @@ class ScheduleApplyService(
     fun resetMode(locId: Long?, grpId: Long?, dtlId: Long?, requestedBy: String): Int {
         val gates = targets(locId, grpId, dtlId)
         if (gates.isEmpty()) return 0
-        insertBulk(gates, GateControlCommandBuilder.SCHEDULE_RELEASE_TYPE, null, null, requestedBy)
+        insertBulk(gates, null, null, requestedBy) { detail ->
+            ModeCommand(GateControlCommandBuilder.SCHEDULE_RELEASE_TYPE, lastModeLookup.find(detail.dtlIp, detail.dtlLaneNo))
+        }
         return gates.size
     }
 
+    /** @property releaseMode 예약 해제에만 싣는 마지막 모드. */
+    private data class ModeCommand(val code: String, val releaseMode: GateLastMode? = null)
+
     private fun insertBulk(
         gates: List<GateDetail>,
-        combined: String,
         timeDataUser: ByteArray?,
         timeDataSecu: ByteArray?,
         requestedBy: String,
+        commandOf: (GateDetail) -> ModeCommand,
     ) {
         val now = LocalDateTime.now().format(SND_DATE_FORMAT)
         val rows = gates.map { detail ->
+            val command = commandOf(detail)
             val packet = GateControlCommandBuilder.buildModeChangeCommand(
-                detail.dtlLaneNo, combined, timeDataUser, timeDataSecu,
-                lastMode = if (combined == GateControlCommandBuilder.SCHEDULE_RELEASE_TYPE) {
-                    lastModeLookup.find(detail.dtlIp, detail.dtlLaneNo)
-                } else {
-                    null
-                },
+                detail.dtlLaneNo, command.code, timeDataUser, timeDataSecu, lastMode = command.releaseMode,
             )
             DataSend(
                 sndDate = now,
@@ -488,7 +495,7 @@ class ScheduleApplyService(
                 // 컬럼 누락 수정(2026-09-08, 운영 DB 실측) — reg_user/snd_server_cd 참고는 DataSend.kt 필드 KDoc.
                 regUser = requestedBy,
                 sndServerCd = SND_SERVER_CD,
-                sndTypeCd = "MODE_$combined",
+                sndTypeCd = "MODE_${command.code}",
                 sndRaw = HexCodec.toHex(packet),
             )
         }
@@ -502,9 +509,9 @@ class ScheduleApplyService(
             "CL" to 0x06, "CD" to 0x07, "DC" to 0x08, "FD" to 0x09, "DF" to 0x0A,
         )
 
-        /** 레거시 `rbSecuSch01~04`의 순서 = 예약 슬롯 번호(0x00~0x03). "NA"=변함없음(기본). */
+        /** 레거시 `rbSecuSch01~05`의 순서 = 예약 슬롯 번호(0x00~0x04). "NA"=변경 없음(기본), "HH"=HighHigh. */
         val SECU_MODE_SLOTS: Map<String, Int> = linkedMapOf(
-            "NA" to 0x00, "LM" to 0x01, "MM" to 0x02, "HM" to 0x03,
+            "NA" to 0x00, "LM" to 0x01, "MM" to 0x02, "HM" to 0x03, "HH" to 0x04,
         )
 
         private val SND_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
@@ -518,13 +525,42 @@ data class ScheduleApplyForm(
     var locId: Long? = null,
     var grpId: Long? = null,
     var dtlId: Long? = null,
-    @field:Pattern(regexp = "CC|CF|FC|FF|OP|CL|CD|DC|FD|DF", message = "허용되지 않은 운영 모드입니다")
-    var userMode: String = "CC",
-    @field:Pattern(regexp = "NA|LM|MM|HM", message = "허용되지 않은 보안 모드입니다")
-    var secuMode: String = "NA",
+    @field:Pattern(regexp = "NA|CC|CF|FC|FF|OP|CL|CD|DC|FD|DF", message = "허용되지 않은 운영 모드입니다")
+    var userMode: String = GateLastMode.KEEP,
+    @field:Pattern(regexp = "NA|LM|MM|HM|HH", message = "허용되지 않은 보안 모드입니다")
+    var secuMode: String = GateLastMode.KEEP,
     var userTimezoneId: Long? = null,
     var secuTimezoneId: Long? = null,
-)
+) {
+    @get:AssertTrue(message = "적용할 모드나 타임존을 선택하세요. 예약을 지우려면 [예약 초기화(해제)]를 누르세요")
+    val anySelected: Boolean
+        get() = userMode != GateLastMode.KEEP || secuMode != GateLastMode.KEEP ||
+            userTimezoneId != null || secuTimezoneId != null
+
+    // 장비는 타임존 시간에 바꿀 모드를 함께 받는다. 비워 두면 어떤 모드로 바꿀지 정할 수 없다.
+    @get:AssertTrue(message = USER_MODE_REQUIRED)
+    val userTimezoneHasMode: Boolean
+        get() = userTimezoneId == null || userMode != GateLastMode.KEEP
+
+    /** @property key 확인값. 확인한 뒤 다른 타임존을 비우면 값이 달라져 다시 묻는다. */
+    data class BlankTimezone(val key: String, val names: String)
+
+    /**
+     * 고르지 않은 타임존, 둘 다 골랐으면 null. 본문에는 두 칸이 항상 있어 빈 쪽은 해제와 같은 0으로 나가는데,
+     * 상태 보고에 현재 예약이 없어 기존 값으로 채울 수 없다.
+     */
+    val blankTimezone: BlankTimezone?
+        get() {
+            val blank = buildList {
+                if (userTimezoneId == null) add("USER" to "운영모드 타임존")
+                if (secuTimezoneId == null) add("SECU" to "보안모드 타임존")
+            }
+            if (blank.isEmpty()) return null
+            return BlankTimezone(blank.joinToString(",") { it.first }, blank.joinToString("과 ") { it.second })
+        }
+}
+
+private const val USER_MODE_REQUIRED = "운영모드 타임존에 적용할 운영 모드를 선택하세요"
 
 private const val SAVED_ONLY_MESSAGE =
     "타임존을 저장했습니다. 게이트에는 보내지 않았습니다. 제어 권한 사용자가 [전체 게이트 동기화]를 눌러야 적용됩니다."
@@ -657,12 +693,24 @@ class ScheduleController(
         binding: BindingResult,
         redirectAttributes: RedirectAttributes,
         @RequestParam(defaultValue = "false") confirmFire: Boolean = false,
+        @RequestParam(required = false) confirmMode: List<String>? = null,
+        @RequestParam(defaultValue = "") confirmBlank: String = "",
     ): String {
         if (binding.hasErrors()) {
-            redirectAttributes.addFlashAttribute("errorMessage", "허용되지 않은 모드 값입니다.")
+            redirectAttributes.addFlashAttribute("errorMessage", firstError(binding))
+            redirectAttributes.addFlashAttribute("applyForm", form)
             return redirectTo(form.locId, form.grpId, form.dtlId)
         }
-        if (!confirmFire && blockedByFire(form.userMode + form.secuMode, form, redirectAttributes)) {
+        val modeCode = form.userMode + form.secuMode
+        val lanes = lanesOf(form)
+        val fireWarning = fireGuard.warning(modeCode, lanes)
+        val modeWarning = lastModeGuard.keepWarning(modeCode, lanes, confirmMode.orEmpty())
+        val blank = form.blankTimezone
+        if ((fireWarning != null && !confirmFire) || modeWarning != null || (blank != null && confirmBlank != blank.key)) {
+            redirectAttributes.addFlashAttribute("fireWarning", fireWarning)
+            redirectAttributes.addFlashAttribute("blankTimezone", blank)
+            // 해제 폼과 이름을 나눠, 적용의 경고가 해제 폼에도 나타나지 않게 한다.
+            redirectAttributes.addFlashAttribute("applyModeWarning", lastModeGuard.keepWarning(modeCode, lanes))
             redirectAttributes.addFlashAttribute("applyForm", form)
             return redirectTo(form.locId, form.grpId, form.dtlId)
         }
@@ -702,12 +750,6 @@ class ScheduleController(
             if (count > 0) "게이트 ${count}대의 예약 모드를 해제했습니다." else "대상 게이트가 없습니다(위치를 선택하세요).",
         )
         return redirectTo(form.locId, form.grpId, form.dtlId)
-    }
-
-    private fun blockedByFire(code: String, form: ScheduleApplyForm, redirectAttributes: RedirectAttributes): Boolean {
-        val warning = fireGuard.warning(code, lanesOf(form)) ?: return false
-        redirectAttributes.addFlashAttribute("fireWarning", warning)
-        return true
     }
 
     private fun lanesOf(form: ScheduleApplyForm): List<Pair<String, Int>> =

@@ -159,7 +159,11 @@ class GateConnectionRegistryImpl(
             state.connection.dispose()
         }
         if (updateNetState) {
-            state.laneSnapshot().forEach { lane -> enqueueNetStateUpdate(state, lane, online = false) }
+            // 재연결한 소켓이 첫 상태 패킷 전에 끊기면 laneSnapshot은 비어 있다. 이전 커넥션에서 이어받은
+            // 온라인 레인까지 써야 DB에 온라인으로 남지 않는다.
+            (state.laneSnapshot() + state.onlineLanesRecorded).forEach { lane ->
+                enqueueNetStateUpdate(state, lane, online = false)
+            }
         }
     }
 

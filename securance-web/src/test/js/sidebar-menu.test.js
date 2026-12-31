@@ -1,4 +1,4 @@
-// 왼쪽 메뉴는 숨겨 두고 상단의 ≡ 단추를 눌렀을 때만 본문 위에 띄운다.
+// 왼쪽 메뉴는 아이콘만 보이게 두고 상단의 ≡ 단추를 누르면 메뉴 이름까지 펼쳐 본문 위에 띄운다.
 const path = require('path');
 
 const SCRIPT_PATH = path.resolve(__dirname, '../../main/resources/static/js/sidebar-menu.js');
@@ -8,7 +8,9 @@ function load() {
   document.body.innerHTML = `
     <a href="#" data-menu-toggle aria-expanded="false">≡</a>
     <aside class="app-sidebar">
-      <a href="#" class="nav-link" id="group">게이트 관리</a>
+      <ul>
+        <li class="nav-item" id="group-item"><a href="#" class="nav-link" id="group">게이트 관리</a></li>
+      </ul>
       <a href="#reports" class="nav-link" id="item"><p>보고서</p></a>
     </aside>
     <main class="app-main"><button id="command">게이트 열기</button></main>
@@ -24,7 +26,7 @@ const toggle = () => $('[data-menu-toggle]').click();
 
 beforeEach(load);
 
-it('처음에는 메뉴를 숨긴다', () => {
+it('처음에는 메뉴를 접어 둔다', () => {
   expect(opened()).toBe(false);
 });
 
@@ -80,4 +82,22 @@ it('열려 있는 동안에는 가려진 본문을 키보드로도 조작하지 
   expect(inert()).toEqual([true, true]);
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   expect(inert()).toEqual([false, false]);
+});
+
+// 접힌 상태에서는 하위 메뉴가 보이지 않으므로 묶음 아이콘을 누르면 메뉴를 펼쳐야 한다.
+it('접힌 상태에서 묶음 아이콘을 누르면 메뉴를 펼친다', () => {
+  $('#group').click();
+  expect(opened()).toBe(true);
+});
+
+it('이미 펼쳐 둔 묶음은 접힌 상태에서 눌러도 다시 접지 않는다', () => {
+  const treeview = vi.fn();
+  $('.app-sidebar ul').addEventListener('click', treeview);
+  $('#group-item').classList.add('menu-open');
+  $('#group').click();
+  expect(opened()).toBe(true);
+  expect(treeview).not.toHaveBeenCalled();
+  // 펼친 메뉴에서는 평소대로 접을 수 있다.
+  $('#group').click();
+  expect(treeview).toHaveBeenCalledTimes(1);
 });

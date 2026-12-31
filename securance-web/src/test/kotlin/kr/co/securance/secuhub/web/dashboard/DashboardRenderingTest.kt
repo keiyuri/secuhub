@@ -114,6 +114,14 @@ class DashboardRenderingTest {
         assertContains(topbar, "user-name")
         assertContains(topbar, Regex("<h1[^>]*app-title[^>]*>대시보드</h1>"))
         assertFalse(html.contains("<div class=\"app-content-header\""))
+        // 왼쪽 메뉴는 기본이 아이콘 레일이다. 본문과 바닥글은 그 폭만큼 비켜서고 펼칠 때는 밀리지 않는다.
+        assertContains(html, ".app-main, .app-footer { margin-inline-start: var(--menu-rail-width); }")
+        // 휴대전화 폭에서는 레일이 본문을 좁히므로 감추고 ≡로만 연다.
+        assertContains(html, Regex("@media \\(max-width: 575\\.98px\\) \\{\\s*\\.app-main, \\.app-footer \\{ margin-inline-start: 0; \\}\\s*body:not\\(\\.menu-drawer-open\\) \\.app-sidebar \\{ visibility: hidden; \\}"))
+        // 종이에서 누를 수 없는 ≡·사용자 메뉴·건너뛰기 링크는 인쇄하지 않는다.
+        assertContains(html, ".skip-links, .app-header [data-menu-toggle], .app-header .user-menu { display: none !important; }")
+        // AdminLTE는 인쇄할 때 메뉴를 200px로 본문 흐름에 끼워 넣는다. 종이에는 메뉴도 레일 자리도 두지 않는다.
+        assertContains(html, Regex("@media print \\{\\s*\\.app-sidebar \\{ display: none !important; \\}\\s*\\.app-main, \\.app-footer \\{ margin-inline-start: 0 !important; \\}"))
         assertContains(html, ">게이트 배치도</h3>")
         assertFalse(html.contains("게이트 지도"))
         assertFalse(order.contains(-1))

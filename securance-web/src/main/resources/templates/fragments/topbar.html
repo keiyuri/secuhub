@@ -1,17 +1,30 @@
 <!-- 계획서 5.1절: adminlte-react topbar.tsx와 동일한 마크업 구조(순정 AdminLTE4/Bootstrap5.3). -->
 <nav xmlns:th="http://www.thymeleaf.org" th:fragment="topbar" class="app-header navbar navbar-expand bg-body">
-  <div class="container-fluid">
+  <div class="container-fluid flex-nowrap">
     <ul class="navbar-nav">
       <li class="nav-item">
-        <a class="nav-link" data-lte-toggle="sidebar" href="#" role="button">
+        <a class="nav-link" data-menu-toggle href="#" role="button" aria-label="메뉴" aria-expanded="false">
           <i class="bi bi-list"></i>
         </a>
       </li>
     </ul>
-    <ul class="navbar-nav ms-auto">
+    <h1 class="app-title mb-0 ms-2 text-truncate" th:if="${pageTitle}" th:text="${pageTitle}">제목</h1>
+    <!--/* 마지막 갱신 | 실시간 연결 표시·시계(대시보드). 로그인 아이디 왼쪽에 두고, 폭이 매초 바뀌는 갱신 시각을
+           맨 왼쪽에 놓아 다른 항목이 밀리지 않게 한다. 좁은 화면에서는 화면 제목이 잘리지 않게 두 줄로 쌓는다. */-->
+    <div class="ms-auto d-flex flex-column flex-md-row align-items-end align-items-md-center gap-0 gap-md-3 text-nowrap ps-2 ps-md-3" th:if="${showRealtimeStatus}">
+      <span class="small text-body-secondary">
+        <i class="bi bi-arrow-repeat d-md-none" role="img" aria-label="마지막 갱신"></i>
+        <span class="d-none d-md-inline">마지막 갱신</span>
+        <span id="rt-banner-updated"></span>
+        <span id="rt-banner-age" class="d-none d-md-inline"></span>
+      </span>
+      <span id="rt-live" class="badge rounded-pill text-bg-secondary">○ 연결 중</span>
+      <span id="rt-clock" class="d-none d-md-inline text-body-secondary font-monospace"></span>
+    </div>
+    <ul class="navbar-nav" th:classappend="${showRealtimeStatus} ? 'ms-2' : 'ms-auto'">
       <li class="nav-item dropdown user-menu">
         <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown">
-          <span class="d-none d-md-inline" th:text="${#authentication?.name ?: '게스트'}">사용자</span>
+          <span class="user-name d-none d-md-inline-block text-truncate align-bottom" th:text="${#authentication?.name ?: '게스트'}" th:title="${#authentication?.name}">사용자</span>
         </a>
         <ul class="dropdown-menu dropdown-menu-lg dropdown-menu-end">
           <li class="user-footer d-flex justify-content-between p-2">

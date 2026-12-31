@@ -19,6 +19,7 @@ class DashboardController(
     fun dashboard(model: Model): String {
         model.addAttribute("menu", menuProvider.menu())
         model.addAttribute("pageTitle", "대시보드")
+        model.addAttribute("showRealtimeStatus", true)
         model.addAttribute("view", dashboardService.loadDashboard(scopeProvider.allowedLanes()))
         model.addAttribute("system", systemStatusService.load())
         model.addAttribute("mapLocations", mapService.locations())

@@ -55,6 +55,7 @@ class GateControlPageController(
 
     @GetMapping("/gates/control")
     fun controlPage(model: Model): String {
+        model.addAttribute("pageTitle", "게이트 제어")
         val allowed = scopeProvider.allowedLanes()
         val gates = registry.allConnections()
             .flatMap { state ->

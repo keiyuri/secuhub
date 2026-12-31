@@ -91,7 +91,6 @@
       .rt-row-main table td:nth-child(-n+2) { white-space: nowrap; }
       .app-wrapper { height: 100dvh; }
       .app-main { min-height: 0; overflow: auto; }
-      .app-content-header { padding-block: .5rem; }
       .app-content { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
       .app-content > .container-fluid { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
       .app-content > .container-fluid > * { flex-shrink: 0; }
@@ -112,8 +111,6 @@
       .rt-row-main .rt-five, .rt-row-feed .rt-five { max-height: min(100%, var(--rt-five-height, 100%)); }
       .rt-row-feed .rt-col-server > .card { height: auto; flex-shrink: 0; }
       .rt-row-feed .rt-col-server > .rt-problem-card { flex: 1 1 0; }
-      /* 장애·이벤트 줄이 더 보이도록 머리글 줄을 제목과 같은 높이로 올리고 여백을 줄인다. */
-      .app-content > .container-fluid > .rt-head { margin: -2.25rem 0 .5rem auto !important; }
       #rt-banner { padding-block: .25rem !important; margin-bottom: .5rem !important; }
       .rt-kpi .card { margin-bottom: .5rem; }
       .rt-kpi .card-body { padding-block: .25rem; }
@@ -151,12 +148,6 @@
     }
   </style>
 
-  <!--/* 머리글: 마지막 갱신 | 실시간 연결 표시·시계. 갱신 시각은 매초 바뀌므로 role=status 밖에 둔다. */-->
-  <div class="rt-head d-flex flex-wrap align-items-center gap-3 mb-3">
-    <span id="rt-banner-updated" class="small text-body-secondary"></span>
-    <span id="rt-live" class="ms-auto badge rounded-pill text-bg-secondary">○ 연결 중</span>
-    <span id="rt-clock" class="text-body-secondary font-monospace"></span>
-  </div>
   <div id="rt-reconnect" class="alert alert-warning py-2 d-none" role="alert">서버와 연결이 끊겼습니다. 다시 연결하는 중…</div>
 
   <div class="row rt-row-main">

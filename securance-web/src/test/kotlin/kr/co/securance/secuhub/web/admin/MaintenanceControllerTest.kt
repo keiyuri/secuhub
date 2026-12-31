@@ -45,6 +45,7 @@ class MaintenanceControllerTest {
         mockMvc.get("/admin/maintenance") { with(csrf()) }.andExpect {
             status { isOk() }
             model { attribute("enabled", false) }
+            model { attribute("pageTitle", "DB 정리") }
             content { string(containsString("자동 삭제 켜기")) }
         }
     }

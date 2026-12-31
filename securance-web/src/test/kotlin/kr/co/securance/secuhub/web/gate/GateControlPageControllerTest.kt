@@ -93,6 +93,14 @@ class GateControlPageControllerTest {
     }
 
     @Test
+    fun `상단 바에 보일 화면 제목을 넘긴다`() {
+        val model = ExtendedModelMap()
+        GateControlPageController(mock(GateConnectionRegistry::class.java), scopeProviderOf()).controlPage(model)
+
+        assertEquals("게이트 제어", model.getAttribute("pageTitle"))
+    }
+
+    @Test
     fun `가린 IP가 같은 장비도 이름으로 구분된다`() {
         val gate = ConnectedGateView("10.1.0.5", 1, 1, laneConfirmed = true, dtlName = "정문")
         assertEquals("정문 · *.*.0.5 · 레인 1", gate.label)

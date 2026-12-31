@@ -66,6 +66,14 @@ it('닫을 때 메뉴 안에 있던 초점은 ≡ 단추로 옮긴다', () => {
   expect(document.activeElement).toBe($('[data-menu-toggle]'));
 });
 
+// 화재·장애 알림 팝업은 본문 안에 있어, 메뉴가 열린 채로 뜨면 누를 수 없다.
+it('알림 팝업이 뜨면 메뉴를 닫고 본문 잠금을 푼다', () => {
+  toggle();
+  $('#command').dispatchEvent(new Event('show.bs.modal', { bubbles: true }));
+  expect(opened()).toBe(false);
+  expect($('.app-main').hasAttribute('inert')).toBe(false);
+});
+
 it('열려 있는 동안에는 가려진 본문을 키보드로도 조작하지 못하게 한다', () => {
   const inert = () => ['.app-main', '.app-footer'].map((s) => $(s).hasAttribute('inert'));
   toggle();

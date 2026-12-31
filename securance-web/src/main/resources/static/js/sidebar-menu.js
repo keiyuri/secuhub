@@ -33,6 +33,9 @@
     if (link && link.getAttribute('href') !== '#') setOpen(false);
   });
 
+  // 화재·장애 알림 팝업이 본문 안에 있다. 잠근 채로 두면 팝업을 누를 수 없으므로 팝업이 뜨면 메뉴를 닫는다.
+  document.addEventListener('show.bs.modal', function () { setOpen(false); });
+
   var backdrop = document.querySelector('.menu-backdrop');
   if (backdrop) backdrop.addEventListener('click', function () { setOpen(false); });
   document.addEventListener('keydown', function (event) {

@@ -52,13 +52,33 @@
     .gp-embed .app-main { margin-inline-start: 0 !important; }
     .gp-embed body { padding-block-start: 0 !important; }
 
-    /* 왼쪽 메뉴는 sidebar-menu.js가 열 때만 본문 위에 띄운다. */
+    /* 왼쪽 메뉴는 아이콘 레일로 두고 sidebar-menu.js가 펼칠 때만 본문 위로 넓힌다. 본문은 항상 레일 폭만 비켜선다. */
+    :root { --menu-rail-width: 4.6rem; }
+    .app-main, .app-footer { margin-inline-start: var(--menu-rail-width); }
     /* 상단 바 아래에서 시작한다. ≡ 자리를 메뉴가 덮으면 다시 눌렀을 때 제목 링크가 눌린다. */
-    .app-sidebar { position: fixed; inset-block: calc(3.5rem + 1px) 0; inset-inline-start: 0; z-index: 1045; display: flex; flex-direction: column; outline: 0; width: var(--lte-sidebar-width);
-      margin-inline-start: 0 !important; transform: translateX(-100%); visibility: hidden; transition: transform .2s, visibility .2s; }
-    /* 열 때는 바로 보여야 sidebar-menu.js가 초점을 옮길 수 있다. */
-    .menu-drawer-open .app-sidebar { transform: none; visibility: visible; transition: transform .2s; }
-    .app-sidebar .sidebar-wrapper { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+    .app-sidebar { position: fixed; inset-block: calc(3.5rem + 1px) 0; inset-inline-start: 0; z-index: 1045; display: flex; flex-direction: column; outline: 0;
+      width: var(--menu-rail-width); min-width: var(--menu-rail-width); max-width: var(--menu-rail-width); margin-inline-start: 0 !important;
+      overflow: hidden; white-space: nowrap; transition: width .2s, min-width .2s, max-width .2s; }
+    .menu-drawer-open .app-sidebar { width: var(--lte-sidebar-width); min-width: var(--lte-sidebar-width); max-width: var(--lte-sidebar-width); }
+    .app-sidebar .sidebar-wrapper { flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+    /* 접힌 상태. 자리는 그대로 두고 글자만 감춰야 펼칠 때 아이콘이 위아래로 움직이지 않는다.
+       메뉴 이름은 opacity로 감춰 화면 낭독기가 계속 읽게 한다. */
+    body:not(.menu-drawer-open) .app-sidebar .brand-link,
+    body:not(.menu-drawer-open) .app-sidebar .nav-header { visibility: hidden; }
+    body:not(.menu-drawer-open) .app-sidebar .nav-link p { opacity: 0; }
+    body:not(.menu-drawer-open) .app-sidebar .nav-treeview { display: none !important; }
+    /* 접힌 상태에서도 지금 화면이 속한 묶음은 표시한다. */
+    body:not(.menu-drawer-open) .app-sidebar .nav-item:has(.nav-treeview .nav-link.active) > .nav-link { background-color: var(--lte-sidebar-menu-active-bg); }
+    /* 휴대전화 폭에서는 레일이 본문을 좁히므로 감춘다. ≡를 누르면 다른 폭과 똑같이 펼친다. */
+    @media (max-width: 575.98px) {
+      .app-main, .app-footer { margin-inline-start: 0; }
+      body:not(.menu-drawer-open) .app-sidebar { visibility: hidden; }
+    }
+    @media print {
+      .app-sidebar { display: none !important; }
+      .app-main, .app-footer { margin-inline-start: 0 !important; }
+      .skip-links, .app-header [data-menu-toggle], .app-header .user-menu { display: none !important; }
+    }
     .menu-backdrop { display: none; position: fixed; inset: 0; z-index: 1044; background: rgba(0, 0, 0, .4); }
     .menu-drawer-open .menu-backdrop { display: block; }
     .app-title { font-size: 1.25rem; min-width: 0; }

@@ -208,7 +208,7 @@ class TimeZoneDefinitionTest {
         `when`(timeZones.findById(4L)).thenReturn(Optional.of(row()))
 
         val error = assertFailsWith<IllegalStateException> {
-            applyService.applyMode(ScheduleApplyForm(dtlId = 42L, userTimezoneId = 4L), "tester")
+            applyService.applyMode(ScheduleApplyForm(dtlId = 42L, userMode = "CC", userTimezoneId = 4L), "tester")
         }
         assertContains(error.message.orEmpty(), "동기화")
         verify(sends, never()).saveAll(anyList<DataSend>())
@@ -223,7 +223,7 @@ class TimeZoneDefinitionTest {
         for ((tz, expected) in listOf(row(hex = unsent) to "아직 장비에 보내지 않았거나", empty to "구간이 없습니다")) {
             `when`(timeZones.findById(4L)).thenReturn(Optional.of(tz))
             val error = assertFailsWith<IllegalStateException> {
-                applyService.applyMode(ScheduleApplyForm(dtlId = 42L, userTimezoneId = 4L), "tester")
+                applyService.applyMode(ScheduleApplyForm(dtlId = 42L, userMode = "CC", userTimezoneId = 4L), "tester")
             }
             assertContains(error.message.orEmpty(), expected)
         }

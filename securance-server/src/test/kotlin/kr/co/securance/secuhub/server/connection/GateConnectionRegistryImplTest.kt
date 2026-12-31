@@ -503,6 +503,24 @@ class GateConnectionRegistryImplTest {
     }
 
     @Test
+    fun `재연결 뒤 첫 상태 패킷 전에 끊겨도 이어받은 온라인 레인을 오프라인으로 기록한다`() {
+        val tasks = mutableListOf<GateDbWriteTask>()
+        val dbWriteQueue = mock(GateDbWriteQueue::class.java)
+        doAnswer { invocation -> tasks.add(invocation.getArgument(0)); null }.`when`(dbWriteQueue).enqueue(anyKt())
+        val registry = newRegistry(dbWriteQueue = dbWriteQueue)
+        registry.register(newState("192.168.0.43").apply { onlineLanesRecorded = setOf(1, 2) })
+        val next = newState("192.168.0.43")
+        registry.register(next)
+
+        runBlocking { registry.closeConnectionIfCurrent("192.168.0.43", next, updateNetState = true) }
+
+        assertEquals(
+            listOf("UpdateNetState(192.168.0.43,1,false)", "UpdateNetState(192.168.0.43,2,false)"),
+            tasks.map { it.operationName }.sorted(),
+        )
+    }
+
+    @Test
     fun `시퀀스 발급이 실패해도 예외 없이 그 레인의 온라인 기록만 되돌린다`() {
         val netStateRepository = mock(NetStateRepository::class.java)
         `when`(netStateRepository.nextSeq()).thenThrow(IllegalStateException("DB 끊김"))

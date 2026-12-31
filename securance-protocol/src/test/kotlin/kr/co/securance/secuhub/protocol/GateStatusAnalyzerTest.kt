@@ -253,6 +253,8 @@ class GateStatusAnalyzerTest {
         // 문서의 USER MODE 0x15(FLAP 게이트 역방향 개방) — 앱이 RP 명령으로 보내는 값이다.
         assertEquals("REVERSE OPEN", GateStatusAnalyzer.describeUserMode(0x15))
         assertEquals("HIGH MODE", GateStatusAnalyzer.describeSecurityMode(3))
+        assertEquals("HIGHHIGH MODE", GateStatusAnalyzer.describeSecurityMode(4))
+        assertEquals("5", GateStatusAnalyzer.describeSecurityMode(5))
         // 정의되지 않은 코드는 숫자를 그대로 문자열화한다(트리거의 ELSE 분기).
         assertEquals("99", GateStatusAnalyzer.describeGateType(99))
     }

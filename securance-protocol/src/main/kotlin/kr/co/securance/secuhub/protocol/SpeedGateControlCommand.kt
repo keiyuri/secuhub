@@ -134,6 +134,9 @@ enum class SpeedGateSecurityMode(val legacyCode: String, val value: Byte, val de
     LOW("LM", 0x01, "LOW MODE"),
     MIDDLE("MM", 0x02, "MIDDLE MODE"),
     HIGH("HM", 0x03, "HIGH MODE"),
+
+    /** 문서에는 없지만 장비가 HighHigh로 적용하는 값이다. */
+    HIGH_HIGH("HH", 0x04, "HIGHHIGH MODE"),
     ;
 
     companion object {

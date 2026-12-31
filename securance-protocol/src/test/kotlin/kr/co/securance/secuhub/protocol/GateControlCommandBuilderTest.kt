@@ -169,6 +169,9 @@ class GateControlCommandBuilderTest {
 
     @Test
     fun `폐쇄와 MIDDLE 조합은 LOW가 아니라 MIDDLE로 인코딩한다`() {
+        val highHigh = GateControlCommandBuilder.buildModeChangeCommand(1, "CLHH")
+        assertEquals(0x04, highHigh[SpeedGateProtocolConstants.HEADER_LENGTH + 2].toInt())
+
         val packet = GateControlCommandBuilder.buildModeChangeCommand(1, "CLMM")
 
         assertEquals(0x02.toByte(), packet[SpeedGateProtocolConstants.HEADER_LENGTH + 2])

@@ -27,17 +27,23 @@ class ModeChangeFormTest {
 
     @Test
     fun `허용된 운영-보안 모드 조합은 통과한다`() {
-        val allowedUserModes = listOf("CC", "CF", "FC", "FF", "OP", "RP", "CL", "CS", "CX", "XC", "FX", "XF")
-        val allowedSecuModes = listOf("LM", "MM", "HM")
+        val allowedUserModes = listOf("NA", "CC", "CF", "FC", "FF", "OP", "RP", "CL", "CS", "CX", "XC", "FX", "XF")
+        val allowedSecuModes = listOf("NA", "LM", "MM", "HM", "HH")
 
         allowedUserModes.forEach { userMode ->
-            allowedSecuModes.forEach { secuMode ->
+            allowedSecuModes.filterNot { userMode == "NA" && it == "NA" }.forEach { secuMode ->
                 assertTrue(
                     violationCount(userMode, secuMode) == 0,
                     "userMode=$userMode, secuMode=$secuMode 조합은 위반이 없어야 한다",
                 )
             }
         }
+    }
+
+    @Test
+    fun `기본값은 변경 없음이고 하나도 고르지 않으면 거부된다`() {
+        assertTrue(ModeChangeForm().userMode == "NA" && ModeChangeForm().secuMode == "NA")
+        assertTrue(violationCount("NA", "NA") > 0)
     }
 
     @Test

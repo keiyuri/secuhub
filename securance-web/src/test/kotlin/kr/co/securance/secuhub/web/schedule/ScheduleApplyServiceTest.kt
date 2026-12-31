@@ -155,15 +155,35 @@ class ScheduleApplyServiceTest {
     }
 
     @Test
-    fun `예약 적용은 마지막 모드를 조회하지 않는다`() {
+    fun `두 모드를 모두 고른 예약 적용은 마지막 모드를 조회하지 않는다`() {
         val detailRepository = mock(GateDetailRepository::class.java)
         val dataSendRepository = mock(DataSendRepository::class.java)
         `when`(detailRepository.findByGroup_GrpIdAndUseYnTrue(1L)).thenReturn(listOf(detail(1L, "192.168.0.1", 1)))
 
         ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
-            .applyMode(ScheduleApplyForm(grpId = 1L, userMode = "CF"), "tester")
+            .applyMode(ScheduleApplyForm(grpId = 1L, userMode = "CF", secuMode = "LM"), "tester")
 
         org.mockito.Mockito.verifyNoInteractions(lastModeLookup)
+    }
+
+    @Test
+    fun `예약 적용은 고르지 않은 모드를 레인마다 마지막 모드로 채운다`() {
+        val detailRepository = mock(GateDetailRepository::class.java)
+        val dataSendRepository = mock(DataSendRepository::class.java)
+        `when`(detailRepository.findByGroup_GrpIdAndUseYnTrue(1L)).thenReturn(
+            listOf(detail(1L, "192.168.0.1", 1), detail(2L, "192.168.0.2", 2)),
+        )
+        `when`(lastModeLookup.find("192.168.0.1", 1)).thenReturn(GateLastMode(0x06, 2))
+
+        ScheduleApplyService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup, timeZoneRepository)
+            .applyMode(ScheduleApplyForm(grpId = 1L, secuMode = "HM"), "tester")
+
+        @Suppress("UNCHECKED_CAST")
+        val captor = ArgumentCaptor.forClass(List::class.java) as ArgumentCaptor<List<DataSend>>
+        verify(dataSendRepository).saveAll(captor.capture())
+        assertEquals(listOf("MODE_CLHM", "MODE_CCHM"), captor.value.map { it.sndTypeCd })
+        val modes = captor.value.map { row -> HexCodec.fromHex(row.sndRaw).let { it[28].toInt() to it[29].toInt() } }
+        assertEquals(listOf(0x06 to 3, 0x01 to 3), modes)
     }
 
     @Test

@@ -253,6 +253,7 @@ DECLARE SEND_DESC TEXT;
                 WHEN 1 THEN 'LOW MODE'
                 WHEN 2 THEN 'MIDDLE MODE'
                 WHEN 3 THEN 'HIGH MODE'
+                WHEN 4 THEN 'HIGHHIGH MODE'
                 ELSE NULL END,
             
             
@@ -504,7 +505,7 @@ DELIMITER ;;
 CREATE FUNCTION IF NOT EXISTS `ufnc_get_security_mode`(vSecCode TINYINT UNSIGNED) RETURNS varchar(20) CHARSET utf8mb4 COLLATE utf8mb4_general_ci
     DETERMINISTIC
 BEGIN
-    RETURN IFNULL(ELT(vSecCode, 'LOW MODE', 'MIDDLE MODE', 'HIGH MODE'), CAST(vSecCode AS CHAR));
+    RETURN IFNULL(ELT(vSecCode, 'LOW MODE', 'MIDDLE MODE', 'HIGH MODE', 'HIGHHIGH MODE'), CAST(vSecCode AS CHAR));
 END
 ;;
 DELIMITER ;

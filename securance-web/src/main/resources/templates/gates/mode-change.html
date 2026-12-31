@@ -18,12 +18,18 @@
     <div class="card-body">
       <p class="text-muted" th:text="${detail.dtlName}">게이트 이름</p>
 
+      <div class="alert alert-danger py-2" th:if="${errorMessage}" th:text="${errorMessage}"></div>
+
       <form th:action="@{/gates/details/{id}/mode(id=${detail.dtlId})}" th:object="${form}" method="post">
         <fieldset class="mb-4">
           <legend class="fs-6 fw-bold">운영 모드</legend>
           <div class="form-check">
+            <input class="form-check-input" type="radio" name="userMode" id="userMode-NA" value="NA" th:checked="${form.userMode == 'NA'}"/>
+            <label class="form-check-label" for="userMode-NA">변경 없음 — 현재 모드 유지(기본)</label>
+          </div>
+          <div class="form-check">
             <input class="form-check-input" type="radio" name="userMode" id="userMode-CC" value="CC" th:checked="${form.userMode == 'CC'}"/>
-            <label class="form-check-label" for="userMode-CC">CC — 카드+카드(기본)</label>
+            <label class="form-check-label" for="userMode-CC">CC — 카드+카드</label>
           </div>
           <div class="form-check">
             <input class="form-check-input" type="radio" name="userMode" id="userMode-CF" value="CF" th:checked="${form.userMode == 'CF'}"/>
@@ -42,8 +48,12 @@
         <fieldset class="mb-4">
           <legend class="fs-6 fw-bold">보안 모드</legend>
           <div class="form-check">
+            <input class="form-check-input" type="radio" name="secuMode" id="secuMode-NA" value="NA" th:checked="${form.secuMode == 'NA'}"/>
+            <label class="form-check-label" for="secuMode-NA">변경 없음 — 현재 모드 유지(기본)</label>
+          </div>
+          <div class="form-check">
             <input class="form-check-input" type="radio" name="secuMode" id="secuMode-LM" value="LM" th:checked="${form.secuMode == 'LM'}"/>
-            <label class="form-check-label" for="secuMode-LM">LM — 낮음(기본)</label>
+            <label class="form-check-label" for="secuMode-LM">LM — 낮음</label>
           </div>
           <div class="form-check">
             <input class="form-check-input" type="radio" name="secuMode" id="secuMode-MM" value="MM" th:checked="${form.secuMode == 'MM'}"/>
@@ -53,9 +63,14 @@
             <input class="form-check-input" type="radio" name="secuMode" id="secuMode-HM" value="HM" th:checked="${form.secuMode == 'HM'}"/>
             <label class="form-check-label" for="secuMode-HM">HM — 높음</label>
           </div>
+          <div class="form-check">
+            <input class="form-check-input" type="radio" name="secuMode" id="secuMode-HH" value="HH" th:checked="${form.secuMode == 'HH'}"/>
+            <label class="form-check-label" for="secuMode-HH">HH — 매우 높음</label>
+          </div>
         </fieldset>
 
         <div th:replace="~{fragments/widgets/fire-confirm :: fireConfirm()}"></div>
+        <div th:replace="~{fragments/widgets/mode-confirm :: modeConfirm()}"></div>
         <div th:replace="~{fragments/widgets/reauth-field :: reauthField()}"></div>
 
         <button type="submit" class="btn btn-primary">적용(전송 대기열 등록)</button>

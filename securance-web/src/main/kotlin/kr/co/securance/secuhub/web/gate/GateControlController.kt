@@ -13,6 +13,7 @@ import kr.co.securance.secuhub.domain.entity.DataSend
 import kr.co.securance.secuhub.domain.entity.GateDetail
 import kr.co.securance.secuhub.domain.repository.DataSendRepository
 import kr.co.securance.secuhub.domain.repository.GateDetailRepository
+import kr.co.securance.secuhub.protocol.GateLastMode
 import kr.co.securance.secuhub.protocol.FastGateMotorCodec
 import kr.co.securance.secuhub.protocol.GateControlCommandBuilder
 import kr.co.securance.secuhub.protocol.SpeedGateControlCommand
@@ -96,9 +97,13 @@ class GateControlService(
     @Transactional
     fun sendModeChange(dtlId: Long, userMode: String, secuMode: String, requestedBy: String): Boolean {
         val detail = findDetailOrNull(dtlId) ?: return false
-        val userModeSafe = userMode.ifBlank { DEFAULT_USER_MODE }
-        val secuModeSafe = secuMode.ifBlank { DEFAULT_SECU_MODE }
-        val combined = (userModeSafe + secuModeSafe).trim().uppercase()
+        val selected = (userMode.ifBlank { GateLastMode.KEEP } + secuMode.ifBlank { GateLastMode.KEEP }).uppercase()
+        // 본문에는 두 모드가 항상 실린다. 고르지 않은 쪽을 기본값으로 보내면 닫아 둔 게이트가 카드 통행으로 바뀐다.
+        val combined = if (GateLastMode.KEEP in listOf(selected.take(2), selected.drop(2))) {
+            GateLastMode.fill(selected, lastModeLookup.find(detail.dtlIp, detail.dtlLaneNo))
+        } else {
+            selected
+        }
 
         val packet = GateControlCommandBuilder.buildModeChangeCommand(detail.dtlLaneNo, combined)
         enqueue(detail, packet, "MODE_$combined", requestedBy)
@@ -165,8 +170,6 @@ class GateControlService(
     }
 
     private companion object {
-        const val DEFAULT_USER_MODE = "CC"
-        const val DEFAULT_SECU_MODE = "LM"
         val SND_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
     }
 }
@@ -178,12 +181,16 @@ class GateControlService(
 // 것을 원천 차단한다.
 data class ModeChangeForm(
     @field:NotBlank(message = "운영 모드를 선택하세요")
-    @field:Pattern(regexp = "CC|CF|FC|FF|OP|RP|CL|CS|CX|XC|FX|XF", message = "허용되지 않은 운영 모드입니다")
-    var userMode: String = "CC",
+    @field:Pattern(regexp = "NA|CC|CF|FC|FF|OP|RP|CL|CS|CX|XC|FX|XF", message = "허용되지 않은 운영 모드입니다")
+    var userMode: String = GateLastMode.KEEP,
     @field:NotBlank(message = "보안 모드를 선택하세요")
-    @field:Pattern(regexp = "LM|MM|HM", message = "허용되지 않은 보안 모드입니다")
-    var secuMode: String = "LM",
-)
+    @field:Pattern(regexp = "NA|LM|MM|HM|HH", message = "허용되지 않은 보안 모드입니다")
+    var secuMode: String = GateLastMode.KEEP,
+) {
+    @get:AssertTrue(message = "변경할 모드를 선택하세요")
+    val modeSelected: Boolean
+        get() = userMode != GateLastMode.KEEP || secuMode != GateLastMode.KEEP
+}
 
 /**
  * 레거시는 "설정값 적용"/"초기값 적용" 버튼마다 별도의 12개 입력 필드(총 24개)를 두지만,
@@ -279,6 +286,7 @@ class GateControlController(
     private val gateControlService: GateControlService,
     private val menuProvider: MenuProvider,
     private val fireGuard: FireCommandGuard,
+    private val lastModeGuard: LastModeGuard,
 ) {
     @GetMapping("/mode")
     fun modeForm(@PathVariable dtlId: Long, model: Model): String {
@@ -296,18 +304,23 @@ class GateControlController(
         model: Model,
         redirectAttributes: RedirectAttributes,
         @RequestParam(defaultValue = "false") confirmFire: Boolean = false,
+        @RequestParam(required = false) confirmMode: List<String>? = null,
     ): String {
         val detail = gateControlService.findDetailOrNull(dtlId) ?: return "redirect:/gates/details"
         if (binding.hasErrors()) {
             populateCommon(model, detail, "게이트 모드 변경")
+            model.addAttribute("errorMessage", binding.allErrors.first().defaultMessage)
             return "gates/mode-change"
         }
-        val warning = if (confirmFire) null else {
-            fireGuard.warning(form.userMode + form.secuMode, listOf(detail.dtlIp to detail.dtlLaneNo))
-        }
-        if (warning != null) {
+        val modeCode = form.userMode + form.secuMode
+        val lanes = listOf(detail.dtlIp to detail.dtlLaneNo)
+        val fireWarning = fireGuard.warning(modeCode, lanes)
+        val modeWarning = lastModeGuard.keepWarning(modeCode, lanes, confirmMode.orEmpty())
+        if ((fireWarning != null && !confirmFire) || modeWarning != null) {
             populateCommon(model, detail, "게이트 모드 변경")
-            model.addAttribute("fireWarning", warning)
+            // 이미 확인한 경고도 함께 다시 보여 준다. 하나만 보이면 다음 전송에서 다른 확인이 빠져 끝없이 되돌아온다.
+            model.addAttribute("fireWarning", fireWarning)
+            model.addAttribute("modeWarning", lastModeGuard.keepWarning(modeCode, lanes))
             return "gates/mode-change"
         }
         gateControlService.sendModeChange(dtlId, form.userMode, form.secuMode, currentUsername())

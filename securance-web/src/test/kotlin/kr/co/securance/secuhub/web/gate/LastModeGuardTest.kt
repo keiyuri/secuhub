@@ -65,6 +65,37 @@ class LastModeGuardTest {
     }
 
     @Test
+    fun `모드 유지는 고르지 않은 모드를 확인할 수 있으면 묻지 않는다`() {
+        reports(lane, 6)
+        assertNull(guard.keepWarning("NAMM", listOf(lane)))
+        // 둘 다 골랐으면 마지막 모드를 쓰지 않는다.
+        reports(lane, null, live = false)
+        assertNull(guard.keepWarning("CCLM", listOf(lane)))
+    }
+
+    @Test
+    fun `모드 유지는 카드 없이 지나는 모드와 모르는 보안 모드를 묻는다`() {
+        reports(lane, 4)
+        assertContains(assertNotNull(guard.keepWarning("NAMM", listOf(lane))).message, "카드 없이 지날 수 있는 모드")
+        assertNull(guard.keepWarning("CFNA", listOf(lane)))
+
+        `when`(lookup.read(lane.first, lane.second)).thenReturn(Reading(GateLastMode(6, 0), true))
+        assertContains(assertNotNull(guard.keepWarning("CFNA", listOf(lane))).message, "현재 보안 모드를 알 수 없음")
+        assertNull(guard.keepWarning("NAMM", listOf(lane)))
+    }
+
+    @Test
+    fun `모드 유지 확인은 실제로 보낼 모드에만 유효하다`() {
+        reports(lane, 4)
+        val confirmed = assertNotNull(guard.keepWarning("NAMM", listOf(lane))).laneKeys
+        assertNull(guard.keepWarning("NAMM", listOf(lane), confirmed))
+        // 확인한 뒤 고른 모드나 장비의 모드가 바뀌면 다시 묻는다.
+        assertNotNull(guard.keepWarning("NAHM", listOf(lane), confirmed))
+        reports(lane, 5)
+        assertNotNull(guard.keepWarning("NAMM", listOf(lane), confirmed))
+    }
+
+    @Test
     fun `확인받은 레인은 다시 묻지 않지만 새로 고른 레인은 묻는다`() {
         reports(lane, 0)
         reports(other, 0)

@@ -129,7 +129,7 @@ object GateControlCommandBuilder {
      *   ([SpeedGateProtocolConstants.MAX_LANE_COUNT])만 허용한다 — 이쪽(레거시 모드변경/모터설정
      *   화면 재현 경로)과는 범위가 다르니 두 빌더의 laneNo 검증 기대치를 섞지 않는다.
      * @param controlType 레거시 `sUserMode + sSecuMode` 조합 문자열(예: "CCLM"). 앞 2글자가 운영모드
-     *   코드(CC/CF/FC/FF/OP/RP/CL/CS/CX/XC/FX/XF/CD/DC/FD/DF, 그 외는 Normal), 3~4번째 글자가 "LM"/"MM"/"HM"이면
+     *   코드(CC/CF/FC/FF/OP/RP/CL/CS/CX/XC/FX/XF/CD/DC/FD/DF, 그 외는 Normal), 3~4번째 글자가 "LM"/"MM"/"HM"/"HH"이면
      *   보안모드로 반영된다(4글자 미만이면 문자열 전체를 보안 코드로 본다).
      * @param timeDataUser 사용자 시간대 3바이트(스케줄 미선택 시 null — Phase 5 TimeZone 엔티티
      *   도입 전까지는 항상 null로 호출된다).
@@ -177,6 +177,7 @@ object GateControlCommandBuilder {
             "LM" -> body[2] = 0x01
             "MM" -> body[2] = 0x02
             "HM" -> body[2] = 0x03
+            "HH" -> body[2] = 0x04
         }
 
         timeDataUser?.let {

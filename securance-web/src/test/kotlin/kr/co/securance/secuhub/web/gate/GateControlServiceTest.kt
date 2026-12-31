@@ -91,19 +91,37 @@ class GateControlServiceTest {
     }
 
     @Test
-    fun `sendModeChange는 빈 값이면 기본 모드(CC+LM)로 대체한다`() {
-        val detailRepository = mock(GateDetailRepository::class.java)
-        val dataSendRepository = mock(DataSendRepository::class.java)
-        val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup)
-        val d = detail()
-        `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
+    fun `sendModeChange는 고르지 않은 모드를 장비의 마지막 모드로 채운다`() {
+        val closedHigh = GateLastMode(0x06, 3)
+        // 고른 값, 마지막 모드, 저장할 유형, 본문의 운영·보안 모드
+        val cases = listOf(
+            Case("NA", "MM", closedHigh, "MODE_CLMM", 0x06, 2),
+            Case("CF", "NA", closedHigh, "MODE_CFHM", 0x02, 3),
+            Case("", "MM", GateLastMode(0x04, 1), "MODE_FFMM", 0x04, 2),
+            Case("NA", "MM", null, "MODE_CCMM", 0x01, 2),
+            Case("CF", "NA", null, "MODE_CFNA", 0x02, 0),
+        )
+        for ((user, secu, last, type, userByte, secuByte) in cases) {
+            val detailRepository = mock(GateDetailRepository::class.java)
+            val dataSendRepository = mock(DataSendRepository::class.java)
+            val service = GateControlService(detailRepository, dataSendRepository, scopeProviderOf(), lastModeLookup)
+            val d = detail()
+            `when`(detailRepository.findById(1L)).thenReturn(Optional.of(d))
+            `when`(lastModeLookup.find(d.dtlIp, d.dtlLaneNo)).thenReturn(last)
 
-        service.sendModeChange(1L, userMode = "", secuMode = "", requestedBy = "admin")
+            service.sendModeChange(1L, user, secu, "admin")
 
-        val captor = ArgumentCaptor.forClass(kr.co.securance.secuhub.domain.entity.DataSend::class.java)
-        verify(dataSendRepository).save(captor.capture())
-        assertEquals("MODE_CCLM", captor.value.sndTypeCd)
+            val captor = ArgumentCaptor.forClass(kr.co.securance.secuhub.domain.entity.DataSend::class.java)
+            verify(dataSendRepository).save(captor.capture())
+            assertEquals(type, captor.value.sndTypeCd)
+            val frame = kr.co.securance.secuhub.common.util.HexCodec.fromHex(captor.value.sndRaw)
+            assertEquals(userByte to secuByte, frame[28].toInt() to frame[29].toInt(), type)
+        }
     }
+
+    private data class Case(
+        val user: String, val secu: String, val last: GateLastMode?, val type: String, val userByte: Int, val secuByte: Int,
+    )
 
     @Test
     fun `sendModeChange는 대소문자를 정규화해 저장한다`() {

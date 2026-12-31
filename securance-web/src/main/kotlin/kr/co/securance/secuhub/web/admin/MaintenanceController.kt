@@ -32,6 +32,7 @@ class MaintenanceController(
         val setting = runCatching { retentionSwitch.current() }
             .onFailure { logger.error("[Retention] 정리 실행 설정 조회 실패", it) }
         model.addAttribute("menu", menuProvider.menu())
+        model.addAttribute("pageTitle", "DB 정리")
         model.addAttribute("available", setting.isSuccess)
         model.addAttribute("setting", setting.getOrNull())
         model.addAttribute("enabled", setting.getOrNull()?.value == "Y")

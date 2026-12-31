@@ -101,7 +101,19 @@ class DashboardRenderingTest {
             "rt-activities", "rt-host-stats", "rt-problems", "rt-ticker",
         ).map { html.indexOf("id=\"$it\"") }
         assertEquals(order.sorted(), order)
-        assertContains(html, ">대시보드</h3>")
+        // 화면 제목과 갱신 상태는 상단 바에 둔다. 갱신 상태는 로그인 아이디 왼쪽이다.
+        val topbar = html.substringAfter("<nav").substringBefore("</nav>")
+        val inTopbar = listOf("app-title", "rt-banner-updated", "rt-live", "rt-clock", "user-menu").map { topbar.indexOf(it) }
+        assertFalse(inTopbar.contains(-1), "상단 바에 빠진 항목이 있다: $inTopbar")
+        assertEquals(inTopbar.sorted(), inTopbar)
+        // 마지막 갱신 시각은 휴대전화에서도 보여야 값이 멈춘 것을 알 수 있다. 좁은 화면은 아이콘과 시각만 둔다.
+        assertContains(topbar, "id=\"rt-banner-updated\"></span>")
+        assertContains(topbar, "aria-label=\"마지막 갱신\"")
+        assertContains(topbar, Regex("id=\"rt-banner-age\" class=\"d-none d-md-inline"))
+        // 긴 로그인 아이디(최대 20자)가 사용자 메뉴를 화면 밖으로 밀지 않는다.
+        assertContains(topbar, "user-name")
+        assertContains(topbar, Regex("<h1[^>]*app-title[^>]*>대시보드</h1>"))
+        assertFalse(html.contains("<div class=\"app-content-header\""))
         assertContains(html, ">게이트 배치도</h3>")
         assertFalse(html.contains("게이트 지도"))
         assertFalse(order.contains(-1))

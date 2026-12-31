@@ -44,14 +44,26 @@
   <style>
     /* [게이트 관리 팝업 전환] .gp-embed는 위 스크립트가 iframe 안임을 감지했을 때만 붙는다.
        팝업 모달 자체가 레거시 팝업의 타이틀바/닫기 버튼 역할을 이미 하므로, 그 안에서는
-       topbar/sidebar/footer/페이지 제목 헤더를 감추고 본문만 남긴다. */
+       topbar(화면 제목 포함)/sidebar/footer를 감추고 본문만 남긴다. */
     .gp-embed .app-header,
     .gp-embed .app-sidebar,
-    .gp-embed .sidebar-overlay,
-    .gp-embed .app-footer,
-    .gp-embed .app-content-header { display: none !important; }
+    .gp-embed .menu-backdrop,
+    .gp-embed .app-footer { display: none !important; }
     .gp-embed .app-main { margin-inline-start: 0 !important; }
     .gp-embed body { padding-block-start: 0 !important; }
+
+    /* 왼쪽 메뉴는 sidebar-menu.js가 열 때만 본문 위에 띄운다. */
+    /* 상단 바 아래에서 시작한다. ≡ 자리를 메뉴가 덮으면 다시 눌렀을 때 제목 링크가 눌린다. */
+    .app-sidebar { position: fixed; inset-block: calc(3.5rem + 1px) 0; inset-inline-start: 0; z-index: 1045; display: flex; flex-direction: column; outline: 0; width: var(--lte-sidebar-width);
+      margin-inline-start: 0 !important; transform: translateX(-100%); visibility: hidden; transition: transform .2s, visibility .2s; }
+    /* 열 때는 바로 보여야 sidebar-menu.js가 초점을 옮길 수 있다. */
+    .menu-drawer-open .app-sidebar { transform: none; visibility: visible; transition: transform .2s; }
+    .app-sidebar .sidebar-wrapper { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+    .menu-backdrop { display: none; position: fixed; inset: 0; z-index: 1044; background: rgba(0, 0, 0, .4); }
+    .menu-drawer-open .menu-backdrop { display: block; }
+    .app-title { font-size: 1.25rem; min-width: 0; }
+    .user-name { max-width: 6rem; }
+    .app-content { padding-block-start: .75rem; }
 
     /* 버그 수정: 사이드바(fragments/sidebar.html)는 항상 data-bs-theme="dark"로 고정돼 있는데,
        AdminLTE 기본 다크 테마는 "펼쳐진(menu-open) 그룹 헤더" 배경색(--lte-sidebar-hover-bg)과
@@ -78,20 +90,13 @@
     }
   </style>
 </head>
-<body class="layout-fixed sidebar-expand-lg fixed-header fixed-sidebar sidebar-mini sidebar-collapse sidebar-without-hover bg-body-tertiary">
+<body class="layout-fixed fixed-header bg-body-tertiary">
   <div class="app-wrapper">
     <div th:replace="~{fragments/topbar :: topbar}"></div>
     <div th:replace="~{fragments/sidebar :: sidebar(${menu})}"></div>
-    <div class="sidebar-overlay"></div>
+    <div class="menu-backdrop"></div>
 
     <main class="app-main">
-      <div class="app-content-header" th:if="${pageTitle}">
-        <div class="container-fluid">
-          <div class="row">
-            <div class="col-sm-6"><h3 class="mb-0" th:text="${pageTitle}">제목</h3></div>
-          </div>
-        </div>
-      </div>
       <div class="app-content">
         <div class="container-fluid" layout:fragment="content">
           <p>본문이 여기 들어갑니다.</p>
@@ -110,7 +115,7 @@
 
   <script th:src="@{/vendor/bootstrap/js/bootstrap.bundle.min.js}"></script>
   <script th:src="@{/vendor/adminlte/js/adminlte.min.js}"></script>
-  <script th:src="@{/js/sidebar-mini.js}"></script>
+  <script th:src="@{/js/sidebar-menu.js}"></script>
   <script th:src="@{/vendor/sortablejs/sortable.min.js}"></script>
   <script th:src="@{/js/gate-popup-modal.js}"></script>
   <!--/* 자리를 오래 비워 게이트 명령이 막혔을 때의 안내. 명령 버튼과 결과 문구를 가리지 않도록 위쪽에 띄운다.

@@ -200,7 +200,7 @@ describe('상태 배너와 요약 값', () => {
     document.body.innerHTML = `
       <div id="rt-banner" class="text-bg-success" data-level="OK">
         <strong id="rt-banner-label">● 정상</strong><span id="rt-banner-detail">이상 없음</span>
-        <span id="rt-banner-updated"></span></div>
+        <span id="rt-banner-updated"></span><span id="rt-banner-age"></span></div>
       <span id="rt-people-in"></span><span id="rt-people-remaining"></span>
       <div id="rt-fault-stats"></div><table><tbody id="rt-activities"></tbody></table>
       <span id="rt-clients"></span><span id="rt-host-cpu"></span><span id="rt-host-memory"></span><span id="rt-host-disk"></span><div id="rt-host-disk-gauge" class="rt-gauge"></div><span id="rt-host-disk-level"></span><div id="rt-host-cpu-gauge"></div><span id="rt-host-cpu-level"></span><div id="rt-host-memory-gauge"></div><span id="rt-host-memory-level"></span>
@@ -247,7 +247,8 @@ describe('상태 배너와 요약 값', () => {
     push({ banner: { level: 'WARN', label: '▲ 주의', detail: '미연결 1대' } });
     expect(text('rt-banner-label')).toBe('▲ 주의');
     expect(document.body.classList.contains('rt-stale')).toBe(false);
-    expect(text('rt-banner-updated')).toContain('(0초 전)');
+    expect(text('rt-banner-updated')).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    expect(text('rt-banner-age')).toBe('(0초 전)');
   });
 
   // 랜선이 빠지면 브라우저는 close를 받지 못해, 직접 끊지 않으면 새로 고칠 때까지 멈춰 있다.

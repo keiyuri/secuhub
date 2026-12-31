@@ -54,7 +54,7 @@
     var pill = document.getElementById('rt-live');
     if (pill) {
       pill.textContent = connected ? '● 실시간' : '○ 재연결 중';
-      pill.className = 'ms-auto badge rounded-pill ' + (connected ? 'text-bg-success' : 'text-bg-warning');
+      pill.className = 'badge rounded-pill ' + (connected ? 'text-bg-success' : 'text-bg-warning');
     }
     var bar = document.getElementById('rt-reconnect');
     if (bar) bar.classList.toggle('d-none', connected);
@@ -235,8 +235,9 @@
     });
     setText('rt-banner-label', shown.label);
     setText('rt-banner-detail', shown.detail);
-    setText('rt-banner-updated', '마지막 갱신 ' + new Date(receivedAt).toLocaleTimeString('en-GB') +
-      ' (' + Math.floor(age / 1000) + '초 전)');
+    // 좁은 화면은 시각만 보이므로 문구와 경과 시간을 나눠 둔다.
+    setText('rt-banner-updated', new Date(receivedAt).toLocaleTimeString('en-GB'));
+    setText('rt-banner-age', '(' + Math.floor(age / 1000) + '초 전)');
     document.body.classList.toggle('rt-stale', stale);
   }
 
